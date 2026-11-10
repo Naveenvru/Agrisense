@@ -137,6 +137,7 @@ export class CalendarService {
 
     return this.calendarEventsRepository.find({
       where: {
+        isCancelled: false,
         farmerCrop: {
           status: CropStatus.ACTIVE,
           parcel: {
@@ -159,6 +160,9 @@ export class CalendarService {
         taskName: true,
         taskDescription: true,
         isCompleted: true,
+        cancelledAt: true,
+        rescheduledFrom: true,
+        isCancelled: true,
         completedAt: true,
         generatedByWeather: true,
         generatedByAi: true,
@@ -215,6 +219,9 @@ export class CalendarService {
         taskName: true,
         taskDescription: true,
         isCompleted: true,
+        isCancelled: true,
+        cancelledAt: true,
+        rescheduledFrom: true,
         completedAt: true,
         generatedByWeather: true,
         generatedByAi: true,
@@ -237,14 +244,32 @@ export class CalendarService {
   async complete(id: string, userId: string): Promise<CalendarEvent> {
     const event = await this.getVerifiedCalendarEvent(id, userId);
 
-    if (event.isCompleted) {
-      throw new BadRequestException('Event is already marked as completed');
+    if (event.isCancelled) throw new BadRequestException('Cancelled calendar events cannot be completed');
+    if (!event.isCompleted) {
+      event.isCompleted = true;
+      event.completedAt = new Date();
+      await this.calendarEventsRepository.save(event);
     }
+    return this.findOne(id, userId);
+  }
 
-    event.isCompleted = true;
-    event.completedAt = new Date();
+  async reschedule(id: string, eventDate: string, userId: string): Promise<CalendarEvent> {
+    const event = await this.getVerifiedCalendarEvent(id, userId);
+    if (event.isCompleted || event.isCancelled) throw new BadRequestException('Completed or cancelled events cannot be rescheduled');
+    const nextDate = new Date(`${eventDate}T00:00:00.000Z`);
+    if (Number.isNaN(nextDate.getTime())) throw new BadRequestException('eventDate must be an ISO date (YYYY-MM-DD)');
+    event.rescheduledFrom = event.eventDate;
+    event.eventDate = nextDate;
+    return this.calendarEventsRepository.save(event).then(() => this.findOne(id, userId));
+  }
 
-    await this.calendarEventsRepository.save(event);
+  async cancel(id: string, userId: string): Promise<CalendarEvent> {
+    const event = await this.getVerifiedCalendarEvent(id, userId);
+    if (!event.isCancelled) {
+      event.isCancelled = true;
+      event.cancelledAt = new Date();
+      await this.calendarEventsRepository.save(event);
+    }
     return this.findOne(id, userId);
   }
 }

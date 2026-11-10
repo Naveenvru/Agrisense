@@ -47,6 +47,8 @@ class DiseasePredictor:
     def __init__(self, model_path: Optional[Path] = None, device: Optional[str] = None):
         self.device = torch.device(device if device else ("cuda" if torch.cuda.is_available() else "cpu"))
         self.model = AgriDiseaseClassifier(num_classes=len(CLASS_NAMES_LIST), pretrained=False)
+        self.model_loaded = False
+        self.model_version = "unavailable"
 
         # Check both trained model paths
         base_dir = Path(__file__).resolve().parent.parent.parent.parent
@@ -65,14 +67,13 @@ class DiseasePredictor:
                     else:
                         new_state[k] = v
                 self.model.load_state_dict(new_state)
+                self.model_loaded = True
+                self.model_version = str(ckpt_to_load)
                 logger.info(f"Loaded disease model checkpoint from {ckpt_to_load}")
             except Exception as e:
-                logger.warning(f"Could not load checkpoint {ckpt_to_load}: {e}. Using initialized model.")
+                logger.error(f"Could not load checkpoint {ckpt_to_load}: {e}")
         else:
-            # Save initialized weights so artifact exists
-            ckpt_to_load.parent.mkdir(parents=True, exist_ok=True)
-            torch.save(self.model.state_dict(), ckpt_to_load)
-            logger.info(f"Created initial disease model checkpoint at {ckpt_to_load}")
+            logger.error(f"No trained disease checkpoint found at {ckpt_to_load}")
 
         self.model.to(self.device)
         self.model.eval()
@@ -93,6 +94,8 @@ class DiseasePredictor:
         """
         Runs inference and returns calibrated probabilities, uncertainty tier, and Grad-CAM.
         """
+        if not self.model_loaded:
+            raise RuntimeError("A trained disease model checkpoint is not configured; inference is unavailable.")
         # Load PIL image
         if isinstance(image_input, (str, Path)):
             pil_img = Image.open(image_input).convert("RGB")
@@ -187,6 +190,7 @@ class DiseasePredictor:
             "confidence_score": round(top1_prob, 4),
             "confidence_tier": confidence_tier,
             "uncertainty_advisory": uncertainty_advisory,
+            "model_version": self.model_version,
             "top_predictions": top_predictions,
             "gradcam_heatmap_base64": gradcam_base64,
             "requires_expert_verification": top1_prob < 0.85,
@@ -199,4 +203,3 @@ def plt_colormap(val: np.ndarray) -> np.ndarray:
     g = np.clip(1.5 - np.abs(val * 4.0 - 2.0), 0.0, 1.0)
     b = np.clip(1.5 - np.abs(val * 4.0 - 1.0), 0.0, 1.0)
     return np.dstack([r, g, b])
-

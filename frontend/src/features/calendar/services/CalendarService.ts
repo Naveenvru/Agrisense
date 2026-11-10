@@ -2,14 +2,20 @@ import { Task, CropTimelineEvent, CalendarStats, TaskPriority, TaskType, CropTyp
 import { apiClient } from '@/lib/axios';
 
 export class CalendarService {
+  private static toDateString(value: string | Date | null | undefined): string {
+    if (!value) return '';
+    if (typeof value === 'string') return value.slice(0, 10);
+    return value.toISOString().slice(0, 10);
+  }
+
   static async getCalendarEvents(start?: string, end?: string): Promise<Task[]> {
     const response = await apiClient.get('/calendar');
       const events = response.data?.data || response.data || [];
       if (!Array.isArray(events)) return [];
 
       const tasks: Task[] = events.map((e: any) => {
-        const eventDateStr = e.eventDate ? new Date(e.eventDate).toISOString().split('T')[0] : '';
-        const todayStr = new Date().toISOString().split('T')[0];
+        const eventDateStr = CalendarService.toDateString(e.eventDate);
+        const todayStr = CalendarService.toDateString(new Date());
         let status: 'Pending' | 'Completed' | 'Overdue' = 'Pending';
         if (e.isCompleted) {
           status = 'Completed';
@@ -42,6 +48,30 @@ export class CalendarService {
         return tasks.filter(t => t.date >= start && t.date <= end);
       }
     return tasks;
+  }
+
+  static async completeTask(id: string): Promise<Task> {
+    const response = await apiClient.patch(`/calendar/events/${encodeURIComponent(id)}/complete`);
+    const event = response.data?.data;
+    if (!event) throw new Error('Calendar completion response did not include the updated event');
+    const tasks = await CalendarService.getCalendarEvents();
+    const updated = tasks.find((task) => task.id === String(event.id));
+    if (!updated) throw new Error('Updated calendar event was not returned by the calendar API');
+    return updated;
+  }
+
+  static async rescheduleTask(id: string, eventDate: string): Promise<Task> {
+    const response = await apiClient.patch(`/calendar/events/${encodeURIComponent(id)}/reschedule`, { eventDate });
+    const event = response.data?.data;
+    if (!event) throw new Error('Calendar reschedule response did not include the updated event');
+    const tasks = await CalendarService.getCalendarEvents();
+    const updated = tasks.find((task) => task.id === String(event.id));
+    if (!updated) throw new Error('Rescheduled event was not returned by the calendar API');
+    return updated;
+  }
+
+  static async cancelTask(id: string): Promise<void> {
+    await apiClient.patch(`/calendar/events/${encodeURIComponent(id)}/cancel`);
   }
 
   static async getStats(): Promise<CalendarStats> {
@@ -97,4 +127,3 @@ export class CalendarService {
     }));
   }
 }
-

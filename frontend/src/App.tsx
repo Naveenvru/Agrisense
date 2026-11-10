@@ -1,10 +1,12 @@
 import { BrowserRouter as Router, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { AuthProvider } from '@/context/AuthContext';
 import { ProtectedRoute } from '@/components/common/ProtectedRoute';
 import { ApplicationShell } from '@/layouts/ApplicationShell';
 import { ROUTES } from '@/config/routes';
 import { ModalProvider } from '@/components/providers/ModalProvider';
+import { BrandedLoader } from '@/components/common/BrandedLoader';
 
 // Pages
 import { LoginPage } from '@/features/auth/components/LoginPage';
@@ -33,6 +35,7 @@ function App() {
       <Router>
         <AuthProvider>
           <ModalProvider>
+            <Suspense fallback={<BrandedLoader />}>
             <Routes>
             {/* Public Routes */}
             <Route path={ROUTES.LOGIN} element={<LoginPage />} />
@@ -58,6 +61,7 @@ function App() {
             
             <Route path="*" element={<Navigate to={ROUTES.DASHBOARD} replace />} />
           </Routes>
+          </Suspense>
           <Toaster richColors position="top-right" />
           </ModalProvider>
         </AuthProvider>

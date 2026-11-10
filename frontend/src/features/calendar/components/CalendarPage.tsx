@@ -12,6 +12,7 @@ import { SkeletonCalendar, EmptyCalendarState } from './ui/states';
 
 import { Bell } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
+import { toast } from 'sonner';
 
 export function CalendarPage() {
   const [stats, setStats] = useState<CalendarStats | null>(null);
@@ -28,8 +29,7 @@ export function CalendarPage() {
 
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
 
-  useEffect(() => {
-    async function loadData() {
+  const loadData = useCallback(async () => {
       setIsLoading(true);
       try {
         const [statsData, today, upcoming, events, timeline] = await Promise.all([
@@ -47,12 +47,42 @@ export function CalendarPage() {
         setTimelineEvents(timeline);
       } catch (e) {
         console.error("Failed to load calendar data", e);
+        toast.error('Unable to refresh calendar data.');
       } finally {
         setIsLoading(false);
       }
-    }
-    loadData();
   }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleComplete = useCallback(async (task: Task) => {
+    try {
+      await CalendarService.completeTask(task.id);
+      setSelectedTask(null);
+      await loadData();
+      toast.success('Activity marked as completed.');
+    } catch (error) {
+      console.error('Failed to complete calendar activity', error);
+      toast.error('Unable to update this activity. Please try again.');
+      throw error;
+    }
+  }, [loadData]);
+
+  const handleReschedule = useCallback(async (task: Task, eventDate: string) => {
+    await CalendarService.rescheduleTask(task.id, eventDate);
+    setSelectedTask(null);
+    await loadData();
+    toast.success('Activity rescheduled.');
+  }, [loadData]);
+
+  const handleCancel = useCallback(async (task: Task) => {
+    await CalendarService.cancelTask(task.id);
+    setSelectedTask(null);
+    await loadData();
+    toast.success('Activity cancelled.');
+  }, [loadData]);
 
   const filterTasks = useCallback((tasks: Task[]) => {
     return tasks.filter(t => {
@@ -197,6 +227,9 @@ export function CalendarPage() {
         task={selectedTask} 
         isOpen={!!selectedTask} 
         onClose={() => setSelectedTask(null)} 
+        onComplete={handleComplete}
+        onReschedule={handleReschedule}
+        onCancel={handleCancel}
       />
 
     </div>

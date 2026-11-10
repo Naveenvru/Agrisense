@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Task } from '../types';
 import { Button } from '@/components/ui/button';
 import { X, MapPin, CheckCircle2, CalendarDays, Copy, ArrowRight, History } from 'lucide-react';
@@ -11,9 +11,15 @@ interface TaskDrawerProps {
   task: Task | null;
   isOpen: boolean;
   onClose: () => void;
+  onComplete: (task: Task) => Promise<void>;
+  onReschedule: (task: Task, eventDate: string) => Promise<void>;
+  onCancel: (task: Task) => Promise<void>;
 }
 
-export function TaskDrawer({ task, isOpen, onClose }: TaskDrawerProps) {
+export function TaskDrawer({ task, isOpen, onClose, onComplete, onReschedule, onCancel }: TaskDrawerProps) {
+  const [isCompleting, setIsCompleting] = useState(false);
+  const [isSavingDate, setIsSavingDate] = useState(false);
+  const [eventDate, setEventDate] = useState('');
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -24,6 +30,10 @@ export function TaskDrawer({ task, isOpen, onClose }: TaskDrawerProps) {
       document.body.style.overflow = 'unset';
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (task) setEventDate(task.date);
+  }, [task]);
 
   if (!isOpen || !task) return null;
 
@@ -58,17 +68,34 @@ export function TaskDrawer({ task, isOpen, onClose }: TaskDrawerProps) {
 
         {/* Action Bar (Productivity Features - UI Only) */}
         <div className="flex flex-wrap gap-2 p-4 border-b border-border/50 bg-background/50">
-          <Button size="sm" variant="outline" className="gap-2" disabled>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-2"
+            disabled={isCompleting || task.status === 'Completed'}
+            onClick={async () => {
+              setIsCompleting(true);
+              try {
+                await onComplete(task);
+              } finally {
+                setIsCompleting(false);
+              }
+            }}
+          >
             <CheckCircle2 className="w-4 h-4 text-success" />
-            Mark Complete
+            {isCompleting ? 'Saving...' : task.status === 'Completed' ? 'Completed' : 'Mark Complete'}
           </Button>
-          <Button size="sm" variant="outline" className="gap-2" disabled>
+          <Button size="sm" variant="outline" className="gap-2" disabled={isSavingDate || task.status === 'Completed'} onClick={async () => {
+            setIsSavingDate(true);
+            try { await onReschedule(task, eventDate); } finally { setIsSavingDate(false); }
+          }}>
             <CalendarDays className="w-4 h-4" />
-            Postpone
+            {isSavingDate ? 'Saving...' : 'Reschedule'}
           </Button>
-          <Button size="sm" variant="outline" className="gap-2" disabled>
+          <input aria-label="New task date" type="date" value={eventDate} min={new Date().toISOString().slice(0, 10)} onChange={(event) => setEventDate(event.target.value)} className="h-9 rounded-md border border-border bg-background px-2 text-sm" disabled={task.status === 'Completed'} />
+          <Button size="sm" variant="outline" className="gap-2" disabled={task.status === 'Completed'} onClick={() => onCancel(task)}>
             <Copy className="w-4 h-4" />
-            Duplicate
+            Cancel task
           </Button>
           <Button size="sm" variant="outline" className="gap-2 ml-auto" disabled>
             View Farm

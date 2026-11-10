@@ -19,8 +19,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.routes.disease import router as disease_router
 from api.routes.intelligence import router as intelligence_router
 from api.routes.market import router as market_router
+from api.routes.rag import router as rag_router
 from src.disease_detection.inference.predict import DiseasePredictor
 from src.rag.agricultural_kb import AgriculturalRAG
+from src.rag.bge_m3_kb import BgeM3AgriculturalKB
 
 # Configure structured logging
 logging.basicConfig(
@@ -49,6 +51,8 @@ async def lifespan(app: FastAPI):
     try:
         rag = AgriculturalRAG()
         logger.info(f"ChromaDB Vector Store loaded ({rag.collection.count()} advisories)")
+        bge_kb = BgeM3AgriculturalKB()
+        logger.info(f"BGE-M3 Multilingual Vector Store loaded ({bge_kb.count()} advisories)")
     except Exception as e:
         logger.warning(f"ChromaDB initialization notice: {e}")
 
@@ -76,6 +80,7 @@ app.add_middleware(
 app.include_router(market_router)
 app.include_router(disease_router)
 app.include_router(intelligence_router)
+app.include_router(rag_router)
 
 
 @app.get("/", tags=["Root"])

@@ -36,6 +36,15 @@ export class CalendarEvent {
   @Column({ name: 'completed_at', type: 'timestamp', nullable: true })
   completedAt: Date | null;
 
+  @Column({ name: 'is_cancelled', type: 'boolean', default: false })
+  isCancelled: boolean;
+
+  @Column({ name: 'cancelled_at', type: 'timestamp', nullable: true })
+  cancelledAt: Date | null;
+
+  @Column({ name: 'rescheduled_from', type: 'date', nullable: true })
+  rescheduledFrom: Date | null;
+
   @Column({ name: 'generated_by_weather', type: 'boolean', default: false })
   generatedByWeather: boolean;
 

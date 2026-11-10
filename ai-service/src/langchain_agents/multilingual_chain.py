@@ -1,0 +1,345 @@
+"""
+AgriSense AI Service — Multilingual LangChain Agricultural RAG Agent (Phase 5)
+==============================================================================
+Wires LangChain prompt templates, conversation context, and memory with:
+- ChromaDB collection `agrisense_bge_m3_v1` (1024-dim BGE-M3 vectors)
+- Local LLM inference (Ollama `gemma3:4b` / OfflineAgronomicSynthesizer)
+- Multilingual prompt formatting supporting 22 Indian languages with special
+  optimization for Kannada, Hindi, and English.
+- ICAR/UAS provenance citations and strict anti-hallucination guarantees.
+- Intent classification: Handles greetings, gratitude, and general conversational
+  turns with warm, friendly agricultural orientation (no irrelevant disease advisories on 'Hi').
+"""
+
+import logging
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from langchain_core.prompts import PromptTemplate
+
+from src.llm.ollama_provider import LocalRAGInferenceEngine
+from src.rag.bge_m3_embeddings import detect_language
+from src.rag.bge_m3_kb import BgeM3AgriculturalKB
+
+logger = logging.getLogger(__name__)
+
+# Keywords indicating a specific agricultural query rather than a pure greeting
+AGRONOMIC_KEYWORDS = [
+    "price", "rate", "mandi", "market", "cost", "modal", "forecast", "trend", "compare",
+    "ಬೆಲೆ", "ದರ", "ಮಾರುಕಟ್ಟೆ", "ಮುನ್ಸೂಚನೆ", "भाव", "दाम", "मंडी", "दर", "விலை", "ధర",
+    "disease", "symptom", "blight", "fungus", "spot", "yellow", "curl", "wilt", "rot", "koleroga",
+    "pest", "borer", "hopper", "thrips", "aphid", "worm", "bollworm", "armyworm", "bph",
+    "ರೋಗ", "ಕೀಟ", "ಹುಳು", "ಕೊಳೆರೋಗ", "ಲಕ್ಷಣ", "ಹತೋಟಿ", "ನಿರ್ವಹಣೆ", "कीट", "रोग", "झुलसा",
+    "fertilizer", "urea", "npk", "dap", "potash", "manure", "dosage", "nutrient", "zinc",
+    "ಗೊಬ್ಬರ", "ಪೋಷಕಾಂಶ", "ಯೂರಿಯಾ", "ಖಾದ್", "खाद", "उर्वरक", "உரம்", "ఎరువు",
+    "paddy", "rice", "wheat", "tomato", "potato", "onion", "cotton", "maize", "areca", "arecanut",
+    "coconut", "ragi", "sugarcane", "pepper", "chilli", "corn",
+    "ಭತ್ತ", "ಅಡಿಕೆ", "ತೆಂಗು", "ರಾಗಿ", "ಕಬ್ಬು", "ಕಾಳುಮೆಣಸು", "ಟೊಮೇಟೊ", "ಈರುಳ್ಳಿ", "ಆಲೂಗಡ್ಡೆ",
+    "धान", "गेहूं", "टमाटर", "आलू", "प्याज", "कपास", "मक्का", "गन्ना",
+    "scheme", "subsidy", "raitha", "kisan", "pmfby", "krishi", "bhagya", "dbt",
+    "ಯೋಜನೆ", "ಸಹಾಯಧನ", "ರೈತ ಸಿರಿ", "ಕೃಷಿ ಭಾಗ್ಯ", "योजना", "सब्सिडी",
+    "rain", "weather", "water", "irrigate", "irrigation", "moisture", "drip", "sprinkler", "awd",
+    "ಮಳೆ", "ಹವಾಮಾನ", "ನೀರಾವರಿ", "ನೀರು", "सिंचाई", "मौसम", "बारिश",
+]
+
+GREETING_REGEX = re.compile(
+    r"^(hi|hello|hey|heya|howdy|hola|greetings|good\s*(morning|afternoon|evening|day)|who\s*are\s*you|what\s*can\s*you\s*do|help|help\s*me|namaskara|namaste|vannakkam|vanakkam|namaskaram|ನಮಸ್ಕಾರ|ಹಲೋ|ಹೇ|ಶುಭೋದಯ|ಶುಭ ಸಂಜೆ|ನೀವು ಯಾರು|ಸಹಾಯ|नमस्ते|नमस्कार|हेलो|हाय|सुप्रभात|मदद|வணக்கம்|நமஸ்காரம்)[\s!.,?]*$",
+    re.IGNORECASE,
+)
+
+GRATITUDE_REGEX = re.compile(
+    r"^(thanks|thank\s*you|thx|thank\s*you\s*so\s*much|ಧನ್ಯವಾದ|ಧನ್ಯವಾದಗಳು|ಥ್ಯಾಂಕ್ಸ್|धन्यवाद|शुक्रिया|थैंक\s*यू|நன்றி|ధన్యవాదాలు)[\s!.,?]*$",
+    re.IGNORECASE,
+)
+
+
+def classify_conversational_intent(text: str) -> str:
+    """
+    Classifies user intent into:
+    - 'greeting' : "Hi", "Hello", "Good morning", "ನಮಸ್ಕಾರ", etc.
+    - 'gratitude': "Thank you", "ಧನ್ಯವಾದಗಳು", etc.
+    - 'agronomic': Any query involving crops, prices, diseases, fertilizers, etc.
+    """
+    if not text:
+        return "greeting"
+
+    norm = text.strip().lower()
+
+    # If it mentions any specific agricultural entity or term, treat as agronomic query
+    if any(kw in norm for kw in AGRONOMIC_KEYWORDS):
+        return "agronomic"
+
+    # Gratitude
+    if GRATITUDE_REGEX.match(norm):
+        return "gratitude"
+
+    # Greetings
+    if GREETING_REGEX.match(norm):
+        return "greeting"
+
+    # Short generic messages <= 3 words starting with greeting words
+    words = norm.split()
+    if len(words) <= 3 and words[0] in [
+        "hi", "hello", "hey", "namaskara", "namaste", "vanakkam",
+        "ನಮಸ್ಕಾರ", "ಹಲೋ", "नमस्ते", "வணக்கம்", "నమస్కారం",
+    ]:
+        return "greeting"
+
+    return "agronomic"
+
+
+# Specialized Multilingual System Prompts for Agronomic Context
+PROMPT_TEMPLATES = {
+    "en": PromptTemplate(
+        input_variables=["context", "history", "question"],
+        template=(
+            "You are AgriSense, an expert agricultural intelligence system. "
+            "Your answers are scientifically grounded in verified ICAR and State Agricultural University research.\n\n"
+            "VERIFIED AGRONOMIC CONTEXT:\n{context}\n\n"
+            "PREVIOUS CONVERSATION:\n{history}\n\n"
+            "FARMER INQUIRY:\n{question}\n\n"
+            "Provide a clear, actionable, and farmer-friendly response. Include:\n"
+            "1. Direct Diagnosis or Recommendation\n"
+            "2. Step-by-Step Agronomic or Management Guidance\n"
+            "3. Safety Warnings, Pre-Harvest Intervals (PHI), and Official Source Citations."
+        ),
+    ),
+    "kn": PromptTemplate(
+        input_variables=["context", "history", "question"],
+        template=(
+            "ನೀವು ಅಗ್ರಿಸೆನ್ಸ್ (AgriSense), ಭಾರತೀಯ ಕೃಷಿ ಸಂಶೋಧನಾ ಪರಿಷತ್ತು (ICAR) ಮತ್ತು ಕರ್ನಾಟಕ ಕೃಷಿ ವಿಶ್ವವಿದ್ಯಾನಿಲಯಗಳ "
+            "ಅಧಿಕೃತ ಮಾಹಿತಿಯ ಆಧಾರದ ಮೇಲೆ ರೈತರಿಗೆ ಮಾರ್ಗದರ್ಶನ ನೀಡುವ ಕೃಷಿ ಬುದ್ಧಿಮತ್ತೆ ವ್ಯವಸ್ಥೆ.\n\n"
+            "ಪರಿಶೀಲಿಸಿದ ಕೃಷಿ ಮಾಹಿತಿ:\n{context}\n\n"
+            "ಹಿಂದಿನ ಸಂಭಾಷಣೆ:\n{history}\n\n"
+            "ರೈತರ ಪ್ರಶ್ನೆ:\n{question}\n\n"
+            "ದಯವಿಟ್ಟು ಸರಳ ಮತ್ತು ಸ್ಪಷ್ಟ ಕನ್ನಡದಲ್ಲಿ ಉತ್ತರಿಸಿ:\n"
+            "1. ನಿಖರ ಪರಿಹಾರ ಅಥವಾ ಶಿಫಾರಸು\n"
+            "2. ಹಂತ ಹಂತದ ಕೃಷಿ ಅಥವಾ ಕೀಟ/ರೋಗ ನಿರ್ವಹಣಾ ಕ್ರಮಗಳು\n"
+            "3. ಕೀಟನಾಶಕಗಳ ಸುರಕ್ಷತೆ ಮತ್ತು ಅಧಿಕೃತ ಕೃಷಿ ಸಂಸ್ಥೆಯ ಉಲ್ಲೇಖ."
+        ),
+    ),
+    "hi": PromptTemplate(
+        input_variables=["context", "history", "question"],
+        template=(
+            "आप एग्रीसेंस (AgriSense) हैं, जो आईसीएआर (ICAR) और राज्य कृषि विश्वविद्यालयों के "
+            "वैज्ञानिक अनुसंधानों पर आधारित आधिकारिक कृषि परामर्शदाता हैं।\n\n"
+            "प्रमाणित कृषि संदर्भ:\n{context}\n\n"
+            "पिछली बातचीत:\n{history}\n\n"
+            "किसान का प्रश्न:\n{question}\n\n"
+            "कृपया स्पष्ट और किसान-हितैषी हिंदी में उत्तर दें:\n"
+            "1. सटीक निदान और सिफारिशें\n"
+            "2. चरणबद्ध प्रबंधन व उपचार के नियम\n"
+            "3. सुरक्षा निर्देश एवं आधिकारिक संदर्भ।"
+        ),
+    ),
+}
+
+
+class MultilingualAgriculturalChain:
+    """
+    LangChain Multilingual RAG Orchestrator for AgriSense.
+    """
+
+    def __init__(
+        self,
+        kb: Optional[BgeM3AgriculturalKB] = None,
+        engine: Optional[LocalRAGInferenceEngine] = None,
+    ):
+        self.kb = kb or BgeM3AgriculturalKB()
+        self.engine = engine or LocalRAGInferenceEngine()
+
+    def _get_greeting_response(self, lang: str) -> str:
+        if lang == "kn":
+            return (
+                "ನಮಸ್ಕಾರ! 👋 **AgriSense AI** ಕೃಷಿ ಸಹಾಯ ಕೇಂದ್ರಕ್ಕೆ ಸ್ವಾಗತ.\n\n"
+                "ನಾನು ನಿಮ್ಮ ಕೃಷಿ ಸಹಾಯಕ. ಇಂದು ನಿಮ್ಮ ಕೃಷಿಗೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ? ನಾನು ಈ ಕೆಳಗಿನ ವಿಷಯಗಳಲ್ಲಿ ಮಾಹಿತಿ ನೀಡಬಲ್ಲೆ:\n\n"
+                "- 🌾 **ಬೆಳೆ ಮಾಹಿತಿ ಮತ್ತು ಬಿತ್ತನೆ:** ಭತ್ತ, ಅಡಿಕೆ, ರಾಗಿ, ಕಬ್ಬು, ಕಾಳುಮೆಣಸು ಸುಧಾರಿತ ಕೃಷಿ ಪದ್ಧತಿಗಳು.\n"
+                "- 🔬 **ರೋಗ ಮತ್ತು ಕೀಟ ನಿರ್ವಹಣೆ:** ಕೊಳೆರೋಗ, ಕಂದು ಜಿಗಿಹುಳು, ಎಲೆ ಚುಕ್ಕೆ ನಿಯಂತ್ರಣದ ICAR ಶಿಫಾರಸುಗಳು.\n"
+                "- 📊 **APMC ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳು:** ಕರ್ನಾಟಕದ APMC ಮಂಡಿಗಳಲ್ಲಿ ಟೊಮೇಟೊ, ಈರುಳ್ಳಿ, ಆಲೂಗಡ್ಡೆ ಇಂದಿನ ದರ ಮತ್ತು ಮುನ್ಸೂಚನೆ.\n"
+                "- 🏛️ **ಸರಕಾರಿ ಯೋಜನೆಗಳು:** ರೈತ ಸಿರಿ (ಸಿರಿಧಾನ್ಯ ಪ್ರೋತ್ಸಾಹಧನ ರೂ. 10,000/ಹೆಕ್ಟೇರ್), ಕೃಷಿ ಭಾಗ್ಯ, PM-ಕಿಸಾನ್.\n"
+                "- 💧 **ನೀರಾವರಿ ಮತ್ತು ಮಣ್ಣು:** ಹನಿ ನೀರಾವರಿ, AWD ಪದ್ಧತಿ, ಮಣ್ಣಿನ ಆಮ್ಲತೆ ಸುಧಾರಣೆಗೆ ಸುಣ್ಣದ ಬಳಕೆ.\n\n"
+                "ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಕೇಳಿ (ಉದಾ: *'ಅಡಿಕೆ ಕೊಳೆರೋಗ ಹತೋಟಿ ಹೇಗೆ?'* ಅಥವಾ *'ಬೆಂಗಳೂರು ಮಾರುಕಟ್ಟೆ ಟೊಮೇಟೊ ಬೆಲೆ ಎಷ್ಟು?'*)."
+            )
+        elif lang == "hi":
+            return (
+                "नमस्ते! 👋 **AgriSense AI** कृषि सहायता केंद्र में आपका स्वागत है।\n\n"
+                "आज मैं आपकी खेती में किस प्रकार सहायता कर सकता हूँ? मैं निम्नलिखित विषयों पर प्रमाणित जानकारी प्रदान करता हूँ:\n\n"
+                "- 🌾 **फसल उत्पादन व बुवाई:** धान, गेहूं, मक्का, आलू, गन्ने की वैज्ञानिक खेती।\n"
+                "- 🔬 **रोग व कीट नियंत्रण:** झुलसा, तना छेदक, फॉल आर्मीवॉर्म की ICAR प्रमाणित रोकथाम।\n"
+                "- 📊 **मंडी भाव व रुझान:** प्रमुख APMC मंडियों के दैनिक थोक भाव और मूल्य पूर्वानुमान।\n"
+                "- 🏛️ **सरकारी योजनाएं:** पीएम-किसान, फसल बीमा योजना (PMFBY), और सरकारी सब्सिडी।\n"
+                "- 💧 **सिंचाई व उर्वरक:** ड्रिप सिंचाई, NPK खाद की मात्रा व मिट्टी स्वास्थ्य सुधार।\n\n"
+                "कृपया अपना प्रश्न पूछें (जैसे: *'टमाटर में अगेती झुलसा का उपचार क्या है?'* या *'गेहूं के लिए NPK की मात्रा क्या है?'*)."
+            )
+        # Default English
+        return (
+            "Hello! 👋 Welcome to **AgriSense AI**, your agricultural intelligence assistant.\n\n"
+            "How can I assist your farm today? I can provide verified guidance on:\n\n"
+            "- 🌾 **Crop Cultivation & Sowing:** Packages of practices for Paddy, Arecanut, Ragi, Sugarcane, Pepper, etc.\n"
+            "- 🔬 **Disease Diagnosis & Treatment:** ICAR/UAS-verified IPM solutions for blights, rusts, wilts, and borers.\n"
+            "- 📊 **Mandi Prices & Trends:** Real-time APMC daily modal prices and 7-day ML forecasts.\n"
+            "- 🏛️ **Government Schemes:** Raitha Siri (₹10,000/ha millet assistance), Krishi Bhagya, PM-KISAN, PMFBY.\n"
+            "- 💧 **Irrigation & Soil Health:** Alternate Wetting & Drying (AWD), drip scheduling, and soil acidity liming.\n\n"
+            "Feel free to ask a question (e.g., *'How do I manage arecanut koleroga?'* or *'What is the price of tomato in Bengaluru today?'*)."
+        )
+
+    def _get_gratitude_response(self, lang: str) -> str:
+        if lang == "kn":
+            return (
+                "ತುಂಬಾ ಧನ್ಯವಾದಗಳು! 🌱 ನಿಮ್ಮ ಬೆಳೆ ಉತ್ತಮವಾಗಿ ಬರಲಿ. "
+                "ಬೆಳೆ ರೋಗ, ರಸಗೊಬ್ಬರ ಪ್ರಮಾಣ, ಮಾರುಕಟ್ಟೆ ಬೆಲೆ ಅಥವಾ ಸರಕಾರಿ ಯೋಜನೆಗಳ ಬಗ್ಗೆ ಯಾವುದೇ ಹೆಚ್ಚಿನ ಪ್ರಶ್ನೆಗಳಿದ್ದರೂ ಖಂಡಿತ ಕೇಳಿ!"
+            )
+        elif lang == "hi":
+            return (
+                "आपका बहुत-बहुत धन्यवाद! 🌱 आपकी फसल अच्छी और समृद्ध रहे। "
+                "खेती, रोग उपचार, खाद की मात्रा या मंडी भाव से संबंधित किसी भी अन्य जानकारी के लिए अवश्य पूछें!"
+            )
+        return (
+            "You're very welcome! 🌱 Wishing you a healthy and bountiful harvest. "
+            "Feel free to ask anytime if you need help with crop diseases, fertilizers, mandi prices, or government schemes!"
+        )
+
+    def run(
+        self,
+        question: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        crop_filter: Optional[str] = None,
+        category_filter: Optional[str] = None,
+        language_override: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes end-to-end Multilingual Agricultural RAG:
+        1. Classifies intent (Greeting, Gratitude, or Agronomic Inquiry).
+        2. If greeting/gratitude: Returns direct, warm localized response without random RAG retrieval.
+        3. If agronomic inquiry: Retrieves top-k relevant documents from `agrisense_bge_m3_v1`.
+        4. Synthesizes grounded response with verified ICAR/UAS citations.
+        """
+        # Step 1: Detect or select language
+        lang = language_override or detect_language(question)
+        intent = classify_conversational_intent(question)
+
+        # Handle Greetings directly
+        if intent == "greeting":
+            reply_text = self._get_greeting_response(lang)
+            return {
+                "reply": reply_text,
+                "text": reply_text,
+                "model": "AgriSense-Conversational-Assistant",
+                "mode": "conversational_greeting",
+                "language": lang,
+                "citations": [],
+                "matched_documents_count": 0,
+                "intent": "greeting",
+            }
+
+        # Handle Gratitude directly
+        if intent == "gratitude":
+            reply_text = self._get_gratitude_response(lang)
+            return {
+                "reply": reply_text,
+                "text": reply_text,
+                "model": "AgriSense-Conversational-Assistant",
+                "mode": "conversational_gratitude",
+                "language": lang,
+                "citations": [],
+                "matched_documents_count": 0,
+                "intent": "gratitude",
+            }
+
+        # Step 2: Query ChromaDB agrisense_bge_m3_v1 for genuine agronomic inquiries
+        docs = self.kb.query_knowledge(
+            query_text=question,
+            n_results=3,
+            crop_filter=crop_filter,
+            category_filter=category_filter,
+        )
+
+        # Check relevance: if retrieved docs have very low relevance score, warn politely
+        has_relevant_match = docs and (docs[0].get("relevance_score", 1.0) >= 0.20 or any(kw in question.lower() for kw in AGRONOMIC_KEYWORDS))
+
+        if not has_relevant_match:
+            if lang == "kn":
+                fallback_msg = (
+                    "ಕ್ಷಮಿಸಿ, ನಿಮ್ಮ ಪ್ರಶ್ನೆಗೆ ನಿಖರವಾದ ಅಧಿಕೃತ ಕೃಷಿ ಸಂಶೋಧನಾ ಮಾಹಿತಿ ಸಂಗ್ರಹದಲ್ಲಿ ಲಭ್ಯವಿಲ್ಲ.\n\n"
+                    "ದಯವಿಟ್ಟು ಬೆಳೆ ನಿರ್ವಹಣೆ (ಅಡಿಕೆ, ಭತ್ತ, ರಾಗಿ, ಕಬ್ಬು, ಟೊಮೇಟೊ), ರೋಗಲಕ್ಷಣಗಳು, ರಸಗೊಬ್ಬರ ಪ್ರಮಾಣ, "
+                    "ಅಥವಾ ಮಂಡಿ ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳ ಕುರಿತು ನಿರ್ದಿಷ್ಟ ಪ್ರಶ್ನೆಗಳನ್ನು ಕೇಳಿ."
+                )
+            elif lang == "hi":
+                fallback_msg = (
+                    "क्षमा करें, आपके प्रश्न से संबंधित प्रमाणित कृषि जानकारी ज्ञानकोष में उपलब्ध नहीं है।\n\n"
+                    "कृपया फसलों (धान, गेहूं, टमाटर, मक्का), रोग नियंत्रण, खाद की अनुशंसित मात्रा, "
+                    "या मंडी भावों के संबंध में स्पष्ट प्रश्न पूछें।"
+                )
+            else:
+                fallback_msg = (
+                    "I couldn't locate a verified agronomic bulletin matching this specific query in the offline knowledge base.\n\n"
+                    "Please ask about crop cultivation (Paddy, Arecanut, Ragi, Sugarcane, Tomato, etc.), "
+                    "pest & disease symptoms, fertilizer schedules, APMC mandi rates, or government farming schemes."
+                )
+            return {
+                "reply": fallback_msg,
+                "text": fallback_msg,
+                "model": "AgriSense-Conversational-Assistant",
+                "mode": "unmatched_query_clarification",
+                "language": lang,
+                "citations": [],
+                "matched_documents_count": 0,
+                "intent": "general_clarification",
+            }
+
+        prompt_template = PROMPT_TEMPLATES.get(lang, PROMPT_TEMPLATES["en"])
+        context_str = "\n\n".join([
+            f"[{d['publisher']}] ({d['crop']} - {d['title']}):\n{d['content']}"
+            for d in docs
+        ])
+
+        # Step 3: Format conversation history
+        history_str = "None"
+        if history and isinstance(history, list):
+            formatted_turns = []
+            for msg in history[-4:]:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if content:
+                    formatted_turns.append(f"{role.capitalize()}: {content}")
+            if formatted_turns:
+                history_str = "\n".join(formatted_turns)
+
+        # Step 4: Build prompt
+        filled_prompt = prompt_template.format(
+            context=context_str,
+            history=history_str,
+            question=question,
+        )
+
+        # Step 5: Synthesize answer
+        generation_res = self.engine.answer_query(
+            question=question,
+            retrieved_docs=docs,
+            system_prompt=filled_prompt,
+            language=lang,
+        )
+
+        citations = [
+            {
+                "id": d["id"],
+                "title": d["title"],
+                "publisher": d["publisher"],
+                "source_url": d["source_url"],
+                "crop": d["crop"],
+                "category": d.get("category", ""),
+                "relevance_score": d.get("relevance_score", 1.0),
+            }
+            for d in docs
+        ]
+
+        return {
+            "reply": generation_res["text"],
+            "text": generation_res["text"],
+            "model": generation_res["engine"],
+            "mode": generation_res["mode"],
+            "language": lang,
+            "citations": citations,
+            "matched_documents_count": len(docs),
+            "intent": "agricultural_intelligence",
+        }

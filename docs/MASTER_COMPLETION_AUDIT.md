@@ -9,6 +9,24 @@ Audit date: 2026-10-30. This records source-level implementation and local verif
 - Integrations present in source: OpenWeather, Gemini, a market collector interface, and abstract notification interfaces. No configured live market collector or concrete WhatsApp/SMS provider was available for verification.
 - Backend uses manually maintained SQL schema/migrations; TypeORM synchronization is disabled.
 
+## Visual documentation integration
+
+The report-ready editable diagrams are maintained in the [AgriSense final-project visual chapter](final-project/README.md), with authoritative numbering in the [diagram index](final-project/DIAGRAM_INDEX.md). Use these figure ranges in the corresponding report chapters:
+
+| Report chapter | Figures |
+|---|---|
+| System architecture and deployment | 1.1-1.7 |
+| Database design and data stores | 2.1-2.8 |
+| Data engineering | 3.1-3.10 |
+| Machine learning | 4.1-4.10 |
+| Chatbot and RAG | 5.1-5.13 |
+| Disease detection | 6.1-6.7 |
+| Calendar and notifications | 7.1-7.11 |
+| UML and interactions | 8.1-8.12 |
+| Data-flow diagrams | 9.1-9.7 |
+
+Every figure is editable Mermaid source and is linked from the index. Solid edges represent source-supported application paths; dashed edges and status diagrams identify configuration-dependent or non-deployed behavior.
+
 ## Completion matrix
 
 | Area | Status | Evidence and remaining work |

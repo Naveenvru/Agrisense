@@ -85,7 +85,8 @@ export function DiseasePage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type) || file.size > 10 * 1024 * 1024) {
       toast.error('Please select a valid image file (JPEG, PNG, WebP).');
       return;
     }
@@ -300,7 +301,7 @@ export function DiseasePage() {
                     <div className="absolute inset-0 bg-primary/10 flex flex-col items-center justify-center pointer-events-none">
                       <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-primary to-transparent shadow-[0_0_15px_#22c55e] animate-bounce" />
                       <div className="bg-background/90 text-primary text-xs font-mono px-3 py-1.5 rounded-full flex items-center gap-2 border border-primary/30 shadow-lg">
-                        <Sparkles className="w-3.5 h-3.5 animate-spin" /> Gemini Vision AI Scanning...
+                        <Sparkles className="w-3.5 h-3.5 animate-spin" /> AgriSense vision model scanning...
                       </div>
                     </div>
                   )}
@@ -371,11 +372,11 @@ export function DiseasePage() {
               >
                 {isScanning ? (
                   <>
-                    <RefreshCw className="w-5 h-5 animate-spin" /> Analyzing with Gemini AI...
+                    <RefreshCw className="w-5 h-5 animate-spin" /> Analyzing with AgriSense vision model...
                   </>
                 ) : (
                   <>
-                    <Bug className="w-5 h-5" /> Run Gemini Diagnostic Scan
+                    <Bug className="w-5 h-5" /> Run Disease Detection Scan
                   </>
                 )}
               </Button>
@@ -394,7 +395,7 @@ export function DiseasePage() {
                 Ready for Crop Pathology Scan
               </h3>
               <p className="text-text-secondary max-w-md text-sm mb-6">
-                Upload or snap a photo of any unhealthy leaf, crop, or fruit. Google Gemini AI will inspect the photo against agronomical diagnostic models to generate an instant treatment plan.
+                Upload or snap a photo of any unhealthy leaf, crop, or fruit.                 The AgriSense vision model will classify supported crop and disease patterns and report its confidence.
               </p>
               <div className="grid grid-cols-2 gap-3 text-left w-full max-w-sm text-xs text-text-secondary">
                 <div className="flex items-center gap-2 p-2 bg-surface/50 rounded-lg">
@@ -421,7 +422,7 @@ export function DiseasePage() {
               </div>
               <div>
                 <h3 className="text-lg font-heading font-medium text-text-primary">
-                  Consulting Gemini Vision Pathology Intelligence...
+                  Running AgriSense Disease Detection...
                 </h3>
                 <p className="text-xs text-text-secondary mt-1">
                   Inspecting image texture, leaf spots, and plant symptoms against agricultural database

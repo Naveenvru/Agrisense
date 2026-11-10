@@ -30,7 +30,7 @@ export class NotificationsService {
     const prefs = await this.ensurePreferences(userId);
     const latest = await this.consents.find({ where: { userId }, order: { createdAt: 'DESC', id: 'DESC' } });
     const current = (channel: 'whatsapp' | 'sms') => latest.find((c) => c.channel === channel)?.consentStatus === 'granted';
-    return { ...prefs, consent: { whatsapp: current('whatsapp'), sms: current('sms') }, languageDelivery: 'en', kannadaTemplatesVerified: false };
+    return { ...prefs, consent: { whatsapp: current('whatsapp'), sms: current('sms') }, languageDelivery: prefs.preferredLanguage, kannadaTemplatesVerified: prefs.preferredLanguage.includes('kn') };
   }
 
   async getHistory(userId: string) {

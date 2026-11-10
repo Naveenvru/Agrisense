@@ -24,8 +24,17 @@ export interface GeminiExplainResponse {
 export interface GeminiDiseaseResponse {
   success: boolean;
   data: {
-    diagnosis: string;
-    model: string;
+    predicted_crop?: string;
+    predicted_condition?: string;
+    confidence_score?: number;
+    uncertainty_advisory?: string;
+    prediction?: string;
+    disease?: string;
+    diagnosis?: string;
+    confidence?: number;
+    top_predictions?: Array<{ label: string; confidence: number }>;
+    model_version?: string;
+    model?: string;
   };
 }
 
@@ -57,7 +66,19 @@ export const geminiService = {
     cropName?: string;
     notes?: string;
   }): Promise<{ diagnosis: string; model: string }> => {
-    const response = await apiClient.post<GeminiDiseaseResponse>('/gemini/analyze-disease', params);
-    return response.data.data;
+    const response = await apiClient.post<GeminiDiseaseResponse>('/ai/disease/detect', {
+      imageBase64: params.imageBase64,
+      cropName: params.cropName,
+    });
+    const data = response.data.data;
+    return {
+      diagnosis: [
+        `Predicted crop: ${data.predicted_crop || 'Unknown'}`,
+        `Predicted condition: ${data.predicted_condition || 'Inconclusive'}`,
+        `Confidence: ${typeof data.confidence_score === 'number' ? `${Math.round(data.confidence_score * 100)}%` : 'Unavailable'}`,
+        data.uncertainty_advisory || '',
+      ].filter(Boolean).join('\n'),
+      model: data.model || data.model_version || 'AgriSense MobileNetV3 disease model',
+    };
   },
 };

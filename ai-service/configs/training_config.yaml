@@ -1,0 +1,125 @@
+# AgriSense ML Training Orchestration Configuration Template
+# Target: NVIDIA T4 GPU (16 GB VRAM) on Google Colab | Local Development (16 GB RAM)
+# Strict Requirement: Model training is NOT STARTED. Configuration driven.
+
+pipeline:
+  version: "stage4-v1"
+  data_splits_root: "datasets/stage4_splits"
+  features_root: "datasets/stage3_features"
+  model_training_started: false
+
+environment:
+  target_hardware: "NVIDIA T4 GPU"
+  vram_limit_gb: 12.0
+  ram_policy_limit: "3GB"
+  threads: 2
+  deterministic_seed: 42
+  mixed_precision: true
+
+storage:
+  drive_root: "/content/drive/MyDrive/AgriSense_ML"
+  local_staging_root: "/content/runtime_data"
+  use_local_staging: true
+  directories:
+    - "datasets/stage3_features"
+    - "datasets/stage4_splits"
+    - "experiments/baselines"
+    - "experiments/lightgbm"
+    - "experiments/catboost"
+    - "experiments/xgboost"
+    - "experiments/lstm"
+    - "experiments/gru"
+    - "checkpoints"
+    - "trained_models"
+    - "evaluation"
+    - "logs"
+    - "configuration"
+
+commodities:
+  - paddy
+  - wheat
+  - potato
+  - onion
+  - tomato
+
+horizons_days:
+  - 1
+  - 7
+  - 14
+  - 30
+  - 60
+
+target_definitions:
+  primary: exact_calendar_day
+  secondary:
+    - tolerance_calendar_day
+    - next_observation
+
+expanding_window_folds:
+  fold_1:
+    train_period: "2001-01-01 to 2019-12-31"
+    purge_boundary: "2020-01-01"
+    validation_period: "2020-01-01 to 2021-12-31"
+  fold_2:
+    train_period: "2001-01-01 to 2021-12-31"
+    purge_boundary: "2022-01-01"
+    validation_period: "2022-01-01 to 2023-12-31"
+  fold_3:
+    train_period: "2001-01-01 to 2023-12-31"
+    purge_boundary: "2024-01-01"
+    validation_period: "2024-01-01 to 2025-12-31"
+  final_development:
+    train_period: "2001-01-01 to 2025-12-31"
+    purge_boundary: "2026-01-01"
+    final_holdout_period: "2026-01-01 to 2026-12-31"
+
+model_families:
+  baselines:
+    - last_observation
+    - seasonal_naive
+  gbdt:
+    lightgbm:
+      n_estimators: 500
+      learning_rate: 0.03
+      max_depth: 6
+      num_leaves: 31
+      subsample: 0.8
+      colsample_bytree: 0.8
+      early_stopping_rounds: 50
+    catboost:
+      iterations: 500
+      learning_rate: 0.03
+      depth: 6
+      early_stopping_rounds: 50
+    xgboost:
+      n_estimators: 500
+      learning_rate: 0.03
+      max_depth: 6
+      subsample: 0.8
+      colsample_bytree: 0.8
+      early_stopping_rounds: 50
+  deep_learning:
+    lstm:
+      sequence_length: 30
+      hidden_dim: 64
+      num_layers: 2
+      dropout: 0.2
+      batch_size: 256
+      learning_rate: 0.001
+      epochs: 20
+    gru:
+      sequence_length: 30
+      hidden_dim: 64
+      num_layers: 2
+      dropout: 0.2
+      batch_size: 256
+      learning_rate: 0.001
+      epochs: 20
+
+pre_training_guard:
+  enforce_phase2_reports: true
+  enforce_split_manifests: true
+  enforce_zero_leakage: true
+  isolate_holdout_2026: true
+  block_training_on_violation: true
+

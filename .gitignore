@@ -132,6 +132,16 @@ wandb/
 mlruns/
 lightning_logs/
 
+# Local Training & Research Artifacts
+.tmp/
+datasets/
+ai-service/csv/
+ai-service/data/
+ai-service/notebooks/
+ai-service/reports/
+ai-service/scratch/
+ai-service/models/stage5-v1/
+
 # ------------------------------------------------------------------------------
 # 6. Logs & Debug Artifacts
 # ------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import {
   Controller,
+  Body,
   Post,
   Get,
   Patch,
@@ -74,5 +75,17 @@ export class CalendarController {
       message: 'Event marked as completed',
       data: event,
     };
+  }
+
+  @ApiOperation({ summary: 'Reschedule a pending calendar event' })
+  @Patch('events/:id/reschedule')
+  async rescheduleEvent(@Param('id') id: string, @Req() req: any, @Body() body: { eventDate: string }) {
+    return { data: await this.calendarService.reschedule(id, body.eventDate, req.user.id) };
+  }
+
+  @ApiOperation({ summary: 'Cancel a pending calendar event' })
+  @Patch('events/:id/cancel')
+  async cancelEvent(@Param('id') id: string, @Req() req: any) {
+    return { data: await this.calendarService.cancel(id, req.user.id) };
   }
 }

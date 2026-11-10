@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, HttpStatus, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -7,6 +7,7 @@ import { UserSettings } from '../settings/user-settings.entity';
 import { AiGatewayService } from './ai-gateway.service';
 import { AiChatDto } from './dto/chat.dto';
 import { AiMlServiceClient, ForecastRequestDto } from './ai-ml-service.client';
+import { ApplicationChatService } from './application-chat.service';
 
 @ApiTags('AI Gateway')
 @ApiBearerAuth()
@@ -16,6 +17,7 @@ export class AiController {
   constructor(
     private readonly ai: AiGatewayService,
     private readonly aiMlClient: AiMlServiceClient,
+    private readonly applicationChat: ApplicationChatService,
     @InjectRepository(UserSettings) private readonly settings: Repository<UserSettings>,
   ) {}
 
@@ -31,7 +33,7 @@ export class AiController {
   async chat(@Req() req: any, @Body() dto: AiChatDto) {
     const settings = await this.settings.findOne({ where: { userId: req.user.id } });
     if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
-    const data = await this.aiMlClient.chat(dto.prompt, dto.history);
+    const data = await this.applicationChat.answer(req.user.id, dto.prompt, dto.history);
     return { success: true, data };
   }
 
@@ -61,5 +63,57 @@ export class AiController {
     if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
     const data = await this.aiMlClient.predictDisease(body.imageBase64);
     return { success: true, data };
+  }
+
+  // --- Offline Multilingual RAG Endpoints (Phase 7) ---
+
+  @Post('rag/chat')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Conversational offline RAG query grounded in BGE-M3 ChromaDB' })
+  async chatRag(@Req() req: any, @Body() body: { message: string; conversationId?: string; history?: any[]; cropFilter?: string; categoryFilter?: string; language?: string }) {
+    const settings = await this.settings.findOne({ where: { userId: req.user.id } });
+    if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
+    const data = await this.applicationChat.answer(req.user.id, body.message, body.history);
+    return { success: true, data };
+  }
+
+  @Post('rag/search')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Raw semantic vector search across agrisense_bge_m3_v1' })
+  async searchRag(@Req() req: any, @Body() body: { query: string; nResults?: number; cropFilter?: string; categoryFilter?: string; languageFilter?: string }) {
+    const data = await this.aiMlClient.searchRag(body.query, body.nResults, body.cropFilter, body.categoryFilter, body.languageFilter);
+    return { success: true, data };
+  }
+
+  @Post('rag/ingest')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Ingest agronomic text documents into agrisense_bge_m3_v1 collection' })
+  async ingestRag(@Req() req: any, @Body() body: { title: string; content: string; publisher?: string; sourceUrl?: string; crop?: string; category?: string; language?: string }) {
+    const data = await this.aiMlClient.ingestRag(body);
+    return { success: true, data };
+  }
+
+  @Get('rag/health')
+  @ApiOperation({ summary: 'Check health of BGE-M3 ChromaDB, memory profile, and local LLM' })
+  async getRagHealth() {
+    return this.aiMlClient.getRagHealth();
+  }
+
+  @Get('rag/models')
+  @ApiOperation({ summary: 'Get details of loaded BGE-M3 embedding model and local LLM' })
+  async getRagModels() {
+    return this.aiMlClient.getRagModels();
+  }
+
+  @Get('rag/languages')
+  @ApiOperation({ summary: 'Get supported Indian languages in AgriSense RAG' })
+  async getRagLanguages() {
+    return this.aiMlClient.getRagLanguages();
+  }
+
+  @Delete('rag/conversations/:id')
+  @ApiOperation({ summary: 'Clear conversation memory session' })
+  async deleteRagConversation(@Param('id') id: string) {
+    return this.aiMlClient.deleteRagConversation(id);
   }
 }
