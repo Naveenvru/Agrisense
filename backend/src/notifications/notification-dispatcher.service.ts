@@ -46,7 +46,9 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
         processed++;
       } catch (error) {
         this.logger.error(`Notification job ${job.id} failed`, error instanceof Error ? error.stack : undefined);
-        job.executionStatus = 'retry_pending';
+        job.retryCount = (job.retryCount || 0) + 1;
+        const maxRetries = Number(process.env.NOTIFICATION_MAX_RETRIES || 3);
+        job.executionStatus = job.retryCount >= maxRetries ? 'failed' : 'retry_pending';
         await this.jobs.save(job);
       } finally {
         this.activeJobs.delete(job.id);
@@ -58,9 +60,17 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
   private async dispatch(job: NotificationJob) {
     const prefs = await this.preferences.findOne({ where: { userId: job.userId } });
     const user = await this.users.findOne({ where: { id: job.userId }, select: { id: true, name: true, phoneNumber: true } });
-    if (!prefs || !user) throw new Error('Notification recipient or preferences not found');
+    if (!prefs || !user) {
+      job.executionStatus = 'cancelled';
+      await this.jobs.save(job);
+      return;
+    }
     const profile = await this.profiles.findOne({ where: { userId: job.userId } });
-    if (!profile) throw new Error('Farmer profile not found');
+    if (!profile) {
+      job.executionStatus = 'cancelled';
+      await this.jobs.save(job);
+      return;
+    }
     const events = await this.events.find({
       where: { farmerCrop: { parcel: { farmerProfileId: profile.id } }, isCancelled: false },
       relations: { farmerCrop: { parcel: true, crop: true } },

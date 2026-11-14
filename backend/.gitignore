@@ -13,6 +13,14 @@ tsconfig.tsbuildinfo
 /node_modules
 node_modules/
 
+# Local Database Runtime
+data/
+/data
+*.wt
+*.wt.*
+WiredTiger*
+mongod.lock
+
 # Logs
 logs/
 *.log

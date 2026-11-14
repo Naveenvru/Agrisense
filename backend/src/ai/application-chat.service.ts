@@ -165,7 +165,22 @@ export class ApplicationChatService {
       `Context JSON:\n${JSON.stringify(context)}`,
       `Recent conversation:\n${JSON.stringify(history.slice(-8))}`,
     ].join('\n\n');
-    const response = await this.gemini.generateResponse({ prompt: groundedPrompt }, userId);
+    let response: { text: string; model: string };
+    try {
+      response = await this.gemini.generateResponse({ prompt: groundedPrompt }, userId);
+    } catch (geminiError: any) {
+      this.logger.warn(`Gemini generation unavailable (${geminiError?.message}). Falling back to local Ollama / AI microservice.`);
+      try {
+        const localResponse = await this.aiMl.chat(groundedPrompt, history);
+        response = {
+          text: localResponse.text,
+          model: localResponse.model || 'gemma3:4b (Ollama Local)',
+        };
+      } catch (localError: any) {
+        this.logger.error(`Both Gemini and local AI microservice failed: ${localError instanceof Error ? localError.message : String(localError)}`);
+        throw geminiError;
+      }
+    }
     return { ...response, intent, language: user.preferredLanguage, context: { retrievedAt: context.retrievedAt, knowledgeCount: (context.knowledge as unknown[]).length, marketCount: (context.market as unknown[]).length } };
   }
 }

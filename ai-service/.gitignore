@@ -28,11 +28,22 @@ ai-service/
 *.sqlite3
 *.sqlite3-journal
 
-# Model Training Logs & Checkpoints
+# Model Training Logs, Checkpoints & Datasets
 catboost_info/
 wandb/
 mlruns/
 lightning_logs/
+checkpoints/
+data/
+csv/
+reports/
+scratch/
+models/stage*/
+*.parquet
+*.feather
+*.arrow
+*.h5
+*.safetensors
 
 # Testing & Coverage
 .pytest_cache/
