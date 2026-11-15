@@ -5,11 +5,20 @@ import { SIDEBAR_ITEMS } from '@/config/sidebar';
 import { Activity, CloudRain, TrendingUp, X, Sparkles } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '@/context/AuthContext';
 
 export function Sidebar() {
   const location = useLocation();
   const { t } = useTranslation();
+  const { user } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const currentRole = (user?.role || 'farmer').toLowerCase() as 'farmer' | 'buyer' | 'admin';
+
+  const visibleItems = SIDEBAR_ITEMS.filter((item) => {
+    if (!item.roles) return true;
+    return item.roles.includes(currentRole);
+  });
 
   useEffect(() => {
     const handleToggle = () => setMobileOpen((prev) => !prev);
@@ -28,11 +37,13 @@ export function Sidebar() {
     setMobileOpen(false);
   }, [location.pathname]);
 
+  const homeRoute = currentRole === 'buyer' ? ROUTES.MARKETPLACE : ROUTES.DASHBOARD;
+
   const sidebarContent = (
     <div className="flex flex-col h-full bg-surface/95 backdrop-blur-2xl border-r border-border/80 shadow-2xl relative select-none">
       {/* Brand Header */}
       <div className="p-5 pb-3 flex items-center justify-between border-b border-border/60">
-        <Link to={ROUTES.DASHBOARD} className="flex items-center gap-3 group">
+        <Link to={homeRoute} className="flex items-center gap-3 group">
           <div className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-surface border border-primary/25 p-1 shadow-md group-hover:border-primary/60 transition-all">
             <img
               src="/logo.png"
@@ -45,7 +56,13 @@ export function Sidebar() {
               Agri<span className="text-primary">Sense</span>
             </span>
             <span className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1">
-              <Sparkles className="w-2.5 h-2.5" /> Direct AgTech
+              {currentRole === 'buyer' ? (
+                <>🛒 Customer Portal</>
+              ) : currentRole === 'admin' ? (
+                <>🛡️ Admin Portal</>
+              ) : (
+                <>🌾 Farmer Portal</>
+              )}
             </span>
           </div>
         </Link>
@@ -62,11 +79,14 @@ export function Sidebar() {
 
       {/* Navigation Links */}
       <div className="flex-1 overflow-y-auto py-4 px-3 custom-scrollbar">
-        <div className="px-3 pb-2 text-[11px] font-bold uppercase tracking-wider text-text-secondary/70">
-          Navigation
+        <div className="px-3 pb-2 text-[11px] font-bold uppercase tracking-wider text-text-secondary/70 flex items-center justify-between">
+          <span>Navigation</span>
+          <span className="text-[9px] font-semibold text-primary/80 uppercase">
+            {currentRole}
+          </span>
         </div>
         <nav className="space-y-1">
-          {SIDEBAR_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive =
               location.pathname === item.href ||
@@ -76,7 +96,7 @@ export function Sidebar() {
               <Link
                 key={item.href}
                 to={item.href}
-                className={`relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
+                className={`relative flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
                   isActive
                     ? 'bg-primary/15 text-primary font-semibold shadow-sm'
                     : 'text-text-secondary hover:bg-hover hover:text-text-primary'
@@ -90,12 +110,19 @@ export function Sidebar() {
                     transition={{ type: 'spring', stiffness: 380, damping: 30 }}
                   />
                 )}
-                <Icon
-                  className={`w-5 h-5 transition-transform group-hover:scale-110 ${
-                    isActive ? 'text-primary' : 'text-text-secondary group-hover:text-text-primary'
-                  }`}
-                />
-                <span className="truncate">{t(item.title)}</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <Icon
+                    className={`w-5 h-5 shrink-0 transition-transform group-hover:scale-110 ${
+                      isActive ? 'text-primary' : 'text-text-secondary group-hover:text-text-primary'
+                    }`}
+                  />
+                  <span className="truncate">{t(item.title)}</span>
+                </div>
+                {item.badge && (
+                  <span className="text-[10px] font-bold bg-primary/20 text-primary px-1.5 py-0.5 rounded-md border border-primary/30">
+                    {item.badge}
+                  </span>
+                )}
               </Link>
             );
           })}

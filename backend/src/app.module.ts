@@ -65,6 +65,7 @@ import {
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+      envFilePath: ['backend/.env', '.env', '../.env'],
       load: [databaseConfig, authConfig, mongodbConfig, notificationsConfig],
     }),
     TypeOrmModule.forRootAsync({

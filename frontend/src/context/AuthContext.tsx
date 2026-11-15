@@ -93,7 +93,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('user', JSON.stringify(user));
     setUser(user);
     void hydratePreferences(user);
-    navigate(ROUTES.DASHBOARD);
+    if (user.role === 'buyer') {
+      navigate(ROUTES.MARKETPLACE);
+    } else {
+      navigate(ROUTES.DASHBOARD);
+    }
   };
 
   const logout = () => {

@@ -42,7 +42,17 @@ export function LoginPage() {
       login(response.data.accessToken, response.data.user);
       toast.success('Welcome back to AgriSense!');
     } catch (error: any) {
-      toast.error(error.response?.data?.message || 'Failed to sign in. Please verify your credentials.');
+      const msg = error.response?.data?.message || error.response?.data?.error?.message;
+      if (msg && msg.toLowerCase().includes('sign up')) {
+        toast.error(msg, {
+          action: {
+            label: 'Sign Up',
+            onClick: () => window.location.href = ROUTES.SIGNUP,
+          },
+        });
+      } else {
+        toast.error(msg || 'Failed to sign in. Please check your credentials.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -55,12 +65,12 @@ export function LoginPage() {
   const fillDemoCredentials = (role: 'farmer' | 'buyer') => {
     if (role === 'farmer') {
       setValue('email', 'farmer@agrisense.io');
-      setValue('password', 'password123');
+      setValue('password', 'Password@123');
     } else {
       setValue('email', 'buyer@agrisense.io');
-      setValue('password', 'password123');
+      setValue('password', 'Password@123');
     }
-    toast.info(`Filled demo ${role} credentials`);
+    toast.info(`Filled verified ${role} demo credentials`);
   };
 
   return (
