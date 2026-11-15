@@ -18,6 +18,7 @@ import {
 import { geminiService } from '@/features/ai/services/gemini.service';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
+import { PageTransition } from '@/components/common/PageTransition';
 
 interface ScanHistoryItem {
   id: string;
@@ -204,7 +205,7 @@ export function DiseasePage() {
   const quickCrops = ['Rice', 'Wheat', 'Maize', 'Tomato', 'Potato', 'Cotton', 'Sugarcane', 'Chilli'];
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <PageTransition className="space-y-6 max-w-7xl mx-auto pb-12">
       <PageHeader 
         title="AI Disease Detection & Pathology" 
         description="AI image assessment for crop health. Uploaded images are processed only after you enable AI assistance in settings; results are not a confirmed diagnosis."
@@ -518,6 +519,6 @@ export function DiseasePage() {
           )}
         </div>
       </div>
-    </div>
+    </PageTransition>
   );
 }

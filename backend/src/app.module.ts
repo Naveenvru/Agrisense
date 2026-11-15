@@ -45,6 +45,21 @@ import { ReportsModule } from './reports/reports.module';
 import { UserSettings } from './settings/user-settings.entity';
 import { SettingsModule } from './settings/settings.module';
 import { VegetationModule } from './vegetation/vegetation.module';
+import { MarketplaceModule } from './marketplace/marketplace.module';
+import {
+  MarketplaceCart,
+  MarketplaceCartItem,
+  MarketplaceInventoryReservation,
+  MarketplaceListing,
+  MarketplaceOrder,
+  MarketplaceOrderHistory,
+  MarketplaceOrderItem,
+  MarketplaceImage,
+  MarketplaceInventoryAdjustment,
+  MarketplacePayment,
+  MarketplaceDelivery,
+  MarketplaceReview,
+} from './marketplace/marketplace.entities';
 
 @Module({
   imports: [
@@ -77,6 +92,18 @@ import { VegetationModule } from './vegetation/vegetation.module';
           DecisionTrace,
           GeneratedReport,
           UserSettings,
+          MarketplaceListing,
+          MarketplaceCart,
+          MarketplaceCartItem,
+          MarketplaceOrder,
+          MarketplaceOrderItem,
+          MarketplaceInventoryReservation,
+          MarketplaceOrderHistory,
+          MarketplaceImage,
+          MarketplaceInventoryAdjustment,
+          MarketplacePayment,
+          MarketplaceDelivery,
+          MarketplaceReview,
         ],
         synchronize: false, // Schema is frozen
       }),
@@ -85,8 +112,11 @@ import { VegetationModule } from './vegetation/vegetation.module';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => ({
-        uri: configService.get<string>('mongodb.uri') || 'mongodb://127.0.0.1:27017/agrisense_mongo?directConnection=true',
-        dbName: configService.get<string>('mongodb.database') || 'agrisense_mongo',
+        uri:
+          configService.get<string>('mongodb.uri') ||
+          'mongodb://127.0.0.1:27017/agrisense_mongo?directConnection=true',
+        dbName:
+          configService.get<string>('mongodb.database') || 'agrisense_mongo',
         serverSelectionTimeoutMS: 5000,
         connectTimeoutMS: 10000,
         socketTimeoutMS: 45000,
@@ -107,10 +137,10 @@ import { VegetationModule } from './vegetation/vegetation.module';
     MarketModule,
     MasterDataModule,
     GeoBoundaryModule,
-    HarvestIntelligenceModule,   // Phase 11 – Harvest Intelligence
-    YieldIntelligenceModule,     // Phase 12 – Yield Intelligence
-    SupplyIntelligenceModule,    // Phase 13 – Supply Intelligence
-    DemandIntelligenceModule,    // Phase 14 – Demand Intelligence
+    HarvestIntelligenceModule, // Phase 11 – Harvest Intelligence
+    YieldIntelligenceModule, // Phase 12 – Yield Intelligence
+    SupplyIntelligenceModule, // Phase 13 – Supply Intelligence
+    DemandIntelligenceModule, // Phase 14 – Demand Intelligence
     GeminiModule,
     AiModule,
     NotificationsModule,
@@ -118,6 +148,7 @@ import { VegetationModule } from './vegetation/vegetation.module';
     ReportsModule,
     SettingsModule,
     VegetationModule,
+    MarketplaceModule,
   ],
 })
 export class AppModule {}

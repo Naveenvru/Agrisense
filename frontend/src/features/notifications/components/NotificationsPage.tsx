@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { SectionHeader } from '@/components/common/SectionHeader';
 import { apiClient } from '@/lib/axios';
 import { Inbox, RefreshCw } from 'lucide-react';
+import { PageTransition } from '@/components/common/PageTransition';
 
 interface NotificationJobRecord {
   id: string;
@@ -24,7 +25,7 @@ export function NotificationsPage() {
   };
   useEffect(() => { void load(); }, []);
 
-  return <div className="h-full flex flex-col animate-in fade-in duration-500 pb-20">
+  return <PageTransition className="h-full flex flex-col pb-20">
     <SectionHeader title="Notification Activity" subtitle="Persistent notification job and delivery-attempt status for your account." action={<button type="button" onClick={() => void load()} className="flex items-center gap-2 text-sm font-bold text-primary"><RefreshCw className="h-4 w-4" />Refresh</button>} />
     {error && <div role="alert" className="mb-4 rounded-lg border border-error/30 bg-error/5 p-4 text-sm text-error">{error}</div>}
     <div className="glass flex-1 rounded-xl border border-border p-4">
@@ -42,5 +43,5 @@ export function NotificationsPage() {
         </li>)}</ul> : <p className="mt-3 border-t border-border pt-3 text-xs text-text-secondary">No delivery attempt has been recorded. A queued job is not a sent message.</p>}
       </article>)}</div>}
     </div>
-  </div>;
+  </PageTransition>;
 }

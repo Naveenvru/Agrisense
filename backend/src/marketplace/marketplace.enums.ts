@@ -1,0 +1,18 @@
+export enum MarketplaceListingStatus {
+  ACTIVE = 'active',
+  SOLD = 'sold',
+  EXPIRED = 'expired',
+  INACTIVE = 'inactive',
+}
+
+export enum MarketplaceOrderStatus {
+  PENDING_FARMER_CONFIRMATION = 'PENDING_FARMER_CONFIRMATION',
+  ACCEPTED = 'ACCEPTED',
+  REJECTED = 'REJECTED',
+  PROCESSING = 'PROCESSING',
+  READY_FOR_PICKUP = 'READY_FOR_PICKUP',
+  DISPATCHED = 'DISPATCHED',
+  DELIVERED = 'DELIVERED',
+  COMPLETED = 'COMPLETED',
+  CANCELLED = 'CANCELLED',
+}

@@ -3,6 +3,7 @@ import { useRegion } from '@/context/RegionContext';
 import { PageHeader } from '@/components/common/PageHeader';
 import { MarketPriceRecord, MarketQuery, MarketService } from '../services/MarketService';
 import { Search, RefreshCw } from 'lucide-react';
+import { PageTransition } from '@/components/common/PageTransition';
 
 const dateString = (date: Date) => date.toISOString().slice(0, 10);
 
@@ -51,7 +52,7 @@ export function MarketPage() {
 
   const setField = (key: keyof MarketQuery, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
-  return <div className="space-y-6 pb-16">
+  return <PageTransition className="space-y-6 pb-16">
     <PageHeader title="Market Intelligence" description="Browse recorded market prices by commodity, market and region. Results show source observations only." />
     <form onSubmit={runQuery} className="glass rounded-xl border border-border p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <label className="text-xs text-text-secondary">Commodity
@@ -105,5 +106,5 @@ export function MarketPage() {
         </tr>)}</tbody>
       </table></div>
     </section>}
-  </div>;
+  </PageTransition>;
 }

@@ -6,6 +6,7 @@ import { WeatherSection } from './sections/WeatherSection';
 import { MarketSection } from './sections/MarketSection';
 import { CalendarSection } from './sections/CalendarSection';
 import { ActivitySection } from './sections/ActivitySection';
+import { PageTransition } from '@/components/common/PageTransition';
 
 export function DashboardPage() {
   const renderSection = (sectionName: string) => {
@@ -38,8 +39,8 @@ export function DashboardPage() {
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 pb-10">
+    <PageTransition className="space-y-8 pb-12">
       {DASHBOARD_SECTION_ORDER.map(renderSection)}
-    </div>
+    </PageTransition>
   );
 }

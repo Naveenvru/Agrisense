@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Camera, Mail, Phone, MapPin, Shield, Star, LayoutGrid, Clock, CreditCard, Droplet, TrendingUp, CheckCircle, AlertCircle } from 'lucide-react';
 import { apiClient } from '@/lib/axios';
 import { SkeletonCard } from '@/components/ui/skeleton-card';
+import { PageTransition } from '@/components/common/PageTransition';
 
 export function ProfilePage() {
   const { user, updatePreferences } = useAuth();
@@ -152,7 +153,7 @@ export function ProfilePage() {
     : 'N/A';
 
   return (
-    <div className="space-y-6 pb-20 animate-in fade-in duration-500">
+    <PageTransition className="space-y-6 pb-20 animate-in fade-in duration-500">
       <SectionHeader title="My Profile" subtitle="Manage your personal information, live farm stats, and account settings." />
 
       {successMsg && (
@@ -370,6 +371,6 @@ export function ProfilePage() {
           
         </div>
       </div>
-    </div>
+    </PageTransition>
   );
 }

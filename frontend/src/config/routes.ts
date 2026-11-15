@@ -6,6 +6,7 @@ export const ROUTES = {
   FARM: '/farm',
   WEATHER: '/weather',
   MARKET: '/market',
+  MARKETPLACE: '/marketplace',
   CALENDAR: '/calendar',
   AI: '/ai',
   DISEASE: '/disease',

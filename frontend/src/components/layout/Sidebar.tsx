@@ -1,74 +1,189 @@
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { motion, AnimatePresence } from 'framer-motion';
 import { SIDEBAR_ITEMS } from '@/config/sidebar';
-import { Activity, CloudRain, TrendingUp, Sprout } from 'lucide-react';
+import { Activity, CloudRain, TrendingUp, X, Sparkles } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useTranslation } from 'react-i18next';
 
 export function Sidebar() {
   const location = useLocation();
   const { t } = useTranslation();
+  const [mobileOpen, setMobileOpen] = useState(false);
 
-  return (
-    <div className="w-64 flex flex-col h-screen border-r border-border bg-surface/90 backdrop-blur-md hidden md:flex relative z-10 shadow-xl">
-      <div className="p-6 pb-2 flex justify-center">
-        <Link to={ROUTES.DASHBOARD} className="flex flex-col items-center justify-center gap-1 w-full group">
-          <img 
-            src="/logo.png" 
-            alt="AgriSense Logo" 
-            className="h-[70px] w-auto object-contain group-hover:scale-105 group-hover:drop-shadow-[0_0_12px_rgba(34,197,94,0.6)] transition-all" 
-          />
+  useEffect(() => {
+    const handleToggle = () => setMobileOpen((prev) => !prev);
+    const handleClose = () => setMobileOpen(false);
+
+    window.addEventListener('toggle-mobile-sidebar', handleToggle);
+    window.addEventListener('close-mobile-sidebar', handleClose);
+    return () => {
+      window.removeEventListener('toggle-mobile-sidebar', handleToggle);
+      window.removeEventListener('close-mobile-sidebar', handleClose);
+    };
+  }, []);
+
+  // Close mobile sidebar on route change
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-surface/95 backdrop-blur-2xl border-r border-border/80 shadow-2xl relative select-none">
+      {/* Brand Header */}
+      <div className="p-5 pb-3 flex items-center justify-between border-b border-border/60">
+        <Link to={ROUTES.DASHBOARD} className="flex items-center gap-3 group">
+          <div className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-surface border border-primary/25 p-1 shadow-md group-hover:border-primary/60 transition-all">
+            <img
+              src="/logo.png"
+              alt="AgriSense"
+              className="h-full w-full object-contain group-hover:scale-105 transition-transform"
+            />
+          </div>
+          <div className="flex flex-col">
+            <span className="text-lg font-black tracking-tight text-text-primary">
+              Agri<span className="text-primary">Sense</span>
+            </span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1">
+              <Sparkles className="w-2.5 h-2.5" /> Direct AgTech
+            </span>
+          </div>
         </Link>
+
+        {/* Mobile close button */}
+        <button
+          onClick={() => setMobileOpen(false)}
+          className="md:hidden p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors"
+          aria-label="Close menu"
+        >
+          <X className="w-5 h-5" />
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto py-4">
-        <nav className="space-y-1 px-4">
+      {/* Navigation Links */}
+      <div className="flex-1 overflow-y-auto py-4 px-3 custom-scrollbar">
+        <div className="px-3 pb-2 text-[11px] font-bold uppercase tracking-wider text-text-secondary/70">
+          Navigation
+        </div>
+        <nav className="space-y-1">
           {SIDEBAR_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = location.pathname === item.href || location.pathname.startsWith(`${item.href}/`);
-            
+            const isActive =
+              location.pathname === item.href ||
+              (item.href !== ROUTES.DASHBOARD && location.pathname.startsWith(`${item.href}/`));
+
             return (
               <Link
                 key={item.href}
                 to={item.href}
-                className={`flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-                  isActive 
-                    ? 'bg-primary/10 text-primary font-medium' 
+                className={`relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
+                  isActive
+                    ? 'bg-primary/15 text-primary font-semibold shadow-sm'
                     : 'text-text-secondary hover:bg-hover hover:text-text-primary'
                 }`}
               >
-                <Icon className={`w-5 h-5 ${isActive ? 'text-primary' : 'text-text-secondary'}`} />
-                <span>{t(item.title)}</span>
+                {/* Active indicator bar */}
+                {isActive && (
+                  <motion.div
+                    layoutId="activeSidebarIndicator"
+                    className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-primary shadow-[0_0_8px_rgba(34,197,94,0.8)]"
+                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                  />
+                )}
+                <Icon
+                  className={`w-5 h-5 transition-transform group-hover:scale-110 ${
+                    isActive ? 'text-primary' : 'text-text-secondary group-hover:text-text-primary'
+                  }`}
+                />
+                <span className="truncate">{t(item.title)}</span>
               </Link>
             );
           })}
         </nav>
       </div>
 
-      <div className="p-4 border-t border-border mt-auto">
-        {/* Ask AgriSense AI Card */}
-        <div className="bg-surface/80 backdrop-blur-md border border-border rounded-xl p-4 relative overflow-hidden group hover:border-primary/50 transition-colors">
-          <h3 className="text-sm font-bold text-text-primary mb-1 flex items-center gap-2">
-            <span className="text-primary">🌱</span> {t('Ask AgriSense AI')}
-          </h3>
-          <p className="text-[10px] text-text-secondary mb-3">{t('Your Smart Farming Assistant')}</p>
-          
-          <p className="text-[10px] font-bold uppercase tracking-wider text-text-secondary mb-2">{t('Quick Actions:')}</p>
-          <ul className="space-y-1.5 mb-4">
-            <li className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer" onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}><Activity className="w-3.5 h-3.5 text-primary/70" /> {t('Diagnose Disease')}</li>
-            <li className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer" onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}><CloudRain className="w-3.5 h-3.5 text-info/70" /> {t('Weather Advice')}</li>
-            <li className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer" onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}><TrendingUp className="w-3.5 h-3.5 text-success/70" /> {t('Market Intelligence')}</li>
-            <li className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer" onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}><Sprout className="w-3.5 h-3.5 text-warning/70" /> {t('Crop Planning')}</li>
-            <li className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer" onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}><Sprout className="w-3.5 h-3.5 text-secondary/70" /> {t('Government Schemes')}</li>
+      {/* Ask AgriSense AI Card */}
+      <div className="p-3 border-t border-border/70 mt-auto">
+        <div className="rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/10 via-surface to-surface p-3.5 relative overflow-hidden group hover:border-primary/50 transition-all shadow-md">
+          <div className="flex items-center justify-between mb-1">
+            <h3 className="text-xs font-bold text-text-primary flex items-center gap-1.5">
+              <span className="text-primary text-sm">🌱</span> {t('AgriSense AI')}
+            </h3>
+            <span className="text-[9px] font-semibold bg-primary/20 text-primary px-1.5 py-0.5 rounded-full border border-primary/30">
+              Active
+            </span>
+          </div>
+          <p className="text-[10px] text-text-secondary mb-2.5">
+            {t('Instant crop, market & disease intelligence')}
+          </p>
+
+          <ul className="space-y-1 mb-3">
+            <li
+              className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-primary transition-colors cursor-pointer"
+              onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}
+            >
+              <Activity className="w-3 h-3 text-primary" /> {t('Diagnose Foliar Disease')}
+            </li>
+            <li
+              className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-info transition-colors cursor-pointer"
+              onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}
+            >
+              <CloudRain className="w-3 h-3 text-info" /> {t('Weather Risk Advisory')}
+            </li>
+            <li
+              className="flex items-center gap-1.5 text-[11px] text-text-secondary hover:text-success transition-colors cursor-pointer"
+              onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}
+            >
+              <TrendingUp className="w-3 h-3 text-success" /> {t('APMC Price Forecast')}
+            </li>
           </ul>
-          
-          <button 
+
+          <button
             onClick={() => window.dispatchEvent(new CustomEvent('open-ai-chat'))}
-            className="w-full py-2 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:bg-primary/90 transition-colors shadow-md shadow-primary/20 flex items-center justify-center"
+            className="w-full py-2 bg-primary text-primary-foreground text-xs font-bold rounded-xl hover:bg-primary/90 transition-all shadow-md shadow-primary/20 flex items-center justify-center gap-1.5 active:scale-98"
           >
+            <Sparkles className="w-3.5 h-3.5" />
             {t('Open AI Assistant')}
           </button>
         </div>
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Persistent Sidebar */}
+      <aside className="w-64 shrink-0 h-screen hidden md:block relative z-20">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Animated Slide-over Drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 md:hidden flex">
+            {/* Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setMobileOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+            />
+
+            {/* Slide-out Drawer */}
+            <motion.div
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 260 }}
+              className="relative w-72 max-w-[85vw] h-full z-10"
+            >
+              {sidebarContent}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Card, CardContent } from '@/components/ui/card';
+import { motion, useReducedMotion } from 'framer-motion';
 
 interface QuickStatCardProps {
   title: string;
@@ -10,24 +10,39 @@ interface QuickStatCardProps {
 }
 
 export function QuickStatCard({ title, value, status, icon, trend = 'neutral' }: QuickStatCardProps) {
+  const shouldReduceMotion = useReducedMotion();
+
+  const cardInner = (
+    <div className="rounded-2xl border border-border/80 bg-surface/80 backdrop-blur-xl p-5 shadow-sm hover:border-primary/40 hover:shadow-xl hover:-translate-y-1 transition-all duration-300 h-full flex items-start gap-4">
+      <div className="p-3 bg-primary/10 border border-primary/20 rounded-xl text-primary shrink-0 shadow-sm shadow-primary/10">
+        {icon}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-semibold text-text-secondary uppercase tracking-wider mb-1 truncate">{title}</p>
+        <h3 className="text-2xl font-heading font-extrabold text-text-primary tracking-tight mb-1 truncate">{value}</h3>
+        <p className={`text-xs font-medium truncate ${
+          trend === 'up' ? 'text-primary' : 
+          trend === 'down' ? 'text-destructive' : 
+          'text-text-secondary/80'
+        }`}>
+          {status}
+        </p>
+      </div>
+    </div>
+  );
+
+  if (shouldReduceMotion) {
+    return cardInner;
+  }
+
   return (
-    <Card className="glass hover-card h-full">
-      <CardContent className="p-6 flex items-start gap-4">
-        <div className="p-3 bg-surface/80 rounded-xl text-primary shrink-0">
-          {icon}
-        </div>
-        <div>
-          <p className="text-sm font-medium text-text-secondary mb-1">{title}</p>
-          <h3 className="text-2xl font-heading font-bold text-text-primary mb-1">{value}</h3>
-          <p className={`text-xs ${
-            trend === 'up' ? 'text-primary' : 
-            trend === 'down' ? 'text-error' : 
-            'text-text-secondary'
-          }`}>
-            {status}
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="h-full"
+    >
+      {cardInner}
+    </motion.div>
   );
 }

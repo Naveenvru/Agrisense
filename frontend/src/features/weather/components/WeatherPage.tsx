@@ -6,6 +6,7 @@ import { CurrentObservation, HistoricalObservation, WeatherParcel, WeatherServic
 import { RegionalObservation } from '../services/WeatherService';
 import { useRegion } from '@/context/RegionContext';
 import { formatPressureHpa, formatRainfallMm, formatTemperature, formatWindSpeedMs, getCurrentLocale } from '@/features/settings/services/account-preferences';
+import { PageTransition } from '@/components/common/PageTransition';
 
 export function WeatherPage() {
   const [parcels, setParcels] = useState<WeatherParcel[]>([]);
@@ -50,7 +51,7 @@ export function WeatherPage() {
   }, [region?.administrativeBoundaryReference]);
   const selectedParcel = parcels.find((parcel) => parcel.id === parcelId);
 
-  return <div className="space-y-6 pb-16">
+  return <PageTransition className="space-y-6 pb-16">
     <PageHeader title="Weather Intelligence" description="Live and stored weather observations for your geolocated farm parcels. Agricultural recommendations and risk scores are not shown without verified evidence." action={<button type="button" onClick={() => void load()} className="flex items-center gap-2 text-sm font-bold text-primary"><RefreshCw className="h-4 w-4" />Refresh</button>} />
     {parcels.filter((parcel) => parcel.latitude != null && parcel.longitude != null && Number.isFinite(Number(parcel.latitude)) && Number.isFinite(Number(parcel.longitude))).length > 1 && <label className="block max-w-md text-xs text-text-secondary">Farm parcel<select value={parcelId} onChange={(event) => void load(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary">{parcels.filter((parcel) => parcel.latitude != null && parcel.longitude != null && Number.isFinite(Number(parcel.latitude)) && Number.isFinite(Number(parcel.longitude))).map((parcel) => <option key={parcel.id} value={parcel.id}>{parcel.parcelName || `Parcel ${parcel.id}`}</option>)}</select></label>}
     {loading && <div className="glass rounded-xl border border-border p-8 text-center text-sm text-text-secondary">Loading weather observations…</div>}
@@ -90,5 +91,5 @@ export function WeatherPage() {
       </section>
       <section className="glass overflow-hidden rounded-xl border border-border"><div className="border-b border-border p-4"><h2 className="font-bold text-text-primary">Stored weather history</h2></div>{history.length ? <div className="overflow-auto"><table className="w-full text-left text-sm"><thead className="text-xs text-text-secondary"><tr>{['Time','Condition','Temp','Humidity','Rain','Wind','Pressure'].map((item)=><th key={item} className="px-4 py-3">{item}</th>)}</tr></thead><tbody>{history.map((item, i)=><tr key={`${item.timestamp}-${i}`} className="border-t border-border"><td className="whitespace-nowrap px-4 py-3 text-text-primary">{new Date(item.timestamp).toLocaleString(getCurrentLocale())}</td><td className="px-4 py-3 text-text-primary">{item.weatherCondition}</td><td className="px-4 py-3 text-text-primary">{formatTemperature(item.temperature)}</td><td className="px-4 py-3 text-text-primary">{item.humidity}%</td><td className="px-4 py-3 text-text-primary">{formatRainfallMm(item.rainfall)}</td><td className="px-4 py-3 text-text-primary">{formatWindSpeedMs(item.windSpeed)}</td><td className="px-4 py-3 text-text-primary">{formatPressureHpa(item.pressure)}</td></tr>)}</tbody></table></div> : <p className="p-5 text-sm text-text-secondary">No stored history records for the returned period.</p>}</section>
     </>}
-  </div>;
+  </PageTransition>;
 }

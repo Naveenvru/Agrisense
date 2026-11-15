@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { ROUTES } from '@/config/routes';
 import { apiClient } from '@/lib/axios';
-import { Loader2 } from 'lucide-react';
+import { BrandedLoader } from '@/components/common/BrandedLoader';
 import { toast } from 'sonner';
 
 export function OAuthCallbackPage() {
@@ -40,15 +40,5 @@ export function OAuthCallbackPage() {
     handleOAuthCallback();
   }, [location, login, navigate]);
 
-  return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center">
-      <Loader2 className="w-12 h-12 animate-spin text-primary mb-4" />
-      <h2 className="text-xl font-heading font-medium text-text-primary">
-        Completing authentication...
-      </h2>
-      <p className="text-text-secondary mt-2">
-        Please wait while we secure your connection.
-      </p>
-    </div>
-  );
+  return <BrandedLoader message="Completing secure Google sign-in..." />;
 }

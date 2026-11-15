@@ -13,6 +13,7 @@ import { SkeletonCalendar, EmptyCalendarState } from './ui/states';
 import { Bell } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { toast } from 'sonner';
+import { PageTransition } from '@/components/common/PageTransition';
 
 export function CalendarPage() {
   const [stats, setStats] = useState<CalendarStats | null>(null);
@@ -109,7 +110,7 @@ export function CalendarPage() {
   }
 
   return (
-    <div className="space-y-6 pb-20 md:pb-6">
+    <PageTransition className="space-y-6 pb-20 md:pb-6">
       
       {/* Smart Hero Section */}
       {stats && <CalendarHeader stats={stats} />}
@@ -232,6 +233,6 @@ export function CalendarPage() {
         onCancel={handleCancel}
       />
 
-    </div>
+    </PageTransition>
   );
 }

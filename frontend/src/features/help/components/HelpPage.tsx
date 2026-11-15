@@ -4,6 +4,7 @@ import { HelpCircle, MessageSquare, Bug, PlaySquare, FileText, Phone } from 'luc
 import { helpService, HelpOption } from '@/services/mock/help.service';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useModal } from '@/components/providers/ModalProvider';
+import { PageTransition } from '@/components/common/PageTransition';
 
 export function HelpPage() {
   const [options, setOptions] = useState<HelpOption[]>([]);
@@ -42,7 +43,7 @@ export function HelpPage() {
   };
 
   return (
-    <div className="h-full flex flex-col animate-in fade-in duration-500 pb-20">
+    <PageTransition className="h-full flex flex-col pb-20">
       <SectionHeader title="Help & Support" subtitle="Get assistance and learn how to use AgriSense." />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -74,6 +75,6 @@ export function HelpPage() {
           })
         )}
       </div>
-    </div>
+    </PageTransition>
   );
 }

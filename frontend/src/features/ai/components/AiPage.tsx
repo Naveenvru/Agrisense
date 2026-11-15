@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { apiClient } from '@/lib/axios';
 import { Search, Loader2, ChevronDown } from 'lucide-react';
+import { PageTransition } from '@/components/common/PageTransition';
 
 interface DecisionResult {
   traceId: string; status: string; intent?: string; commodity?: string; answer: string;
@@ -25,7 +26,7 @@ export function AiPage() {
     finally { setLoading(false); }
   };
 
-  return <div className="space-y-6 pb-16">
+  return <PageTransition className="space-y-6 pb-16">
     <PageHeader title="AI Decision Center" description="Ask a question. The current analysis flow uses stored market observations and deterministic calculations; it does not invent missing evidence." />
     <form onSubmit={submit} className="glass rounded-xl border border-border p-5">
       <label htmlFor="decision-question" className="mb-2 block text-sm font-semibold text-text-primary">What would you like to understand?</label>
@@ -49,5 +50,5 @@ export function AiPage() {
       {!!result.evidence?.length && <details className="glass rounded-xl border border-border p-4"><summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-text-primary"><ChevronDown className="h-4 w-4" />Collected evidence</summary><div className="mt-4 space-y-4">{result.evidence.map((group) => <div key={group.location}><h3 className="mb-2 text-sm font-semibold text-text-primary">{group.location} ({group.records.length})</h3><div className="max-h-72 overflow-auto rounded-lg bg-background/70 p-3 text-xs text-text-secondary">{group.records.map((row, index) => <p key={`${row.market}-${row.date}-${index}`} className="border-b border-border/50 py-2">{new Date(row.date).toLocaleDateString()} · {row.commodity} · {row.market} · modal ₹{Number(row.modalPrice).toLocaleString('en-IN')} / {row.unit} · {row.source}</p>)}</div></div>)}</div></details>}
       <section className="glass rounded-xl border border-border p-4"><h2 className="mb-3 font-bold text-text-primary">Decision pipeline</h2><div className="space-y-2">{result.stages.map((stage) => <details key={stage.name} className="rounded-lg border border-border/70 bg-surface/30 p-3"><summary className="cursor-pointer text-sm font-semibold capitalize text-text-primary">{stage.name.replaceAll('_', ' ')} <span className="ml-2 text-xs font-normal text-text-secondary">{stage.status} · {new Date(stage.timestamp).toLocaleTimeString()}</span></summary><div className="mt-3 grid gap-3 text-xs text-text-secondary md:grid-cols-2"><div><b>Inputs</b><pre className="mt-1 whitespace-pre-wrap">{JSON.stringify(stage.inputs ?? {}, null, 2)}</pre></div><div><b>Outputs</b><pre className="mt-1 whitespace-pre-wrap">{JSON.stringify(stage.outputs ?? {}, null, 2)}</pre></div></div>{stage.dataSources?.length ? <p className="mt-2 text-xs text-text-secondary">Sources: {stage.dataSources.join(', ')}</p> : null}</details>)}</div></section>
     </div>}
-  </div>;
+  </PageTransition>;
 }

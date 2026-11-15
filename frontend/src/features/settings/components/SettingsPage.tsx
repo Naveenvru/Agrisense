@@ -6,6 +6,7 @@ import { apiClient } from '@/lib/axios';
 import { APP_LANGUAGES, APP_TRANSLATION_LANGUAGES, AccountPreferences, formatTemperature, getCurrentLocale } from '../services/account-preferences';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
+import { PageTransition } from '@/components/common/PageTransition';
 
 type Settings = AccountPreferences & { account?: { name: string; email: string; authProvider?: string; googleId?: string | null; phoneNumber?: string | null } };
 type NotificationSettings = {
@@ -172,7 +173,7 @@ export function SettingsPage() {
 
   const selectClass = 'mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary';
 
-  return <div className="flex h-full animate-in fade-in flex-col pb-20 duration-500">
+  return <PageTransition className="flex h-full flex-col pb-20">
     <SectionHeader title="Account Settings" subtitle="Your preferences are saved to your AgriSense account and follow you between devices." />
     <div className="flex flex-1 flex-col gap-6 lg:flex-row">
       <nav aria-label="Settings sections" className="glass flex h-fit w-full shrink-0 gap-1 overflow-x-auto rounded-xl p-2 lg:w-64 lg:flex-col">
@@ -251,5 +252,5 @@ export function SettingsPage() {
         </>}
       </main>
     </div>
-  </div>;
+  </PageTransition>;
 }

@@ -18,6 +18,7 @@ import { FarmDetailsDrawer } from './FarmDetailsDrawer';
 import { AddFarmModal } from './AddFarmModal';
 import { FarmBoundaryMap } from './FarmBoundaryMap';
 import { VegetationMonitoring } from './VegetationMonitoring';
+import { PageTransition } from '@/components/common/PageTransition';
 
 export function FarmPage() {
   const { t } = useTranslation();
@@ -159,7 +160,7 @@ export function FarmPage() {
   };
 
   return (
-    <div className="space-y-6 pb-20 md:pb-6">
+    <PageTransition className="space-y-6 pb-20 md:pb-6">
       {/* Breadcrumbs */}
       <div className="flex items-center text-sm text-text-secondary gap-2 mb-2">
         <Link to={ROUTES.DASHBOARD} className="hover:text-primary transition-colors">{t('Dashboard')}</Link>
@@ -257,7 +258,7 @@ export function FarmPage() {
         onClose={() => setIsAddModalOpen(false)}
         onSuccess={loadData}
       />
-    </div>
+    </PageTransition>
   );
 }
 

@@ -4,6 +4,7 @@ import {
   Leaf, 
   CloudRain, 
   LineChart, 
+  ShoppingBasket,
   CalendarDays, 
   BrainCircuit, 
   Bug, 
@@ -36,6 +37,11 @@ export const SIDEBAR_ITEMS = [
     title: 'Market',
     icon: LineChart,
     href: ROUTES.MARKET
+  },
+  {
+    title: 'Marketplace',
+    icon: ShoppingBasket,
+    href: ROUTES.MARKETPLACE
   },
   {
     title: 'AI Decision Center',

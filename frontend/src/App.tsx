@@ -17,6 +17,7 @@ import { DashboardPage } from '@/features/dashboard/components/DashboardPage';
 import { FarmPage } from '@/features/farm/components/FarmPage';
 import { WeatherPage } from '@/features/weather/components/WeatherPage';
 import { MarketPage } from '@/features/market/components/MarketPage';
+import { MarketplacePage } from '@/features/marketplace/components/MarketplacePage';
 import { CalendarPage } from '@/features/calendar/components/CalendarPage';
 import { AiPage } from '@/features/ai/components/AiPage';
 import { DiseasePage } from '@/features/disease/components/DiseasePage';
@@ -50,6 +51,7 @@ function App() {
               <Route path={ROUTES.FARM} element={<FarmPage />} />
               <Route path={ROUTES.WEATHER} element={<WeatherPage />} />
               <Route path={ROUTES.MARKET} element={<MarketPage />} />
+              <Route path={ROUTES.MARKETPLACE} element={<MarketplacePage />} />
               <Route path={ROUTES.CALENDAR} element={<CalendarPage />} />
               <Route path={ROUTES.AI} element={<AiPage />} />
               <Route path={ROUTES.DISEASE} element={<DiseasePage />} />
