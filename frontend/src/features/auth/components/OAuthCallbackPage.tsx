@@ -21,7 +21,7 @@ export function OAuthCallbackPage() {
           // Temporarily set token so apiClient interceptor sends Authorization header
           localStorage.setItem('token', token);
           const response = await apiClient.get('/auth/profile');
-          
+
           login(token, response.data);
           toast.success('Successfully logged in with Google!');
           navigate(ROUTES.DASHBOARD);
