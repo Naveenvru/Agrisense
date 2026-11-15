@@ -251,10 +251,19 @@ export class MarketplaceService {
 
   async farmerListings(userId: string) {
     const farmer = await this.requireFarmer(userId);
-    return this.listings.find({
+    const listings = await this.listings.find({
       where: { farmerProfileId: farmer.id },
       order: { createdAt: 'DESC' },
     });
+    return Promise.all(
+      listings.map(async (l) => {
+        const crop = await this.crops.findOne({ where: { id: String(l.cropId) } });
+        return {
+          ...l,
+          crop_crop_name: crop?.cropName || null,
+        };
+      }),
+    );
   }
 
   async addToCart(userId: string, dto: AddCartItemDto) {
@@ -409,12 +418,16 @@ export class MarketplaceService {
             status: 'ACTIVE',
           }),
         );
+        const crop = await manager.findOne(Crop, {
+          where: { id: String(listing.cropId) },
+        });
+        const cropName = crop?.cropName || `Crop ${listing.cropId}`;
         await manager.save(
           MarketplaceOrderItem,
           manager.create(MarketplaceOrderItem, {
             orderId: order.id,
             listingId: listing.id,
-            productName: `Crop ${listing.cropId}`,
+            productName: cropName,
             variety: listing.variety,
             unit: listing.unit,
             quantity: item.quantity,
@@ -590,17 +603,112 @@ export class MarketplaceService {
   }
 
   async customerOrders(userId: string) {
-    return this.orders.find({
+    const orders = await this.orders.find({
       where: { customerId: userId },
       order: { createdAt: 'DESC' },
     });
+
+    return Promise.all(
+      orders.map(async (o) => {
+        const [rawItems, farmer, payment, delivery] = await Promise.all([
+          this.orderItems.find({ where: { orderId: o.id } }),
+          this.farmerProfiles.findOne({ where: { id: o.farmerProfileId } }),
+          this.payments.findOne({ where: { orderId: o.id } }),
+          this.deliveries.findOne({ where: { orderId: o.id } }),
+        ]);
+
+        const items = await Promise.all(
+          (rawItems || []).map(async (item) => {
+            let name = item.productName;
+            if (name.startsWith('Crop ') && item.listingId) {
+              const l = await this.listings.findOne({
+                where: { id: item.listingId },
+              });
+              if (l) {
+                const c = await this.crops.findOne({
+                  where: { id: String(l.cropId) },
+                });
+                if (c) name = c.cropName;
+              }
+            }
+            return {
+              ...item,
+              productName: name,
+            };
+          }),
+        );
+
+        return {
+          ...o,
+          items: items || [],
+          farmer: farmer
+            ? {
+                id: farmer.id,
+                district: farmer.district,
+                state: farmer.state,
+                village: farmer.village,
+              }
+            : null,
+          payment: payment || null,
+          delivery: delivery || null,
+        };
+      }),
+    );
   }
+
   async farmerOrders(userId: string) {
     const farmer = await this.requireFarmer(userId);
-    return this.orders.find({
+    const orders = await this.orders.find({
       where: { farmerProfileId: farmer.id },
       order: { createdAt: 'DESC' },
     });
+
+    return Promise.all(
+      orders.map(async (o) => {
+        const [rawItems, customer, payment, delivery] = await Promise.all([
+          this.orderItems.find({ where: { orderId: o.id } }),
+          this.users.findOne({ where: { id: o.customerId } }),
+          this.payments.findOne({ where: { orderId: o.id } }),
+          this.deliveries.findOne({ where: { orderId: o.id } }),
+        ]);
+
+        const items = await Promise.all(
+          (rawItems || []).map(async (item) => {
+            let name = item.productName;
+            if (name.startsWith('Crop ') && item.listingId) {
+              const l = await this.listings.findOne({
+                where: { id: item.listingId },
+              });
+              if (l) {
+                const c = await this.crops.findOne({
+                  where: { id: String(l.cropId) },
+                });
+                if (c) name = c.cropName;
+              }
+            }
+            return {
+              ...item,
+              productName: name,
+            };
+          }),
+        );
+
+        return {
+          ...o,
+          items: items || [],
+          customer: customer
+            ? {
+                id: customer.id,
+                name: customer.name,
+                email: customer.email,
+                phoneNumber: customer.phoneNumber,
+              }
+            : null,
+          payment: payment || null,
+          delivery: delivery || null,
+        };
+      }),
+    );
   }
 
   async cancelCustomerOrder(userId: string, orderId: string) {
@@ -629,14 +737,16 @@ export class MarketplaceService {
       });
       if (!order) throw new NotFoundException('Order not found');
       const farmer = await this.farmerProfiles.findOne({ where: { userId } });
-      if (!farmer || farmer.id !== order.farmerProfileId)
+      if (!farmer || String(farmer.id) !== String(order.farmerProfileId))
         throw new ForbiddenException('You do not own this order');
       const allowed: Record<string, string[]> = {
-        PENDING_FARMER_CONFIRMATION: ['ACCEPTED', 'REJECTED'],
-        ACCEPTED: ['PROCESSING', 'CANCELLED'],
-        PROCESSING: ['READY_FOR_PICKUP', 'DISPATCHED'],
-        READY_FOR_PICKUP: ['COMPLETED', 'CANCELLED'],
-        DISPATCHED: ['DELIVERED'],
+        PENDING: ['ACCEPTED', 'REJECTED', 'CONFIRMED'],
+        PENDING_FARMER_CONFIRMATION: ['ACCEPTED', 'REJECTED', 'CONFIRMED'],
+        CONFIRMED: ['ACCEPTED', 'PROCESSING', 'DISPATCHED', 'READY_FOR_PICKUP', 'DELIVERED', 'COMPLETED', 'CANCELLED'],
+        ACCEPTED: ['PROCESSING', 'DISPATCHED', 'READY_FOR_PICKUP', 'DELIVERED', 'COMPLETED', 'CANCELLED'],
+        PROCESSING: ['READY_FOR_PICKUP', 'DISPATCHED', 'DELIVERED', 'COMPLETED', 'CANCELLED'],
+        READY_FOR_PICKUP: ['COMPLETED', 'DELIVERED', 'CANCELLED'],
+        DISPATCHED: ['DELIVERED', 'COMPLETED', 'CANCELLED'],
         DELIVERED: ['COMPLETED'],
       };
       if (!allowed[order.status]?.includes(dto.status))
@@ -648,7 +758,7 @@ export class MarketplaceService {
       const reservations = await manager.find(MarketplaceInventoryReservation, {
         where: { orderId: order.id, status: 'ACTIVE' },
       });
-      if (dto.status === 'ACCEPTED')
+      if (dto.status === 'ACCEPTED' || dto.status === 'CONFIRMED')
         for (const reservation of reservations) {
           const listing = await manager.findOne(MarketplaceListing, {
             where: { id: reservation.listingId },
@@ -686,6 +796,33 @@ export class MarketplaceService {
       ) {
         await this.restoreConvertedReservations(manager, order.id);
       }
+
+      // Sync delivery record if exists
+      const delivery = await manager.findOne(MarketplaceDelivery, {
+        where: { orderId: order.id },
+      });
+      if (delivery) {
+        if (dto.status === 'DISPATCHED') delivery.status = 'DISPATCHED';
+        if (dto.status === 'READY_FOR_PICKUP') delivery.status = 'READY';
+        if (dto.status === 'DELIVERED' || dto.status === 'COMPLETED') {
+          delivery.status = 'DELIVERED';
+          delivery.confirmedAt = new Date();
+        }
+        await manager.save(delivery);
+      }
+
+      // Mark payment paid upon delivery if cash on delivery
+      if (dto.status === 'DELIVERED' || dto.status === 'COMPLETED') {
+        const payment = await manager.findOne(MarketplacePayment, {
+          where: { orderId: order.id },
+        });
+        if (payment && payment.status === 'PENDING') {
+          payment.status = 'PAID';
+          await manager.save(payment);
+        }
+        order.paymentStatus = 'PAID';
+      }
+
       await manager.save(order);
       await manager.save(MarketplaceOrderHistory, {
         orderId: order.id,

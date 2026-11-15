@@ -75,7 +75,7 @@ describe('MarketplaceService', () => {
       service as unknown as { dataSource: { transaction: jest.Mock } }
     ).dataSource;
     dataSource.transaction.mockImplementation(
-      async (callback: (manager: typeof manager) => unknown) =>
+      async (callback: (mgr: any) => unknown) =>
         callback(manager),
     );
 

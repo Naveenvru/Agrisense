@@ -78,6 +78,7 @@ export class CheckoutDto {
 export class UpdateOrderStatusDto {
   @IsIn([
     'ACCEPTED',
+    'CONFIRMED',
     'REJECTED',
     'PROCESSING',
     'READY_FOR_PICKUP',

@@ -14,7 +14,14 @@ import {
   ArrowRight,
   ShieldCheck,
   Check,
-  Ban
+  Ban,
+  ChevronDown,
+  ChevronUp,
+  Phone,
+  Mail,
+  User as UserIcon,
+  PackageCheck,
+  DollarSign
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -64,23 +71,144 @@ type Cart = {
   subtotal?: number;
 };
 
+type OrderItem = {
+  id?: string;
+  orderId?: string;
+  listingId?: string;
+  productName?: string;
+  cropName?: string;
+  variety?: string | null;
+  unit?: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal?: number;
+};
+
 type Order = {
   id: string;
   orderNumber: string;
   status: string;
   subtotal: number;
   createdAt: string;
-  fulfilmentMethod?: string;
+  updatedAt?: string;
+  fulfilmentMethod?: 'pickup' | 'delivery' | string;
   paymentStatus?: string;
-  customerName?: string;
-  items?: Array<{
-    cropName?: string;
-    variety?: string;
-    quantity: number;
-    unitPrice: number;
-    unit: string;
-  }>;
+  deliveryAddress?: Record<string, any> | string | null;
+  customer?: {
+    id: string;
+    name: string;
+    email: string;
+    phoneNumber?: string;
+  } | null;
+  farmer?: {
+    id: string;
+    district?: string;
+    state?: string;
+    village?: string;
+  } | null;
+  payment?: {
+    paymentMethod: string;
+    status: string;
+  } | null;
+  delivery?: {
+    method: string;
+    status: string;
+    address?: Record<string, any> | null;
+    trackingReference?: string | null;
+  } | null;
+  items?: OrderItem[];
 };
+
+function formatAddress(addr?: any): string {
+  if (!addr) return '';
+  if (typeof addr === 'string') {
+    try {
+      const parsed = JSON.parse(addr);
+      if (typeof parsed === 'object') return formatAddress(parsed);
+      return addr;
+    } catch {
+      return addr;
+    }
+  }
+  if (typeof addr === 'object') {
+    const parts = [
+      addr.street || addr.addressLine1 || addr.address,
+      addr.landmark,
+      addr.city || addr.district,
+      addr.state,
+      addr.pincode || addr.zip
+    ].filter(Boolean);
+    return parts.length ? parts.join(', ') : JSON.stringify(addr);
+  }
+  return String(addr);
+}
+
+function getStatusBadge(status: string) {
+  switch (status) {
+    case 'PENDING_FARMER_CONFIRMATION':
+    case 'PENDING':
+      return {
+        label: 'Pending Acceptance',
+        bg: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+        dot: 'bg-amber-500 animate-pulse'
+      };
+    case 'ACCEPTED':
+    case 'CONFIRMED':
+      return {
+        label: 'Accepted & Preparing',
+        bg: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20',
+        dot: 'bg-blue-500'
+      };
+    case 'PROCESSING':
+      return {
+        label: 'Processing / Packing',
+        bg: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20',
+        dot: 'bg-indigo-500'
+      };
+    case 'READY_FOR_PICKUP':
+      return {
+        label: 'Ready for Pickup',
+        bg: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20',
+        dot: 'bg-purple-500'
+      };
+    case 'DISPATCHED':
+      return {
+        label: 'Dispatched / In Transit',
+        bg: 'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20',
+        dot: 'bg-orange-500'
+      };
+    case 'DELIVERED':
+      return {
+        label: 'Delivered',
+        bg: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+        dot: 'bg-emerald-500'
+      };
+    case 'COMPLETED':
+      return {
+        label: 'Completed & Settled',
+        bg: 'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20',
+        dot: 'bg-green-500'
+      };
+    case 'REJECTED':
+      return {
+        label: 'Declined by Farmer',
+        bg: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20',
+        dot: 'bg-red-500'
+      };
+    case 'CANCELLED':
+      return {
+        label: 'Cancelled',
+        bg: 'bg-gray-500/10 text-gray-600 dark:text-gray-400 border-gray-500/20',
+        dot: 'bg-gray-500'
+      };
+    default:
+      return {
+        label: (status || 'STATUS').replace(/_/g, ' '),
+        bg: 'bg-surface text-text-secondary border-border',
+        dot: 'bg-text-secondary'
+      };
+  }
+}
 
 const CATEGORIES = [
   'All Produce',
@@ -142,6 +270,8 @@ export function MarketplacePage() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [fulfilmentMethod, setFulfilmentMethod] = useState<'pickup' | 'delivery'>('pickup');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
 
   // Seller Form State
   const [showAddForm, setShowAddForm] = useState(false);
@@ -277,12 +407,15 @@ export function MarketplacePage() {
   };
 
   const updateOrderStatus = async (orderId: string, status: string) => {
+    setUpdatingOrderId(orderId);
     try {
       await apiClient.patch(`/marketplace/farmer/orders/${orderId}/status`, { status });
-      toast.success(`Order updated to ${status}`);
+      toast.success(`Order status updated to ${status.replace(/_/g, ' ')}`);
       await load();
     } catch (error: any) {
       toast.error(error.response?.data?.message || 'Failed to update order status');
+    } finally {
+      setUpdatingOrderId(null);
     }
   };
 
@@ -494,7 +627,7 @@ export function MarketplacePage() {
                         src={img}
                         alt={cropName}
                         className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
+                        onError={(e) => { e.currentTarget.src = CROP_IMAGES.default; }}
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
 
@@ -831,6 +964,7 @@ export function MarketplacePage() {
                           src={getCropImage(cropName, variety, l.imageUrl || l.image_url)}
                           alt={cropName}
                           className="h-12 w-12 rounded-xl object-cover border border-border"
+                          onError={(e) => { e.currentTarget.src = CROP_IMAGES.default; }}
                         />
                         <div>
                           <div className="flex items-center gap-2">
@@ -916,61 +1050,334 @@ export function MarketplacePage() {
               </div>
             ) : (
               <div className="divide-y divide-border/60">
-                {orders.map((o) => (
-                  <div
-                    key={o.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-xs font-bold font-mono text-text-primary">
-                          #{o.orderNumber || o.id.slice(0, 8)}
-                        </span>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface border border-border uppercase">
-                          {o.status.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      <p className="text-xs text-text-secondary">
-                        {new Date(o.createdAt).toLocaleDateString()} · Total: ₹{o.subtotal}
-                      </p>
-                    </div>
+                {orders.map((o) => {
+                  const badge = getStatusBadge(o.status);
+                  const isExpanded = expandedOrderId === o.id;
+                  const isUpdating = updatingOrderId === o.id;
+                  const itemCount = o.items?.length || 0;
 
-                    <div className="flex items-center gap-2">
-                      {o.status === 'PENDING_FARMER_CONFIRMATION' && (
-                        <>
-                          <button
-                            onClick={() => updateOrderStatus(o.id, 'ACCEPTED')}
-                            className="flex items-center gap-1 rounded-lg bg-primary px-3 py-1 text-xs font-bold text-primary-foreground hover:bg-primary/90 shadow-sm"
+                  return (
+                    <div key={o.id} className="p-4 sm:p-5 transition-colors hover:bg-surface/50">
+                      {/* Summary Row */}
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-mono font-bold text-text-primary bg-surface border border-border px-2 py-0.5 rounded">
+                              #{o.orderNumber || o.id.slice(0, 8)}
+                            </span>
+                            <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${badge.bg}`}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+                              {badge.label}
+                            </span>
+                            <span className="text-[11px] font-semibold text-text-secondary bg-surface/80 border border-border/60 px-2 py-0.5 rounded-full">
+                              {o.fulfilmentMethod === 'delivery' ? '🚚 Delivery' : '🏪 Farm Pickup'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
+                            <span>Placed: {new Date(o.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                            <span>•</span>
+                            <span>Buyer: <strong className="text-text-primary">{o.customer?.name || 'Customer'}</strong></span>
+                            {o.customer?.phoneNumber && (
+                              <>
+                                <span>•</span>
+                                <a href={`tel:${o.customer.phoneNumber}`} className="text-primary hover:underline font-medium inline-flex items-center gap-1">
+                                  <Phone className="h-3 w-3" /> {o.customer.phoneNumber}
+                                </a>
+                              </>
+                            )}
+                            <span>•</span>
+                            <span>{itemCount} produce item{itemCount === 1 ? '' : 's'}</span>
+                          </div>
+                        </div>
+
+                        {/* Price & Action Buttons */}
+                        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-border/40">
+                          <div className="text-left lg:text-right mr-2">
+                            <div className="text-xs text-text-secondary">Total Amount</div>
+                            <div className="text-base font-black text-text-primary font-mono">
+                              ₹{Number(o.subtotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </div>
+                          </div>
+
+                          {/* Quick State Transition Actions */}
+                          <div className="flex items-center gap-2">
+                            {(o.status === 'PENDING_FARMER_CONFIRMATION' || o.status === 'PENDING') && (
+                              <>
+                                <button
+                                  disabled={isUpdating}
+                                  onClick={() => void updateOrderStatus(o.id, 'ACCEPTED')}
+                                  className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition disabled:opacity-50"
+                                >
+                                  <Check className="h-3.5 w-3.5" /> Accept Order
+                                </button>
+                                <button
+                                  disabled={isUpdating}
+                                  onClick={() => void updateOrderStatus(o.id, 'REJECTED')}
+                                  className="flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-900/40 px-3 py-1.5 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-500/10 transition disabled:opacity-50"
+                                >
+                                  <Ban className="h-3.5 w-3.5" /> Decline
+                                </button>
+                              </>
+                            )}
+
+                            {(o.status === 'ACCEPTED' || o.status === 'CONFIRMED') && (
+                              <>
+                                {o.fulfilmentMethod === 'delivery' ? (
+                                  <button
+                                    disabled={isUpdating}
+                                    onClick={() => void updateOrderStatus(o.id, 'DISPATCHED')}
+                                    className="flex items-center gap-1 rounded-lg bg-orange-600 hover:bg-orange-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition disabled:opacity-50"
+                                  >
+                                    <Truck className="h-3.5 w-3.5" /> Mark Dispatched
+                                  </button>
+                                ) : (
+                                  <button
+                                    disabled={isUpdating}
+                                    onClick={() => void updateOrderStatus(o.id, 'READY_FOR_PICKUP')}
+                                    className="flex items-center gap-1 rounded-lg bg-purple-600 hover:bg-purple-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition disabled:opacity-50"
+                                  >
+                                    <PackageCheck className="h-3.5 w-3.5" /> Ready for Pickup
+                                  </button>
+                                )}
+                                <button
+                                  disabled={isUpdating}
+                                  onClick={() => void updateOrderStatus(o.id, 'DELIVERED')}
+                                  className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-text-secondary hover:text-text-primary hover:bg-hover transition disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Delivered
+                                </button>
+                              </>
+                            )}
+
+                            {o.status === 'READY_FOR_PICKUP' && (
+                              <button
+                                disabled={isUpdating}
+                                onClick={() => void updateOrderStatus(o.id, 'COMPLETED')}
+                                className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Handed Over & Complete
+                              </button>
+                            )}
+
+                            {o.status === 'DISPATCHED' && (
+                              <button
+                                disabled={isUpdating}
+                                onClick={() => void updateOrderStatus(o.id, 'DELIVERED')}
+                                className="flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Mark Delivered
+                              </button>
+                            )}
+
+                            {o.status === 'DELIVERED' && (
+                              <button
+                                disabled={isUpdating}
+                                onClick={() => void updateOrderStatus(o.id, 'COMPLETED')}
+                                className="flex items-center gap-1 rounded-lg bg-primary hover:bg-primary/90 px-3 py-1.5 text-xs font-bold text-primary-foreground shadow-sm transition disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" /> Complete Order
+                              </button>
+                            )}
+
+                            {/* View / Hide Details Toggle */}
+                            <button
+                              onClick={() => setExpandedOrderId(isExpanded ? null : o.id)}
+                              className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-bold text-text-secondary hover:text-text-primary hover:bg-hover transition"
+                            >
+                              <span>{isExpanded ? 'Hide' : 'View Details'}</span>
+                              {isExpanded ? (
+                                <ChevronUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Expandable Order Details Panel */}
+                      <AnimatePresence>
+                        {isExpanded && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="mt-4 pt-4 border-t border-border/60 space-y-4 overflow-hidden"
                           >
-                            <Check className="h-3.5 w-3.5" /> Accept
-                          </button>
-                          <button
-                            onClick={() => updateOrderStatus(o.id, 'REJECTED')}
-                            className="flex items-center gap-1 rounded-lg border border-border px-3 py-1 text-xs font-bold text-destructive hover:bg-destructive/10"
-                          >
-                            <Ban className="h-3.5 w-3.5" /> Reject
-                          </button>
-                        </>
-                      )}
-                      {o.status === 'ACCEPTED' && (
-                        <button
-                          onClick={() => updateOrderStatus(o.id, 'DISPATCHED')}
-                          className="flex items-center gap-1 rounded-lg bg-secondary px-3 py-1 text-xs font-bold text-secondary-foreground"
-                        >
-                          <Truck className="h-3.5 w-3.5" /> Mark Dispatched
-                        </button>
-                      )}
-                      {o.status === 'DISPATCHED' && (
-                        <button
-                          onClick={() => updateOrderStatus(o.id, 'DELIVERED')}
-                          className="flex items-center gap-1 rounded-lg bg-success px-3 py-1 text-xs font-bold text-primary-foreground"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Mark Delivered
-                        </button>
-                      )}
+                            {/* Produce Items Breakdown Table */}
+                            <div className="bg-surface/60 rounded-xl border border-border/70 p-4 space-y-3">
+                              <div className="flex items-center justify-between">
+                                <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary flex items-center gap-1.5">
+                                  <Package className="h-3.5 w-3.5 text-primary" />
+                                  Ordered Produce Items ({itemCount})
+                                </h4>
+                              </div>
+
+                              {(!o.items || o.items.length === 0) ? (
+                                <p className="text-xs text-text-secondary italic">Standard harvest basket order</p>
+                              ) : (
+                                <div className="divide-y divide-border/40">
+                                  {o.items.map((item, idx) => (
+                                    <div key={item.id || idx} className="py-2.5 flex items-center justify-between text-xs">
+                                      <div>
+                                        <p className="font-bold text-text-primary text-sm">
+                                          {item.productName || item.cropName || 'Fresh Farm Harvest'}
+                                        </p>
+                                        {item.variety && (
+                                          <p className="text-[11px] text-text-secondary">
+                                            Variety: <span className="font-medium text-text-primary">{item.variety}</span>
+                                          </p>
+                                        )}
+                                        <p className="text-[11px] text-text-secondary">
+                                          Quantity: <span className="font-semibold text-text-primary">{item.quantity} {item.unit || 'kg'}</span> @ ₹{Number(item.unitPrice).toFixed(2)}/{item.unit || 'kg'}
+                                        </p>
+                                      </div>
+                                      <div className="text-right">
+                                        <span className="font-mono font-bold text-sm text-text-primary">
+                                          ₹{Number(item.lineTotal || (item.quantity * item.unitPrice)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Customer, Delivery & Payment Triad */}
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                              {/* Customer Contact */}
+                              <div className="rounded-xl border border-border/70 bg-surface/60 p-3.5 space-y-2">
+                                <h5 className="text-[11px] font-bold uppercase tracking-wider text-text-secondary flex items-center gap-1.5">
+                                  <UserIcon className="h-3.5 w-3.5 text-primary" /> Customer Details
+                                </h5>
+                                <div className="text-xs space-y-1.5">
+                                  <p className="font-bold text-text-primary text-sm">{o.customer?.name || 'Registered Customer'}</p>
+                                  {o.customer?.phoneNumber ? (
+                                    <a
+                                      href={`tel:${o.customer.phoneNumber}`}
+                                      className="flex items-center gap-1.5 font-semibold text-primary hover:underline"
+                                    >
+                                      <Phone className="h-3 w-3" />
+                                      {o.customer.phoneNumber}
+                                    </a>
+                                  ) : (
+                                    <p className="text-text-secondary italic text-[11px]">Phone number not provided</p>
+                                  )}
+                                  {o.customer?.email && (
+                                    <a
+                                      href={`mailto:${o.customer.email}`}
+                                      className="flex items-center gap-1.5 text-text-secondary hover:text-text-primary hover:underline text-[11px]"
+                                    >
+                                      <Mail className="h-3 w-3" />
+                                      {o.customer.email}
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Fulfillment & Delivery Address */}
+                              <div className="rounded-xl border border-border/70 bg-surface/60 p-3.5 space-y-2">
+                                <h5 className="text-[11px] font-bold uppercase tracking-wider text-text-secondary flex items-center gap-1.5">
+                                  {o.fulfilmentMethod === 'delivery' ? (
+                                    <Truck className="h-3.5 w-3.5 text-orange-500" />
+                                  ) : (
+                                    <Store className="h-3.5 w-3.5 text-indigo-500" />
+                                  )}
+                                  Fulfillment Mode
+                                </h5>
+                                <div className="text-xs space-y-1.5">
+                                  <span className="inline-block px-2 py-0.5 rounded-md font-bold text-[10px] uppercase tracking-wide bg-surface border border-border">
+                                    {o.fulfilmentMethod === 'delivery' ? 'Direct Farm Delivery' : 'Farm Gate Pickup'}
+                                  </span>
+                                  {o.fulfilmentMethod === 'delivery' ? (
+                                    <p className="text-text-secondary leading-relaxed text-[11px]">
+                                      {formatAddress(o.deliveryAddress || o.delivery?.address) || 'Customer delivery address pending'}
+                                    </p>
+                                  ) : (
+                                    <p className="text-text-secondary text-[11px] leading-relaxed">
+                                      Customer will pick up produce directly at your farm location.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Payment & Settlement */}
+                              <div className="rounded-xl border border-border/70 bg-surface/60 p-3.5 space-y-2">
+                                <h5 className="text-[11px] font-bold uppercase tracking-wider text-text-secondary flex items-center gap-1.5">
+                                  <DollarSign className="h-3.5 w-3.5 text-emerald-500" /> Payment & Settlement
+                                </h5>
+                                <div className="text-xs space-y-1.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-text-secondary">Method:</span>
+                                    <span className="font-semibold text-text-primary capitalize">
+                                      {(o.payment?.paymentMethod || 'Cash on Delivery').replace(/_/g, ' ')}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-text-secondary">Payment Status:</span>
+                                    <span
+                                      className={`font-bold px-2 py-0.5 rounded text-[10px] ${
+                                        o.paymentStatus === 'PAID'
+                                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                          : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                      }`}
+                                    >
+                                      {o.paymentStatus || 'UNPAID'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between pt-1 border-t border-border/40 font-bold">
+                                    <span>Total:</span>
+                                    <span className="text-sm font-mono text-primary">₹{Number(o.subtotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Stepper Indicator */}
+                            <div className="pt-2 px-1">
+                              <div className="flex items-center justify-between text-xs font-semibold">
+                                <div className="flex items-center gap-1.5 text-primary">
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Order Received
+                                </div>
+                                <div className={`h-0.5 flex-1 mx-2 ${o.status !== 'PENDING_FARMER_CONFIRMATION' && o.status !== 'PENDING' && o.status !== 'REJECTED' ? 'bg-primary' : 'bg-border'}`} />
+                                <div
+                                  className={`flex items-center gap-1.5 ${
+                                    o.status !== 'PENDING_FARMER_CONFIRMATION' && o.status !== 'PENDING' && o.status !== 'REJECTED'
+                                      ? 'text-primary'
+                                      : 'text-text-secondary'
+                                  }`}
+                                >
+                                  <Clock className="h-3.5 w-3.5" /> Farmer Accepted
+                                </div>
+                                <div className={`h-0.5 flex-1 mx-2 ${['DISPATCHED', 'READY_FOR_PICKUP', 'DELIVERED', 'COMPLETED'].includes(o.status) ? 'bg-primary' : 'bg-border'}`} />
+                                <div
+                                  className={`flex items-center gap-1.5 ${
+                                    ['DISPATCHED', 'READY_FOR_PICKUP', 'DELIVERED', 'COMPLETED'].includes(o.status)
+                                      ? 'text-primary font-bold'
+                                      : 'text-text-secondary'
+                                  }`}
+                                >
+                                  <Truck className="h-3.5 w-3.5" /> {o.fulfilmentMethod === 'pickup' ? 'Ready for Pickup' : 'Dispatched'}
+                                </div>
+                                <div className={`h-0.5 flex-1 mx-2 ${['DELIVERED', 'COMPLETED'].includes(o.status) ? 'bg-emerald-500' : 'bg-border'}`} />
+                                <div
+                                  className={`flex items-center gap-1.5 ${
+                                    ['DELIVERED', 'COMPLETED'].includes(o.status)
+                                      ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                                      : 'text-text-secondary'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Delivered & Completed
+                                </div>
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1004,58 +1411,193 @@ export function MarketplacePage() {
               </div>
             ) : (
               <div className="divide-y divide-border/60">
-                {orders.map((o) => (
-                  <div key={o.id} className="p-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-mono font-bold text-primary">
-                          #{o.orderNumber || o.id.slice(0, 8)}
-                        </span>
-                        <p className="text-xs text-text-secondary">
-                          Placed on {new Date(o.createdAt).toLocaleDateString()}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-base font-black text-text-primary">
-                          ₹{o.subtotal}
-                        </span>
-                        <p className="text-[11px] font-bold text-primary capitalize">
-                          {o.fulfilmentMethod || 'Direct Pickup'}
-                        </p>
-                      </div>
-                    </div>
+                {orders.map((o) => {
+                  const badge = getStatusBadge(o.status);
+                  const isExpanded = expandedOrderId === o.id;
+                  const itemCount = o.items?.length || 0;
 
-                    {/* Stepper Indicator */}
-                    <div className="flex items-center justify-between text-xs font-semibold py-2">
-                      <div className="flex items-center gap-1.5 text-primary">
-                        <CheckCircle2 className="h-4 w-4" /> Order Placed
+                  return (
+                    <div key={o.id} className="p-4 sm:p-5 transition-colors hover:bg-surface/50">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-mono font-bold text-primary bg-primary/10 px-2 py-0.5 rounded">
+                              #{o.orderNumber || o.id.slice(0, 8)}
+                            </span>
+                            <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${badge.bg}`}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+                              {badge.label}
+                            </span>
+                            <span className="text-[11px] font-semibold text-text-secondary bg-surface border border-border px-2 py-0.5 rounded-full">
+                              {o.fulfilmentMethod === 'delivery' ? '🚚 Delivery' : '🏪 Farm Pickup'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-text-secondary">
+                            Placed on {new Date(o.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}
+                            {o.farmer && ` • Farm: ${o.farmer.district || ''}${o.farmer.state ? `, ${o.farmer.state}` : ''}`}
+                            {itemCount > 0 && ` • ${itemCount} produce item${itemCount === 1 ? '' : 's'}`}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-border/40">
+                          <div className="text-left sm:text-right">
+                            <span className="text-base font-black text-text-primary font-mono">
+                              ₹{Number(o.subtotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </span>
+                            <p className="text-[10px] font-bold text-text-secondary uppercase">
+                              {o.paymentStatus || 'UNPAID'}
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => setExpandedOrderId(isExpanded ? null : o.id)}
+                            className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-bold text-text-secondary hover:text-text-primary hover:bg-hover transition"
+                          >
+                            <span>{isExpanded ? 'Hide' : 'View Details'}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </div>
-                      <div className="h-0.5 flex-1 mx-2 bg-primary/30" />
-                      <div
-                        className={`flex items-center gap-1.5 ${
-                          o.status !== 'PENDING_FARMER_CONFIRMATION' && o.status !== 'REJECTED'
-                            ? 'text-primary'
-                            : 'text-text-secondary'
-                        }`}
-                      >
-                        <Clock className="h-4 w-4" /> Farmer Accepted
-                      </div>
-                      <div className="h-0.5 flex-1 mx-2 bg-primary/30" />
-                      <div
-                        className={`flex items-center gap-1.5 ${
-                          o.status === 'DELIVERED' || o.status === 'COMPLETED'
-                            ? 'text-success'
-                            : o.status === 'DISPATCHED'
-                            ? 'text-secondary font-bold'
-                            : 'text-text-secondary'
-                        }`}
-                      >
-                        <Truck className="h-4 w-4" />{' '}
-                        {o.status === 'DELIVERED' || o.status === 'COMPLETED' ? 'Delivered' : 'Fulfilment'}
-                      </div>
+
+                      {/* Expandable Order Details */}
+                      <AnimatePresence>
+                        {isExpanded && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: 'auto' }}
+                            exit={{ opacity: 0, height: 0 }}
+                            className="mt-4 pt-4 border-t border-border/60 space-y-4 overflow-hidden"
+                          >
+                            {/* Items Breakdown */}
+                            <div className="bg-surface/60 rounded-xl border border-border/70 p-4 space-y-2">
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary flex items-center gap-1.5">
+                                <Package className="h-3.5 w-3.5 text-primary" />
+                                Ordered Produce ({itemCount})
+                              </h4>
+                              {(!o.items || o.items.length === 0) ? (
+                                <p className="text-xs text-text-secondary italic">Standard harvest basket order</p>
+                              ) : (
+                                <div className="divide-y divide-border/40">
+                                  {o.items.map((item, idx) => (
+                                    <div key={item.id || idx} className="py-2.5 flex items-center justify-between text-xs">
+                                      <div>
+                                        <p className="font-bold text-text-primary text-sm">
+                                          {item.productName || item.cropName || 'Fresh Farm Produce'}
+                                        </p>
+                                        {item.variety && (
+                                          <p className="text-[11px] text-text-secondary">Variety: {item.variety}</p>
+                                        )}
+                                        <p className="text-[11px] text-text-secondary">
+                                          Quantity: <span className="font-semibold text-text-primary">{item.quantity} {item.unit || 'kg'}</span> @ ₹{Number(item.unitPrice).toFixed(2)}/{item.unit || 'kg'}
+                                        </p>
+                                      </div>
+                                      <div className="text-right font-mono font-bold text-sm text-text-primary">
+                                        ₹{Number(item.lineTotal || (item.quantity * item.unitPrice)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Details Grid */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div className="rounded-xl border border-border/70 bg-surface/60 p-3.5 text-xs space-y-1.5">
+                                <span className="font-bold text-text-secondary text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                                  {o.fulfilmentMethod === 'delivery' ? (
+                                    <Truck className="h-3.5 w-3.5 text-orange-500" />
+                                  ) : (
+                                    <Store className="h-3.5 w-3.5 text-indigo-500" />
+                                  )}
+                                  Fulfillment Details
+                                </span>
+                                <p className="font-bold text-text-primary capitalize text-sm">
+                                  {o.fulfilmentMethod === 'delivery' ? 'Direct Farm Delivery' : 'Farm Gate Pickup'}
+                                </p>
+                                {o.fulfilmentMethod === 'delivery' ? (
+                                  <p className="text-text-secondary text-[11px] leading-relaxed">
+                                    Delivery Address: {formatAddress(o.deliveryAddress || o.delivery?.address) || 'Delivery address recorded'}
+                                  </p>
+                                ) : (
+                                  <p className="text-text-secondary text-[11px] leading-relaxed">
+                                    Pickup from Farm Parcel in {o.farmer?.district || 'Registered District'}{o.farmer?.state ? `, ${o.farmer.state}` : ''}.
+                                  </p>
+                                )}
+                              </div>
+                              <div className="rounded-xl border border-border/70 bg-surface/60 p-3.5 text-xs space-y-1.5">
+                                <span className="font-bold text-text-secondary text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                                  <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+                                  Payment Information
+                                </span>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-text-secondary">Method:</span>
+                                  <span className="font-semibold text-text-primary capitalize">
+                                    {(o.payment?.paymentMethod || 'Cash on Delivery').replace(/_/g, ' ')}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-text-secondary">Status:</span>
+                                  <span
+                                    className={`font-bold px-2 py-0.5 rounded text-[10px] ${
+                                      o.paymentStatus === 'PAID'
+                                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                        : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    {o.paymentStatus || 'UNPAID'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Visual Stepper */}
+                            <div className="pt-2 px-1">
+                              <div className="flex items-center justify-between text-xs font-semibold py-2">
+                                <div className="flex items-center gap-1.5 text-primary">
+                                  <CheckCircle2 className="h-4 w-4" /> Order Placed
+                                </div>
+                                <div className={`h-0.5 flex-1 mx-2 ${o.status !== 'PENDING_FARMER_CONFIRMATION' && o.status !== 'PENDING' && o.status !== 'REJECTED' ? 'bg-primary' : 'bg-border'}`} />
+                                <div
+                                  className={`flex items-center gap-1.5 ${
+                                    o.status !== 'PENDING_FARMER_CONFIRMATION' && o.status !== 'PENDING' && o.status !== 'REJECTED'
+                                      ? 'text-primary'
+                                      : 'text-text-secondary'
+                                  }`}
+                                >
+                                  <Clock className="h-4 w-4" /> Farmer Accepted
+                                </div>
+                                <div className={`h-0.5 flex-1 mx-2 ${['DISPATCHED', 'READY_FOR_PICKUP', 'DELIVERED', 'COMPLETED'].includes(o.status) ? 'bg-primary' : 'bg-border'}`} />
+                                <div
+                                  className={`flex items-center gap-1.5 ${
+                                    ['DISPATCHED', 'READY_FOR_PICKUP', 'DELIVERED', 'COMPLETED'].includes(o.status)
+                                      ? 'text-primary font-bold'
+                                      : 'text-text-secondary'
+                                  }`}
+                                >
+                                  <Truck className="h-4 w-4" />{' '}
+                                  {o.fulfilmentMethod === 'pickup' ? 'Ready for Pickup' : 'Dispatched'}
+                                </div>
+                                <div className={`h-0.5 flex-1 mx-2 ${['DELIVERED', 'COMPLETED'].includes(o.status) ? 'bg-emerald-500' : 'bg-border'}`} />
+                                <div
+                                  className={`flex items-center gap-1.5 ${
+                                    ['DELIVERED', 'COMPLETED'].includes(o.status)
+                                      ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                                      : 'text-text-secondary'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="h-4 w-4" /> Delivered
+                                </div>
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
