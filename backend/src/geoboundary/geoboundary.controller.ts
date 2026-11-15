@@ -1,7 +1,7 @@
-import { Controller, Get, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, HttpCode, HttpStatus, UseGuards, Req } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { GeoBoundaryService } from './geoboundary.service';
-import { ReverseGeocodeDto, PolygonLookupDto } from './dto/geoboundary.dto';
+import { ReverseGeocodeDto, PolygonLookupDto, RegionSelectionDto } from './dto/geoboundary.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 
 @ApiTags('GeoBoundary')
@@ -24,6 +24,12 @@ export class GeoBoundaryController {
   @ApiResponse({ status: 200, description: 'GeoBoundary Result containing resolved IDs and strings.' })
   async reverseGeocode(@Query() query: ReverseGeocodeDto) {
     return this.geoboundaryService.resolveLocation(query.lat, query.lon);
+  }
+
+  @Get('current')
+  @ApiOperation({ summary: 'Resolve the current analysis region' })
+  async currentRegion(@Query() query: RegionSelectionDto, @Req() req: any) {
+    return this.geoboundaryService.resolveForUser(req.user.id, query);
   }
 
   @Get('polygon')
@@ -61,4 +67,3 @@ Resolves and returns the GeoJSON boundary polygon for a named administrative uni
     return this.geoboundaryService.resolveBoundaryPolygon(query.adminLevel, query.name);
   }
 }
-

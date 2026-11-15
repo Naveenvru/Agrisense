@@ -1,5 +1,10 @@
 import { Module } from '@nestjs/common';
 import { SchedulerService } from './scheduler.service';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { WeatherModule } from '../weather/weather.module';
+import { MarketModule } from '../market/market.module';
+import { RegionalIngestionService } from './regional-ingestion.service';
+import { SchedulerController } from './scheduler.controller';
 
 /**
  * SchedulerModule
@@ -16,7 +21,9 @@ import { SchedulerService } from './scheduler.service';
  *   ArchiveRawJob
  */
 @Module({
-  providers: [SchedulerService],
+  imports: [TypeOrmModule, WeatherModule, MarketModule],
+  controllers: [SchedulerController],
+  providers: [SchedulerService, RegionalIngestionService],
   exports: [SchedulerService],
 })
 export class SchedulerModule {}

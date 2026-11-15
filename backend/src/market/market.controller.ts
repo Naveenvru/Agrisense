@@ -9,6 +9,8 @@ import {
   HttpStatus,
   Logger,
   Req,
+  BadRequestException,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -22,6 +24,7 @@ import { MarketService } from './market.service';
 import { AiMlServiceClient } from '../ai/ai-ml-service.client';
 import { CollectMarketDto } from './dto/collect-market.dto';
 import { QueryMarketDto, QueryTrendsDto, PriceStatsDto } from './dto/query-market.dto';
+import { GeoBoundaryService } from '../geoboundary/geoboundary.service';
 
 /**
  * MarketController — Phase 9
@@ -39,6 +42,7 @@ export class MarketController {
   constructor(
     private readonly marketService: MarketService,
     private readonly aiMlClient: AiMlServiceClient,
+    private readonly geoBoundary: GeoBoundaryService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -181,14 +185,18 @@ export class MarketController {
     @Query('market') market?: string,
     @Query('state') state?: string,
     @Query('horizonDays') horizonDays?: number,
+    @Req() req?: any,
   ) {
-    const latest = await this.marketService.getLatestPrice(commodity, market || 'Bengaluru');
-    const currentPrice = latest ? latest.modalPrice : 1450;
+    if (!market) throw new BadRequestException('A market must be selected for a price forecast.');
+    const resolvedState = state || (req ? (await this.geoBoundary.resolveForUser(req.user.id)).stateName : undefined);
+    if (!resolvedState) throw new BadRequestException('A supported region must be selected for a price forecast.');
+    const latest = await this.marketService.getLatestPrice(commodity, market);
+    if (!latest) throw new NotFoundException('No recorded market price is available for this forecast.');
     return this.aiMlClient.getForecast({
       commodity,
-      market: market || 'Bengaluru',
-      state: state || 'Karnataka',
-      currentModalPrice: currentPrice,
+      market,
+      state: resolvedState,
+      currentModalPrice: latest.modalPrice,
       horizonDays: horizonDays ? Number(horizonDays) : 7,
     });
   }

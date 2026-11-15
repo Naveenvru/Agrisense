@@ -26,6 +26,7 @@ export interface GeoBoundaryResult {
   districtName?: string;
   stateName?: string;
   countryName?: string;
+  countryId?: string;
   postalCode?: string;
 
   // Resolved Master Data IDs (if matched via HashMapService)
@@ -33,6 +34,9 @@ export interface GeoBoundaryResult {
   talukId?: string;
   districtId?: string;
   stateId?: string;
+  administrativeBoundaryReference?: string;
+  geographicResolutionLevel?: 'country' | 'state' | 'district' | 'taluk' | 'village' | 'unknown';
+  dataAvailable?: boolean;
 
   /**
    * Optional GeoJSON boundary polygon for the resolved administrative unit.
@@ -43,4 +47,3 @@ export interface GeoBoundaryResult {
   resolvedAt: Date;
   provider: string; // e.g., 'mock', 'nominatim'
 }
-

@@ -46,5 +46,7 @@ export interface JobStatus {
   totalRuns: number;
   successCount: number;
   failureCount: number;
+  running?: boolean;
+  lastError?: string;
   nextRunAt?: Date;
 }

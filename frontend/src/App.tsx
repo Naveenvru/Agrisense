@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate, Outlet } from 'react-
 import { Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { AuthProvider } from '@/context/AuthContext';
+import { RegionProvider } from '@/context/RegionContext';
 import { ProtectedRoute } from '@/components/common/ProtectedRoute';
 import { ApplicationShell } from '@/layouts/ApplicationShell';
 import { ROUTES } from '@/config/routes';
@@ -43,7 +44,7 @@ function App() {
             <Route path={ROUTES.OAUTH_CALLBACK} element={<OAuthCallbackPage />} />
 
             {/* Protected Routes wrapped in Application Shell */}
-            <Route element={<ProtectedRoute><ApplicationShell><Outlet /></ApplicationShell></ProtectedRoute>}>
+            <Route element={<ProtectedRoute><RegionProvider><ApplicationShell><Outlet /></ApplicationShell></RegionProvider></ProtectedRoute>}>
               <Route path={ROUTES.HOME} element={<Navigate to={ROUTES.DASHBOARD} replace />} />
               <Route path={ROUTES.DASHBOARD} element={<DashboardPage />} />
               <Route path={ROUTES.FARM} element={<FarmPage />} />

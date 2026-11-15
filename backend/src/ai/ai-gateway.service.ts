@@ -16,7 +16,7 @@ export class AiGatewayService {
 
   async chat(prompt: string, history: Array<{ role: string; content: string }> = [], userId: string) {
     const intent = this.router.classify(prompt);
-    const asksMandi = /\b(mandi|apmc|district|state|karnataka|hassan|tomato|onion|potato|paddy|rice|quintal|maize|wheat|coconut|arecanut|groundnut)\b|ಮಾರುಕಟ್ಟೆ|ಜಿಲ್ಲೆ|ರಾಜ್ಯ|ಟೊಮೇಟೊ|ಈರುಳ್ಳಿ|ಆಲೂಗಡ್ಡೆ|ಭತ್ತ/u.test(prompt.toLocaleLowerCase());
+    const asksMandi = /\b(mandi|apmc|district|state|tomato|onion|potato|paddy|rice|quintal|maize|wheat|coconut|arecanut|groundnut)\b|ಮಾರುಕಟ್ಟೆ|ಜಿಲ್ಲೆ|ರಾಜ್ಯ|ಟೊಮೇಟೊ|ಈರುಳ್ಳಿ|ಆಲೂಗಡ್ಡೆ|ಭತ್ತ/u.test(prompt.toLocaleLowerCase());
     const messageHistory: OpenAiMessage[] = history.slice(-12)
       .filter((item) => typeof item.content === 'string' && item.content.trim())
       .map((item) => ({ role: item.role === 'user' ? 'user' : 'assistant', content: item.content.slice(0, 3000) }));
@@ -102,10 +102,10 @@ export class AiGatewayService {
     else if (/\b(last|past)\s+month\b/i.test(normalized)) startDate.setDate(startDate.getDate() - 30);
     else if (/\b(last|past)\s+year\b/i.test(normalized)) startDate.setDate(startDate.getDate() - 365);
     else startDate.setDate(startDate.getDate() - 30);
-    const districts = ['Hassan', 'Bengaluru Urban', 'Bengaluru Rural', 'Mysuru', 'Mandya', 'Tumakuru', 'Kolar', 'Shivamogga', 'Dharwad', 'Belagavi'];
-    const states = ['Karnataka', 'Maharashtra', 'Tamil Nadu', 'Andhra Pradesh', 'Telangana', 'Kerala'];
-    const district = districts.find((item) => normalized.includes(item.toLocaleLowerCase()));
-    const state = states.find((item) => normalized.includes(item.toLocaleLowerCase()));
+    const locationMatch = normalized.match(/\b(?:in|at|from|for)\s+([a-z][a-z -]{2,80}?)(?=\s+(?:last|past|today|yesterday|on|between)\b|[?.!,]|$)/i);
+    const location = locationMatch?.[1]?.trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
+    const district = location;
+    const state = undefined;
     const dateMatch = normalized.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
     if (dateMatch) {
       const date = new Date(`${dateMatch[1]}T00:00:00.000Z`);

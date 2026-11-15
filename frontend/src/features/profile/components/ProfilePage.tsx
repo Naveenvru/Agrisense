@@ -239,7 +239,7 @@ export function ProfilePage() {
             <div className="glass hover-card rounded-xl p-4 flex flex-col items-center justify-center text-center">
               <MapPin className="w-5 h-5 text-info mb-2" />
               <p className="text-sm font-bold text-text-primary truncate max-w-full px-1" title={locationStr}>
-                {formData.district || 'Karnataka'}
+                {formData.district || 'Not recorded'}
               </p>
               <p className="text-[10px] uppercase tracking-wider text-text-secondary font-bold">District</p>
             </div>
@@ -289,7 +289,7 @@ export function ProfilePage() {
                   <input 
                     type="text" 
                     value={formData.district}
-                    placeholder="e.g. Hassan, Mandya"
+                    placeholder="Enter district"
                     onChange={(e) => setFormData({...formData, district: e.target.value})}
                     className="w-full bg-background border border-border rounded-lg px-4 py-2 text-sm focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/50 transition-colors"
                   />
@@ -299,7 +299,7 @@ export function ProfilePage() {
                   <input 
                     type="text" 
                     value={formData.state}
-                    placeholder="e.g. Karnataka"
+                    placeholder="Enter state"
                     onChange={(e) => setFormData({...formData, state: e.target.value})}
                     className="w-full bg-background border border-border rounded-lg px-4 py-2 text-sm focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/50 transition-colors"
                   />

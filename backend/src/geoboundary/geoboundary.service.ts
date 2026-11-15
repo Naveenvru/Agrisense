@@ -1,4 +1,5 @@
-import { Injectable, Logger, Inject, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { GeoBoundaryResult, GeoJsonFeature } from './interfaces/geoboundary.interface';
 import { GeoBoundaryRepository } from './repository/geoboundary.repository';
 import { GEOBOUNDARY_PROVIDER } from './providers/geoboundary-provider.interface';
@@ -19,6 +20,7 @@ export class GeoBoundaryService {
     private readonly repository: GeoBoundaryRepository,
     @Inject(GEOBOUNDARY_PROVIDER) private readonly provider: IGeoBoundaryProvider,
     private readonly hashMapService: HashMapService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async resolveLocation(latitude: number, longitude: number): Promise<GeoBoundaryResult> {
@@ -49,6 +51,8 @@ export class GeoBoundaryService {
       longitude,
       ...providerResult,
       resolvedAt: new Date(),
+      geographicResolutionLevel: providerResult.districtName ? 'district' : 'unknown',
+      dataAvailable: Boolean(providerResult.districtName || providerResult.stateName),
     };
 
     if (providerResult.stateName) {
@@ -66,6 +70,100 @@ export class GeoBoundaryService {
     this.coordinateCache.set(cacheKey, resolvedResult);
 
     return resolvedResult;
+  }
+
+  async resolveForUser(userId: string, selection?: {
+    geographicId?: string;
+    level?: string;
+    state?: string;
+    district?: string;
+    taluk?: string;
+    village?: string;
+    latitude?: number;
+    longitude?: number;
+  }): Promise<GeoBoundaryResult & { source: 'explicit' | 'registered-farm' | 'device' }> {
+    if (selection?.geographicId || selection?.state || selection?.district || selection?.taluk || selection?.village) {
+      const region = await this.findBoundary(selection);
+      if (!region) throw new NotFoundException('The selected region is not available in the supported administrative boundary dataset.');
+      return { ...region, source: 'explicit' };
+    }
+
+    const registered = await this.dataSource.query(
+      `SELECT ST_Y(COALESCE(centroid, location)::geometry) AS latitude,
+              ST_X(COALESCE(centroid, location)::geometry) AS longitude
+         FROM farmer_land_parcels lp
+         JOIN farmer_profiles fp ON fp.id = lp.farmer_profile_id
+        WHERE fp.user_id = $1 AND COALESCE(centroid, location) IS NOT NULL
+        ORDER BY lp.created_at DESC LIMIT 1`,
+      [userId],
+    );
+    if (registered[0]) {
+      const region = await this.resolveFromBoundaryPoint(Number(registered[0].latitude), Number(registered[0].longitude));
+      if (region) return { ...region, source: 'registered-farm' };
+    }
+
+    if (selection?.latitude !== undefined && selection?.longitude !== undefined) {
+      const region = await this.resolveFromBoundaryPoint(selection.latitude, selection.longitude)
+        ?? await this.resolveLocation(selection.latitude, selection.longitude);
+      return { ...region, source: 'device' };
+    }
+
+    throw new BadRequestException('No region is available. Select a supported state, district, taluk, or smaller area.');
+  }
+
+  private async findBoundary(selection: {
+    geographicId?: string; level?: string; state?: string; district?: string; taluk?: string; village?: string;
+  }): Promise<GeoBoundaryResult | null> {
+    const rows = await this.dataSource.query(
+      `SELECT geographic_id, level, country_id, country_name, state_id, state_name,
+              district_id, district_name, taluk_id, taluk_name, village_id, village_name
+         FROM administrative_boundaries
+        WHERE ($1::text IS NULL OR geographic_id = $1)
+          AND ($2::text IS NULL OR level = $2)
+          AND ($3::text IS NULL OR state_name ILIKE $3)
+          AND ($4::text IS NULL OR district_name ILIKE $4)
+          AND ($5::text IS NULL OR taluk_name ILIKE $5)
+          AND ($6::text IS NULL OR village_name ILIKE $6)
+        ORDER BY CASE level WHEN 'village' THEN 5 WHEN 'taluk' THEN 4 WHEN 'district' THEN 3 WHEN 'state' THEN 2 ELSE 1 END DESC
+        LIMIT 1`,
+      [selection.geographicId ?? null, selection.level ?? null, selection.state ?? null, selection.district ?? null, selection.taluk ?? null, selection.village ?? null],
+    );
+    return rows[0] ? this.mapBoundaryRow(rows[0]) : null;
+  }
+
+  private async resolveFromBoundaryPoint(latitude: number, longitude: number): Promise<GeoBoundaryResult | null> {
+    const rows = await this.dataSource.query(
+      `SELECT geographic_id, level, country_id, country_name, state_id, state_name,
+              district_id, district_name, taluk_id, taluk_name, village_id, village_name
+         FROM administrative_boundaries
+        WHERE ST_Covers(boundary_geom, ST_SetSRID(ST_Point($2, $1), 4326))
+        ORDER BY CASE level WHEN 'village' THEN 5 WHEN 'taluk' THEN 4 WHEN 'district' THEN 3 WHEN 'state' THEN 2 ELSE 1 END DESC
+        LIMIT 1`,
+      [latitude, longitude],
+    );
+    return rows[0] ? { ...this.mapBoundaryRow(rows[0]), latitude, longitude } : null;
+  }
+
+  private mapBoundaryRow(row: any): GeoBoundaryResult {
+    return {
+      latitude: 0,
+      longitude: 0,
+      countryId: row.country_id,
+      countryName: row.country_name,
+      stateId: row.state_id,
+      stateName: row.state_name,
+      districtId: row.district_id,
+      districtName: row.district_name,
+      talukId: row.taluk_id,
+      talukName: row.taluk_name,
+      villageId: row.village_id,
+      villageName: row.village_name,
+      administrativeBoundaryReference: row.geographic_id,
+      geographicResolutionLevel: row.level,
+      dataAvailable: true,
+      provider: 'postgis-authoritative',
+      resolvedAt: new Date(),
+    };
   }
 
   /**
@@ -126,4 +224,3 @@ export class GeoBoundaryService {
     return { status: 'initialising', module: 'geoboundary' };
   }
 }
-

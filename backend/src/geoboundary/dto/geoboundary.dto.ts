@@ -1,4 +1,4 @@
-import { IsNumber, IsNotEmpty, IsString, IsIn } from 'class-validator';
+import { IsNumber, IsNotEmpty, IsString, IsIn, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -42,3 +42,71 @@ export class PolygonLookupDto {
   name: string;
 }
 
+export class RegionSelectionDto {
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  geographicId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  level?: 'country' | 'state' | 'district' | 'taluk' | 'village';
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  countryId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  stateId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  districtId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  talukId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  villageId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  district?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  taluk?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  village?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  latitude?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  longitude?: number;
+}

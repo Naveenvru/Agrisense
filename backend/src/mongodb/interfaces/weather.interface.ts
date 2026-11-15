@@ -13,6 +13,8 @@ export interface IWeatherHistory {
   pressure: number;
   weatherCondition: string;
   source: string;
+  sourceUrl?: string;
+  fetchedAt?: Date;
   createdAt?: Date;
   updatedAt?: Date;
 }

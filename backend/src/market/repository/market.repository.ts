@@ -120,7 +120,7 @@ export class MarketRepository {
         upsert: true,
       },
     })));
-    this.logger.log(`Upserted ${records.length} price records to market_prices_v2`);
+    this.logger.log(`Upserted ${records.length} price records to canonical market_prices_v2`);
   }
 
   async countPrices(): Promise<number> {

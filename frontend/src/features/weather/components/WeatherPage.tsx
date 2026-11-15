@@ -3,6 +3,8 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { EmptyState } from '@/components/common/EmptyState';
 import { CloudOff, RefreshCw, Thermometer, Droplets, Wind, Gauge } from 'lucide-react';
 import { CurrentObservation, HistoricalObservation, WeatherParcel, WeatherService } from '../services/WeatherService';
+import { RegionalObservation } from '../services/WeatherService';
+import { useRegion } from '@/context/RegionContext';
 import { formatPressureHpa, formatRainfallMm, formatTemperature, formatWindSpeedMs, getCurrentLocale } from '@/features/settings/services/account-preferences';
 
 export function WeatherPage() {
@@ -12,6 +14,8 @@ export function WeatherPage() {
   const [history, setHistory] = useState<HistoricalObservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [regional, setRegional] = useState<RegionalObservation | null>(null);
+  const { region, loading: regionLoading, requestDeviceRegion } = useRegion();
 
   const load = async (selectedId?: string) => {
     setLoading(true); setError('');
@@ -33,6 +37,17 @@ export function WeatherPage() {
   };
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (!region?.administrativeBoundaryReference) {
+      setRegional(null);
+      return;
+    }
+    let active = true;
+    void WeatherService.getRegionalCurrent(region.administrativeBoundaryReference)
+      .then((value) => { if (active) setRegional(value); })
+      .catch(() => { if (active) setRegional(null); });
+    return () => { active = false; };
+  }, [region?.administrativeBoundaryReference]);
   const selectedParcel = parcels.find((parcel) => parcel.id === parcelId);
 
   return <div className="space-y-6 pb-16">
@@ -40,6 +55,30 @@ export function WeatherPage() {
     {parcels.filter((parcel) => parcel.latitude != null && parcel.longitude != null && Number.isFinite(Number(parcel.latitude)) && Number.isFinite(Number(parcel.longitude))).length > 1 && <label className="block max-w-md text-xs text-text-secondary">Farm parcel<select value={parcelId} onChange={(event) => void load(event.target.value)} className="mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary">{parcels.filter((parcel) => parcel.latitude != null && parcel.longitude != null && Number.isFinite(Number(parcel.latitude)) && Number.isFinite(Number(parcel.longitude))).map((parcel) => <option key={parcel.id} value={parcel.id}>{parcel.parcelName || `Parcel ${parcel.id}`}</option>)}</select></label>}
     {loading && <div className="glass rounded-xl border border-border p-8 text-center text-sm text-text-secondary">Loading weather observations…</div>}
     {error && <div role="alert" className="rounded-xl border border-error/30 bg-error/5 p-4 text-sm text-error">{error}</div>}
+    <section className="glass rounded-xl border border-border p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs uppercase tracking-wide text-text-secondary">Regional weather</p>
+          <h2 className="mt-1 text-xl font-bold text-text-primary">
+            {[region?.villageName, region?.talukName, region?.districtName, region?.stateName].filter(Boolean).join(', ') || 'No region selected'}
+          </h2>
+          <p className="mt-1 text-xs text-text-secondary">
+            {regionLoading ? 'Resolving region…' : regional ? `${regional.geographicResolutionLevel} resolution · ${regional.source} · Updated ${new Date(regional.timestamp).toLocaleString()}` : 'No regional weather record is available.'}
+            {regional?.stale ? ' · Stale cached data' : ''}
+          </p>
+        </div>
+        <button type="button" onClick={() => void requestDeviceRegion()} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary">
+          Use device location
+        </button>
+        {regional && <div className="text-right"><p className="text-2xl font-bold text-text-primary">{formatTemperature(regional.temperature)}</p><p className="text-sm text-text-secondary">{regional.weatherDescription}</p></div>}
+      </div>
+      {regional && <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4 text-sm text-text-primary">
+        <div className="rounded-lg bg-surface/50 p-3">Humidity<br /><b>{regional.humidity}%</b></div>
+        <div className="rounded-lg bg-surface/50 p-3">Rainfall<br /><b>{formatRainfallMm(regional.rainfall)}</b></div>
+        <div className="rounded-lg bg-surface/50 p-3">Wind<br /><b>{formatWindSpeedMs(regional.windSpeed)}</b></div>
+        <div className="rounded-lg bg-surface/50 p-3">Pressure<br /><b>{formatPressureHpa(regional.pressure)}</b></div>
+      </div>}
+    </section>
     {!loading && !error && !current && <EmptyState icon={<CloudOff className="h-10 w-10" />} title="No geolocated farm parcel" description="Add a parcel with GPS coordinates to request weather data for its location." />}
     {!loading && current && <>
       <section className="glass rounded-xl border border-border p-6">

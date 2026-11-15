@@ -15,7 +15,7 @@ import { MarketCache, MarketCacheSchema } from './market-cache.schema';
  * Collections registered
  * ─────────────────────────
  * ✔ market_raw        — immutable raw records from collectors
- * ✔ market_prices_v2  — normalized, quality-validated prices
+ * ✔ market_prices_v2  — canonical normalized, quality-validated prices
  * ✔ market_arrivals   — daily arrival quantities
  * ✔ market_trends     — aggregated period trends
  * ✔ market_cache      — TTL-based short-lived cache

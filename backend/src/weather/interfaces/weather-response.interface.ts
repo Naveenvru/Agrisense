@@ -17,8 +17,15 @@ export interface CurrentWeatherResponse {
   weatherDescription: string;
   weatherIcon: string;
   visibility: number;
-  source: 'cache' | 'openweather';
+  source: 'cache' | 'openweather' | 'gemini-grounded';
+  sourceUrl?: string;
   cachedAt?: Date;
+}
+
+export interface RegionalWeatherResponse extends Omit<CurrentWeatherResponse, 'parcelId' | 'latitude' | 'longitude'> {
+  regionId: string;
+  geographicResolutionLevel: string;
+  stale: boolean;
 }
 
 export interface ForecastItem {
@@ -39,7 +46,7 @@ export interface ForecastResponse {
   latitude: number;
   longitude: number;
   forecasts: ForecastItem[];
-  source: 'cache' | 'openweather';
+  source: 'cache' | 'openweather' | 'gemini-grounded';
 }
 
 export interface WeatherHistoryResponse {

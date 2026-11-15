@@ -6,6 +6,7 @@ import { IntegrationRegistry } from './integration.registry';
 import { IntegrationHealthService } from './integration-health.service';
 import { OpenWeatherClient } from '../weather/openweather.client';
 import { WeatherMapper } from '../weather/weather.mapper';
+import { AcquisitionLockService } from './acquisition-lock.service';
 
 /**
  * IntegrationModule
@@ -37,6 +38,7 @@ import { WeatherMapper } from '../weather/weather.mapper';
     OpenWeatherClient,
     // Health service depends on Registry + OpenWeatherClient
     IntegrationHealthService,
+    AcquisitionLockService,
   ],
   exports: [
     RetryService,
@@ -44,6 +46,7 @@ import { WeatherMapper } from '../weather/weather.mapper';
     BaseHttpClient,
     IntegrationRegistry,
     IntegrationHealthService,
+    AcquisitionLockService,
     WeatherMapper,
     OpenWeatherClient,
   ],

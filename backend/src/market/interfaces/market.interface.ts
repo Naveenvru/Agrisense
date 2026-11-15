@@ -46,8 +46,12 @@ export interface IMarketPrice {
   modalPrice: number;
   unit: string;
   source: string;
+  sourceUrl?: string;
+  retrievedAt?: Date;
   normalizedAt: Date;
   qualityScore: number;
+  geographicId?: string;
+  geographicResolutionLevel?: string;
   variety?: string;
   grade?: string;
 }
@@ -66,6 +70,8 @@ export interface IMarketArrival {
   arrivalQty?: number;
   unit: string;
   source: string;
+  sourceUrl?: string;
+  retrievedAt?: Date;
   variety?: string;
 }
 
@@ -135,6 +141,8 @@ export interface RawMarketInput {
   state: string;
   district: string;
   source: string;
+  sourceUrl?: string;
+  retrievedAt?: Date;
   variety?: string;
   grade?: string;
 }

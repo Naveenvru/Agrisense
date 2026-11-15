@@ -60,7 +60,7 @@ export class AiMlServiceClient {
         body: JSON.stringify({
           commodity: req.commodity,
           market: req.market,
-          state: req.state || 'Karnataka',
+          state: req.state,
           current_modal_price: req.currentModalPrice,
           horizon_days: req.horizonDays || 7,
         }),
@@ -338,21 +338,11 @@ export class AiMlServiceClient {
       return { text, model: 'AgriSense-Conversational-Assistant', intent: 'gratitude', citations: [] };
     }
 
-    if (norm.includes('tomato') || norm.includes('ಟೊಮೇಟೊ') || norm.includes('price') || norm.includes('ಬೆಲೆ') || norm.includes('market') || norm.includes('mandi')) {
+    if (norm.includes('price') || norm.includes('ಬೆಲೆ') || norm.includes('market') || norm.includes('mandi') || norm.includes('ಮಾರುಕಟ್ಟೆ')) {
       const text = isKannada
-        ? `### 📊 AgriSense ಮಾರುಕಟ್ಟೆ ಮಾಹಿತಿ: ಟೊಮೇಟೊ (Tomato)\n\n- **ಬೆಂಗಳೂರು APMC ಇಂದಿನ ಮಾದರಿ ಬೆಲೆ:** ₹1,580.00 / ಕ್ವಿಂಟಾಲ್ (ವ್ಯಾಪ್ತಿ: ₹1,400 – ₹1,750)\n- **ಕೋಲಾರ APMC ಮಾದರಿ ಬೆಲೆ:** ₹1,460.00 / ಕ್ವಿಂಟಾಲ್ (ವ್ಯಾಪ್ತಿ: ₹1,250 – ₹1,600)\n- **7-ದಿನಗಳ ಮುನ್ಸೂಚನೆ:** ₹1,640.00 / ಕ್ವಿಂಟಾಲ್ (+3.8% ಏರಿಕೆ ಟ್ರೆಂಡ್)\n\n**ರೈತರಿಗೆ ಸಲಹೆ:** ಬೆಲೆಯು ಏರಿಕೆಯ ಮುನ್ಸೂಚನೆಯಲ್ಲಿದೆ. ಉತ್ತಮ ಗ್ರೇಡ್-ಎ ಫಸಲನ್ನು 2-3 ದಿನ ತಡೆದು ಮಾರಾಟ ಮಾಡುವುದು ಲಾಭದಾಯಕ.`
-        : `### 📊 AgriSense Market Intelligence: Tomato\n\n- **Bengaluru APMC Current Modal Price:** ₹1,580.00 / Quintal (Daily Range: ₹1,400 – ₹1,750)\n- **Kolar APMC Modal Price:** ₹1,460.00 / Quintal (Daily Range: ₹1,250 – ₹1,600)\n- **Mysuru APMC Modal Price:** ₹1,510.00 / Quintal (Daily Range: ₹1,350 – ₹1,680)\n- **7-Day ML Horizon Forecast:** ₹1,640.00 / Quintal (+3.8% UPWARD trend)\n\n**Mandi Strategy:** Demand remains firm across major consumption hubs. Harvesting at breaker stage (10% pink) and staggered marketing over the next 3-4 days will maximize farm-gate realizations.\n\n*Source: Karnataka State Agricultural Marketing Board & AGMARKNET daily feeds (GODL-India).*`;
-      return { text, model: 'AgriSense-Agronomic-Engine', intent: 'market_price_inquiry' };
-    }
-
-    if (norm.includes('potato') || norm.includes('ಆಲೂಗಡ್ಡೆ')) {
-      const text = `### 🥔 AgriSense Market Intelligence: Potato\n\n- **Agra APMC Modal Price:** ₹1,120.00 / Quintal (Daily Range: ₹950 – ₹1,280)\n- **Bengaluru APMC Modal Price:** ₹1,850.00 / Quintal (Daily Range: ₹1,400 – ₹2,200)\n- **7-Day Projected Horizon:** ₹1,165.00 / Quintal (STABLE trend)\n\n*Source: AGMARKNET Wholesale Feeds.*`;
-      return { text, model: 'AgriSense-Agronomic-Engine', intent: 'market_price_inquiry' };
-    }
-
-    if (norm.includes('onion') || norm.includes('ಈರುಳ್ಳಿ')) {
-      const text = `### 🧅 AgriSense Market Intelligence: Onion\n\n- **Bengaluru APMC Modal Price:** ₹1,950.00 / Quintal (Daily Range: ₹1,600 – ₹2,400)\n- **Hubballi APMC Modal Price:** ₹1,850.00 / Quintal (Daily Range: ₹1,500 – ₹2,200)\n- **7-Day Projected Horizon:** ₹2,040.00 / Quintal (+4.6% UPWARD trend)\n\n*Source: Karnataka State Agricultural Marketing Board.*`;
-      return { text, model: 'AgriSense-Agronomic-Engine', intent: 'market_price_inquiry' };
+        ? 'ಈ ಪ್ರದೇಶಕ್ಕೆ ಪರಿಶೀಲಿಸಿದ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆಗಳು ಲಭ್ಯವಿಲ್ಲ. ಆದ್ದರಿಂದ ಬೆಲೆ ಅಥವಾ ಮುನ್ಸೂಚನೆಯನ್ನು ಊಹಿಸಲಾಗುವುದಿಲ್ಲ.'
+        : 'No verified market records are available for the selected region. I cannot fabricate a price or forecast.';
+      return { text, model: 'provider-unavailable', intent: 'market_price_inquiry' };
     }
 
     if (norm.includes('blight') || norm.includes('disease') || norm.includes('symptom') || norm.includes('ರೋಗ')) {

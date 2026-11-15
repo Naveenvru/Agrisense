@@ -25,6 +25,7 @@ export class GeminiService {
   private aiClient: GoogleGenAI | null = null;
   private readonly primaryModel: string;
   private readonly fallbackModel: string;
+  private readonly liveSearchEnabled: boolean;
 
   constructor(
     private configService: ConfigService,
@@ -36,8 +37,9 @@ export class GeminiService {
     private farmerCropsService: FarmerCropsService,
     private calendarService: CalendarService,
   ) {
-    this.primaryModel = this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.6-flash';
+    this.primaryModel = this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.8-flash';
     this.fallbackModel = this.configService.get<string>('GEMINI_FALLBACK_MODEL') || 'gemini-3.8-flash';
+    this.liveSearchEnabled = this.configService.get<string>('GEMINI_LIVE_SEARCH_ENABLED') === 'true';
     this.initClient();
   }
 
@@ -62,12 +64,88 @@ export class GeminiService {
     if (!this.aiClient) {
       this.initClient();
     }
+
     if (!this.aiClient) {
       throw new ServiceUnavailableException(
         'Gemini AI is not configured. Please add a valid GEMINI_API_KEY to backend/.env file.',
       );
     }
     return this.aiClient;
+  }
+
+  async searchLiveData(request: { kind: 'weather' | 'market'; region: Record<string, string | undefined>; commodity?: string }): Promise<{ records: unknown[]; model: string }> {
+    if (!this.liveSearchEnabled) {
+      throw new ServiceUnavailableException(
+        'Gemini live search is disabled. Set GEMINI_LIVE_SEARCH_ENABLED=true to enable grounded acquisition.',
+      );
+    }
+    const client = this.getClient();
+    const orchestration = await this.orchestrateWithOllama(request);
+    const prompt = [
+      `Retrieve current ${request.kind} data for the explicitly selected administrative region.`,
+      `Region identifiers and names: ${JSON.stringify(request.region)}`,
+      request.commodity ? `Commodity: ${request.commodity}` : '',
+      'Use authoritative sources only. Do not infer missing values or substitute nearby regions.',
+      `Ollama retrieval plan: ${orchestration}`,
+      'Return JSON only with records containing sourceUrl, sourceName, observedAt or validAt, geographicId, geographicResolutionLevel, and dataQuality.',
+      request.kind === 'weather'
+        ? 'Weather fields: temperature, feelsLike, humidity, rainfall, precipitationProbability, windSpeed, pressure, condition, warning.'
+        : 'Market fields: commodity, variety, grade, market, state, district, minPrice, maxPrice, modalPrice, unit, observationDate.',
+    ].filter(Boolean).join('\n');
+    try {
+      const response = await client.models.generateContent({
+        model: this.primaryModel,
+        contents: prompt,
+        config: {
+          systemInstruction: `${AGRISENSE_SYSTEM_PROMPT}\nReturn only cited records found through live search grounding.`,
+          tools: [{ googleSearch: {} }],
+          responseMimeType: 'application/json',
+        } as any,
+      });
+      const parsed = JSON.parse(response.text || '{"records":[]}');
+      const records = Array.isArray(parsed.records)
+        ? parsed.records.filter((record: any) =>
+          typeof record?.sourceUrl === 'string'
+          && record.sourceUrl.startsWith('http')
+          && Boolean(record.observedAt || record.observationDate || record.validAt),
+        )
+        : [];
+      return { records, model: this.primaryModel };
+    } catch (error: any) {
+      this.logger.warn(`Grounded ${request.kind} retrieval failed: ${error?.message || error}`);
+      throw new ServiceUnavailableException(`Live ${request.kind} retrieval is unavailable.`);
+    }
+  }
+
+  private async orchestrateWithOllama(request: {
+      kind: 'weather' | 'market';
+      region: Record<string, string | undefined>;
+      commodity?: string;
+    }): Promise<string> {
+      const baseUrl = this.configService.get<string>('OLLAMA_BASE_URL') || 'http://127.0.0.1:11434';
+      const model = this.configService.get<string>('OLLAMA_MODEL') || 'gemma3:4b';
+      try {
+        const response = await fetch(`${baseUrl.replace(/\/$/, '')}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            format: 'json',
+            prompt: `Create a concise retrieval plan for ${request.kind} data. Region=${JSON.stringify(request.region)} Commodity=${request.commodity || 'all'}. Return JSON with sourceTypes, requiredFields, and freshnessHours. Do not provide facts.`,
+          }),
+          signal: AbortSignal.timeout(
+            Number(this.configService.get<string>('OLLAMA_TIMEOUT_MS') || 30000),
+          ),
+        });
+        if (!response.ok) throw new Error(`Ollama HTTP ${response.status}`);
+        const body = await response.json() as { response?: string };
+        if (!body.response) throw new Error('Ollama returned no retrieval plan');
+        return body.response;
+      } catch (error: any) {
+        this.logger.warn(`Ollama retrieval orchestration failed: ${error?.message || error}`);
+        throw new ServiceUnavailableException('Live retrieval is unavailable because Ollama orchestration failed.');
+      }
   }
 
   private async buildUserContext(userId?: string): Promise<string> {
@@ -352,4 +430,3 @@ Provide an accurate, clear, and comprehensive plant pathology diagnostic report 
     );
   }
 }
-

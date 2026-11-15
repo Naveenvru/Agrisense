@@ -9,6 +9,21 @@ export class WeatherHistory implements IWeatherHistory {
   @Prop({ required: true, index: true })
   locationId: string;
 
+  @Prop({ index: true })
+  regionId?: string;
+
+  @Prop()
+  geographicResolutionLevel?: string;
+
+  @Prop({ default: 'current' })
+  weatherType?: string;
+
+  @Prop()
+  dataQuality?: string;
+
+  @Prop()
+  fetchedAt?: Date;
+
   @Prop({ default: '', index: true })
   district: string;
 
@@ -47,6 +62,9 @@ export class WeatherHistory implements IWeatherHistory {
 
   @Prop({ required: true })
   source: string;
+
+  @Prop()
+  sourceUrl?: string;
 }
 
 export const WeatherHistorySchema = SchemaFactory.createForClass(WeatherHistory);

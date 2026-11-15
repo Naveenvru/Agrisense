@@ -72,31 +72,6 @@ export class MarketNormalizationService {
     ['kela', 'Banana'],
   ]);
 
-  /** Market name normalization map */
-  private readonly marketMap = new Map<string, string>([
-    ['bengaluru apmc', 'Bengaluru APMC'],
-    ['bangalore apmc', 'Bengaluru APMC'],
-    ['bengaluru', 'Bengaluru APMC'],
-    ['delhi azadpur', 'Delhi Azadpur Mandi'],
-    ['azadpur', 'Delhi Azadpur Mandi'],
-    ['azadpur mandi', 'Delhi Azadpur Mandi'],
-    ['nashik apmc', 'Nashik APMC'],
-    ['nashik', 'Nashik APMC'],
-    ['agra mandi', 'Agra Mandi'],
-    ['agra', 'Agra Mandi'],
-    ['gulbarga apmc', 'Kalaburagi APMC'],
-    ['kalaburagi apmc', 'Kalaburagi APMC'],
-    ['latur apmc', 'Latur APMC'],
-    ['latur', 'Latur APMC'],
-    ['indore mandi', 'Indore Mandi'],
-    ['indore', 'Indore Mandi'],
-    ['ahmedabad apmc', 'Ahmedabad APMC'],
-    ['ahmedabad', 'Ahmedabad APMC'],
-    ['hyderabad market', 'Hyderabad Market'],
-    ['hyderabad', 'Hyderabad Market'],
-    ['chennai koyambedu', 'Chennai Koyambedu Market'],
-    ['koyambedu', 'Chennai Koyambedu Market'],
-  ]);
 
   /** Unit normalization map */
   private readonly unitMap = new Map<string, string>([
@@ -174,6 +149,8 @@ export class MarketNormalizationService {
       modalPrice: this.normalizePrice(input.modalPrice),
       unit: this.normalizeUnit(input.unit),
       source: input.source,
+      sourceUrl: input.sourceUrl,
+      retrievedAt: input.retrievedAt,
       normalizedAt: new Date(),
       qualityScore: 100,
       variety: input.variety,
@@ -196,7 +173,7 @@ export class MarketNormalizationService {
    */
   normalizeMarket(raw: string): string {
     const key = raw.toLowerCase().trim();
-    return this.marketMap.get(key) ?? this.toTitleCase(raw);
+    return this.toTitleCase(raw);
   }
 
   /**
@@ -240,6 +217,7 @@ export class MarketNormalizationService {
       modalPrice: this.normalizePrice(raw.modalPrice),
       unit: this.normalizeUnit(raw.unit),
       source: raw.source ?? INTEGRATION_CONSTANTS.PROVIDERS.AGMARKNET,
+      retrievedAt: raw.providerFetchedAt ?? raw.collectedAt,
       normalizedAt,
       qualityScore: 100, // updated by quality service
       variety: raw.variety,

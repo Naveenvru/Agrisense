@@ -1,4 +1,4 @@
-import { IsOptional, IsDateString } from 'class-validator';
+import { IsOptional, IsDateString, IsString, IsNotEmpty } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class GetWeatherHistoryDto {
@@ -17,4 +17,10 @@ export class GetWeatherHistoryDto {
   @IsOptional()
   @IsDateString()
   endDate?: string;
+}
+
+export class RegionalWeatherDto {
+  @IsString()
+  @IsNotEmpty()
+  regionId: string;
 }

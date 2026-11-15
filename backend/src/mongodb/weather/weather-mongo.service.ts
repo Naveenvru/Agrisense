@@ -17,8 +17,15 @@ export class WeatherMongoService {
   ) {}
 
   async saveWeather(weatherData: IWeatherHistory): Promise<WeatherHistory> {
-    const newWeather = new this.weatherHistoryModel(weatherData);
-    return newWeather.save();
+    return this.weatherHistoryModel.findOneAndUpdate(
+      {
+        locationId: weatherData.locationId,
+        weatherType: (weatherData as any).weatherType ?? 'current',
+        timestamp: weatherData.timestamp,
+      },
+      { $set: weatherData },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).exec();
   }
 
   async getLatestWeather(locationId: string): Promise<WeatherHistory | null> {

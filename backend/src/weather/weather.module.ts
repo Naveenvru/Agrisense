@@ -5,6 +5,7 @@ import { FarmerProfile } from '../farmer-profiles/farmer-profile.entity';
 import { MongodbModule } from '../mongodb/mongodb.module';
 import { IntegrationModule } from '../integrations/common/integration.module';
 import { CollectorModule } from '../collectors/common/collector.module';
+import { GeminiModule } from '../gemini/gemini.module';
 import { WeatherController } from './weather.controller';
 import { WeatherService } from './weather.service';
 import { WeatherApiService } from './weather-api.service';
@@ -21,6 +22,7 @@ import { WeatherApiService } from './weather-api.service';
     IntegrationModule,
     // Collector Layer — provides WeatherCollector, CollectorLogger
     CollectorModule,
+    GeminiModule,
   ],
   controllers: [WeatherController],
   providers: [

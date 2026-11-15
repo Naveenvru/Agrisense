@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, NotFoundException } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { MarketCollector } from '../collectors/market/market.collector';
@@ -7,8 +7,9 @@ import { MarketQualityService } from './quality/market-quality.service';
 import { MarketRepository } from './repository/market.repository';
 import { MarketAggregationService } from './aggregation/market-aggregation.service';
 import { COLLECTOR_CONSTANTS } from '../collectors/common/collector.constants';
-import { FarmerProfilesService } from '../farmer-profiles/farmer-profiles.service';
-import { DataSource } from 'typeorm';
+import { GeoBoundaryService } from '../geoboundary/geoboundary.service';
+import { GeminiService } from '../gemini/gemini.service';
+import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
 import {
   MarketCollectParams,
   IMarketRawRecord,
@@ -52,8 +53,9 @@ export class MarketService implements OnApplicationBootstrap {
     private readonly quality: MarketQualityService,
     private readonly repository: MarketRepository,
     private readonly aggregation: MarketAggregationService,
-    private readonly farmerProfiles: FarmerProfilesService,
-    private readonly dataSource: DataSource,
+    private readonly geoBoundary: GeoBoundaryService,
+    private readonly gemini: GeminiService,
+    private readonly acquisitionLock: AcquisitionLockService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -63,34 +65,21 @@ export class MarketService implements OnApplicationBootstrap {
 
   private initFallbackDataset() {
     try {
-      const candidates = [
-        path.resolve(process.cwd(), 'ai-service/data/raw/prices/karnataka_mandi_live.json'),
-        path.resolve(process.cwd(), '../ai-service/data/raw/prices/karnataka_mandi_live.json'),
-      ];
-      let livePath = candidates.find((p) => fs.existsSync(p));
-      const histCandidates = [
-        path.resolve(process.cwd(), 'ai-service/data/raw/prices/karnataka_mandi_history.json'),
-        path.resolve(process.cwd(), '../ai-service/data/raw/prices/karnataka_mandi_history.json'),
-      ];
-      let histPath = histCandidates.find((p) => fs.existsSync(p));
-
       const records: IMarketPrice[] = [];
-
-      if (livePath && fs.existsSync(livePath)) {
-        const liveData = JSON.parse(fs.readFileSync(livePath, 'utf8'));
-        const rawLive = (liveData.records || []) as any[];
-        for (const item of rawLive) {
-          const p = this.mapRawToPrice(item);
-          if (p) records.push(p);
-        }
-      }
-
-      if (histPath && fs.existsSync(histPath)) {
-        const histData = JSON.parse(fs.readFileSync(histPath, 'utf8'));
-        for (const list of Object.values(histData) as any[][]) {
-          for (const item of list) {
-            const p = this.mapRawToPrice(item);
-            if (p) records.push(p);
+      const directories = [
+        path.resolve(process.cwd(), 'ai-service/data/raw/prices'),
+        path.resolve(process.cwd(), '../ai-service/data/raw/prices'),
+      ];
+      const directory = directories.find((candidate) => fs.existsSync(candidate));
+      if (directory) {
+        for (const filename of fs.readdirSync(directory).filter((name) => name.endsWith('.json'))) {
+          const dataset = JSON.parse(fs.readFileSync(path.join(directory, filename), 'utf8'));
+          const items = Array.isArray(dataset.records)
+            ? dataset.records
+            : Object.values(dataset).flatMap((value) => Array.isArray(value) ? value : []);
+          for (const item of items) {
+            const price = this.mapRawToPrice(item);
+            if (price) records.push(price);
           }
         }
       }
@@ -103,7 +92,7 @@ export class MarketService implements OnApplicationBootstrap {
   }
 
   private mapRawToPrice(item: any): IMarketPrice | null {
-    if (!item.commodity || !item.market || item.modal_price === undefined) return null;
+    if (!item.commodity || !item.market || item.modal_price === undefined || !item.state || !item.district) return null;
     let date = new Date();
     if (item.arrival_date) {
       const parts = String(item.arrival_date).split('/');
@@ -114,9 +103,9 @@ export class MarketService implements OnApplicationBootstrap {
       }
     }
     return {
-      source: 'Karnataka State Agricultural Marketing Board / AGMARKNET (GODL-India)',
-      state: item.state || 'Karnataka',
-      district: item.district || 'Bengaluru',
+      source: item.source || 'AGMARKNET',
+      state: item.state,
+      district: item.district,
       market: item.market,
       commodity: item.commodity,
       variety: item.variety || 'Standard',
@@ -318,28 +307,85 @@ export class MarketService implements OnApplicationBootstrap {
 
   async getPricesForUser(userId: string, query: { commodity?: string; market?: string; district?: string; state?: string; startDate?: Date; endDate?: Date; limit?: number }) {
     let { district, state } = query;
+    let region: any;
     if ((!district || !state) && !query.market) {
-      try {
-        const farmRows = await this.dataSource.query(`SELECT lp.additional_metadata->>'district' AS district, lp.additional_metadata->>'state' AS state FROM farmer_land_parcels lp JOIN farmer_profiles fp ON fp.id = lp.farmer_profile_id WHERE fp.user_id = $1 ORDER BY lp.created_at DESC LIMIT 1`, [userId]);
-        district = district || (farmRows[0]?.district?.toLowerCase() === 'default' ? undefined : farmRows[0]?.district) || undefined;
-        state = state || (farmRows[0]?.state?.toLowerCase() === 'default' ? undefined : farmRows[0]?.state) || undefined;
-      } catch (err: any) {
-        this.logger.warn(`Could not lookup farmer land parcel: ${err.message}`);
+      region = await this.geoBoundary.resolveForUser(userId);
+      district = district || region.districtName;
+      state = state || region.stateName;
+      if (!district && !state) {
+        throw new NotFoundException('No regional market data can be selected until a supported region is resolved.');
       }
     }
-    if ((!district || !state) && !query.market) {
+    const limit = query.limit ?? 100;
+    const cached = await this.repository.findPrices(
+      query.commodity, query.market, query.startDate, query.endDate, limit, district, state,
+    );
+    const latest = cached[0]?.date ? new Date(cached[0].date) : undefined;
+    const stale = !query.startDate && !query.endDate
+      && (!latest || latest.getTime() < Date.now() - 24 * 60 * 60 * 1000);
+    if (!stale) return cached.length ? cached : this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
+
+    const lockKey = `market:${region?.administrativeBoundaryReference || state || 'explicit'}:${query.market || '*'}:${query.commodity || '*'}`;
+    await this.acquisitionLock.run(lockKey, async () => {
+      const current = await this.repository.findPrices(
+        query.commodity, query.market, undefined, undefined, limit, district, state,
+      );
+      const currentDate = current[0]?.date ? new Date(current[0].date).getTime() : 0;
+      if (currentDate >= Date.now() - 24 * 60 * 60 * 1000) return;
       try {
-        const profile = await this.farmerProfiles.findByUserId(userId);
-        const profileDistrict = profile.district && profile.district.toLowerCase() !== 'default' ? profile.district : undefined;
-        const profileState = profile.state && profile.state.toLowerCase() !== 'default' ? profile.state : undefined;
-        district = district || profileDistrict || 'Bengaluru';
-        state = state || profileState || 'Karnataka';
-      } catch {
-        district = district || 'Bengaluru';
-        state = state || 'Karnataka';
+        const result = await this.gemini.searchLiveData({
+          kind: 'market',
+          region: {
+            geographicId: region?.administrativeBoundaryReference,
+            geographicResolutionLevel: region?.geographicResolutionLevel,
+            state,
+            district,
+          },
+          commodity: query.commodity,
+        });
+        const records = result.records
+          .map((record: any) => this.mapGroundedPrice(record, region))
+          .filter((record): record is IMarketPrice => Boolean(record));
+        await this.repository.savePriceBatch(records);
+      } catch (error: any) {
+        this.logger.warn(`Market acquisition skipped: ${error?.message || error}`);
       }
-    }
-    return this.getPrices(query.commodity, query.market, query.startDate, query.endDate, query.limit, district, state);
+    });
+    const refreshed = await this.repository.findPrices(
+      query.commodity, query.market, query.startDate, query.endDate, limit, district, state,
+    );
+    return refreshed.length
+      ? refreshed
+      : this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
+  }
+
+  private mapGroundedPrice(record: any, region: any): IMarketPrice | null {
+    const date = new Date(record.observationDate || record.date);
+    const modalPrice = Number(record.modalPrice);
+    if (!record.commodity || !record.market || !record.sourceUrl || !Number.isFinite(modalPrice) || Number.isNaN(date.getTime())) return null;
+    const state = String(record.state || region?.stateName || '');
+    const district = String(record.district || region?.districtName || '');
+    if (!state || !district) return null;
+    return {
+      source: String(record.sourceName || record.source || record.sourceUrl),
+      sourceUrl: String(record.sourceUrl),
+      retrievedAt: new Date(),
+      state,
+      district,
+      market: String(record.market),
+      commodity: String(record.commodity),
+      variety: record.variety ? String(record.variety) : undefined,
+      grade: record.grade ? String(record.grade) : undefined,
+      date,
+      minPrice: Number(record.minPrice ?? modalPrice),
+      maxPrice: Number(record.maxPrice ?? modalPrice),
+      modalPrice,
+      unit: String(record.unit || 'Quintal'),
+      normalizedAt: new Date(),
+      qualityScore: 70,
+      geographicId: region?.administrativeBoundaryReference,
+      geographicResolutionLevel: region?.geographicResolutionLevel,
+    };
   }
 
   async getLatestPrice(commodity: string, market: string) {

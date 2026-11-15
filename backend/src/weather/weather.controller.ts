@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WeatherService } from './weather.service';
-import { GetWeatherHistoryDto } from './dto/get-weather.dto';
+import { GetWeatherHistoryDto, RegionalWeatherDto } from './dto/get-weather.dto';
 
 @ApiTags('Weather')
 @ApiBearerAuth()
@@ -26,6 +26,13 @@ import { GetWeatherHistoryDto } from './dto/get-weather.dto';
 @Controller('weather')
 export class WeatherController {
   constructor(private readonly weatherService: WeatherService) {}
+
+  @Get('regional/current')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get current weather for a selected administrative region' })
+  async getRegionalCurrent(@Query() query: RegionalWeatherDto) {
+    return this.weatherService.getRegionalCurrent(query.regionId);
+  }
 
   // -----------------------------------------------------------------------
   // GET /weather/current/:parcelId

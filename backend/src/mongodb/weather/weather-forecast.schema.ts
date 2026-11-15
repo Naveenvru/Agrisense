@@ -9,6 +9,15 @@ export class WeatherForecast implements IWeatherForecast {
   @Prop({ required: true, index: true })
   locationId: string;
 
+  @Prop({ index: true })
+  regionId?: string;
+
+  @Prop()
+  forecastIssuedAt?: Date;
+
+  @Prop()
+  fetchedAt?: Date;
+
   @Prop({ required: true, index: true })
   forecastDate: Date;
 

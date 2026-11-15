@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { apiClient } from '@/lib/axios';
+import { useRegion } from '@/context/RegionContext';
 import { PageHeader } from '@/components/common/PageHeader';
 import { MarketPriceRecord, MarketQuery, MarketService } from '../services/MarketService';
 import { Search, RefreshCw } from 'lucide-react';
@@ -11,13 +11,14 @@ export function MarketPage() {
   const thirtyDaysAgo = new Date(today);
   thirtyDaysAgo.setDate(today.getDate() - 30);
   const [form, setForm] = useState<MarketQuery>({
-    commodity: '', district: 'Bengaluru', state: 'Karnataka',
+    commodity: '',
     startDate: dateString(thirtyDaysAgo), endDate: dateString(today), limit: 200,
   });
   const [records, setRecords] = useState<MarketPriceRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [searched, setSearched] = useState(false);
+  const { region, loading: regionLoading, error: regionError, setExplicitRegion } = useRegion();
 
   const fetchPrices = async (queryPayload: MarketQuery) => {
     setLoading(true);
@@ -35,27 +36,16 @@ export function MarketPage() {
   };
 
   useEffect(() => {
-    let initialQuery = { ...form };
-    apiClient.get('/farmer-profile/me').then(({ data }) => {
-      const profile = data?.data;
-      if ((profile?.district && profile.district !== 'Default') || (profile?.state && profile.state !== 'Default')) {
-        const updated = {
-          ...initialQuery,
-          district: profile.district && profile.district !== 'Default' ? profile.district : initialQuery.district,
-          state: profile.state && profile.state !== 'Default' ? profile.state : initialQuery.state,
-        };
-        setForm(updated);
-        fetchPrices(updated);
-        return;
-      }
-      fetchPrices(initialQuery);
-    }).catch(() => {
-      fetchPrices(initialQuery);
-    });
-  }, []);
+    if (region) {
+      const updated = { ...form, state: region.stateName || '', district: region.districtName || '' };
+      setForm(updated);
+      fetchPrices(updated);
+    }
+  }, [region]);
 
   const runQuery = async (event?: FormEvent) => {
     event?.preventDefault();
+    await setExplicitRegion({ stateName: form.state, districtName: form.district });
     fetchPrices(form);
   };
 
@@ -68,10 +58,10 @@ export function MarketPage() {
         <input value={form.commodity || ''} onChange={(e) => setField('commodity', e.target.value)} placeholder="All commodities or e.g. Tomato" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" />
       </label>
       <label className="text-xs text-text-secondary">District
-        <input value={form.district || ''} onChange={(e) => setField('district', e.target.value)} placeholder="Bengaluru" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" />
+        <input value={form.district || ''} onChange={(e) => setField('district', e.target.value)} placeholder="Select district" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" />
       </label>
       <label className="text-xs text-text-secondary">State
-        <input value={form.state || ''} onChange={(e) => setField('state', e.target.value)} placeholder="Karnataka" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" />
+        <input value={form.state || ''} onChange={(e) => setField('state', e.target.value)} placeholder="Select state" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" />
       </label>
       <label className="text-xs text-text-secondary">Market / APMC (optional)
         <input value={form.market || ''} onChange={(e) => setField('market', e.target.value)} placeholder="Market name" className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" />
@@ -90,7 +80,8 @@ export function MarketPage() {
       </div>
     </form>
 
-    {error && <div role="alert" className="rounded-xl border border-error/30 bg-error/5 p-4 text-sm text-error">{error}</div>}
+    {(error || regionError) && <div role="alert" className="rounded-xl border border-error/30 bg-error/5 p-4 text-sm text-error">{error || regionError}</div>}
+    {regionLoading && <div className="rounded-xl border border-border p-4 text-sm text-text-secondary">Resolving analysis region…</div>}
     {searched && !loading && !error && records.length === 0 && <div className="glass rounded-xl border border-border p-8 text-center">
       <h2 className="font-bold text-text-primary">No recorded prices found</h2>
       <p className="mt-2 text-sm text-text-secondary">Try a wider date range or another market. No substitute prices are shown when records are missing.</p>
