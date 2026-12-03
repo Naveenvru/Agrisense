@@ -8,6 +8,7 @@ import { WeatherCollector } from '../weather/weather.collector';
 import { MarketCollector } from '../market/market.collector';
 import { MockMarketDataSource } from '../market/mock-market-data.source';
 import { MandiApiDataSource } from '../market/mandi-api.data-source';
+import { DataGovAgmarknetDataSource } from '../market/data-gov-agmarknet.data-source';
 import { GovernmentCollector } from '../government/government.collector';
 
 /**
@@ -47,6 +48,7 @@ import { GovernmentCollector } from '../government/government.collector';
     // Market data sources
     MockMarketDataSource,
     MandiApiDataSource,
+    DataGovAgmarknetDataSource,
     // Domain collectors
     WeatherCollector,
     MarketCollector,
@@ -59,6 +61,7 @@ import { GovernmentCollector } from '../government/government.collector';
     GovernmentCollector,
     MockMarketDataSource,
     MandiApiDataSource,
+    DataGovAgmarknetDataSource,
   ],
 })
 export class CollectorModule {}

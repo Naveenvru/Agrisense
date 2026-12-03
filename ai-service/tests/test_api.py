@@ -4,13 +4,17 @@ AgriSense AI Service — Test Suite (Stage 16)
 Comprehensive test suite verifying endpoints, schemas, and inference pipelines.
 """
 
+import asyncio
 import sys
 from pathlib import Path
+from datetime import date, timedelta
+from types import SimpleNamespace
 
 # Add ai-service to path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT_DIR))
 
+import main
 from main import root
 from api.routes.market import (
     health_check,
@@ -37,6 +41,29 @@ def test_root():
     assert data["status"] == "online"
 
 
+def test_app_lifespan_preloads_models_and_knowledge_bases(monkeypatch):
+    calls = []
+    model = SimpleNamespace(model_loaded=True)
+    rag = SimpleNamespace(collection=SimpleNamespace(count=lambda: 1))
+    bge_kb = SimpleNamespace(count=lambda: 1)
+
+    monkeypatch.setattr(
+        main.DiseasePredictor,
+        "get_instance",
+        classmethod(lambda cls: calls.append("disease") or model),
+    )
+    monkeypatch.setattr(main, "AgriculturalRAG", lambda: calls.append("rag") or rag)
+    monkeypatch.setattr(main, "BgeM3AgriculturalKB", lambda: calls.append("bge") or bge_kb)
+
+    async def run_lifespan():
+        async with main.app.router.lifespan_context(main.app):
+            pass
+
+    asyncio.run(run_lifespan())
+
+    assert calls == ["disease", "rag", "bge"]
+
+
 def test_health():
     data = health_check()
     assert data["status"] == "healthy"
@@ -54,19 +81,28 @@ def test_markets_and_commodities():
 
 
 def test_price_forecast():
+    latest = date.today() - timedelta(days=1)
     req = ForecastRequest(
         commodity="Tomato",
         market="Bengaluru",
         state="Karnataka",
-        current_modal_price=1400.0,
+        price_unit="Quintal",
+        history=[
+            {
+                "observation_date": (latest - timedelta(days=30 - index)).isoformat(),
+                "modal_price": 1400.0 + index,
+            }
+            for index in range(31)
+        ],
         horizon_days=7,
     )
     res = forecast_price(req)
     assert res.commodity == "Tomato"
     assert res.market == "Bengaluru"
     assert res.projected_price > 0
-    assert len(res.daily_trajectory) == 7
-    assert res.confidence_interval_95["upper"] > res.confidence_interval_95["lower"]
+    assert res.forecast_target_date == latest + timedelta(days=7)
+    assert res.forecast_target_definition == "exact_calendar_day"
+    assert res.model_id == "tomato_exact_calendar_day_h7_lightgbm_v1"
 
 
 def test_disease_classes_and_models():
@@ -74,7 +110,14 @@ def test_disease_classes_and_models():
     assert classes_res["total_classes"] == 38
 
     model_res = get_model_info()
-    assert "MobileNetV3" in model_res["architecture"]
+    assert model_res["architecture"] == "EfficientNetB4"
+    assert model_res["num_classes"] == classes_res["total_classes"]
+    assert model_res["class_mapping"] == sorted(classes_res["classes"])
+    assert model_res["checkpoint_sha256"] == (
+        "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed"
+    )
+    assert model_res["available"] is True
+    assert "PlantVillage" in model_res["limitations"]
 
 
 def test_rag_semantic_search():

@@ -36,10 +36,10 @@
    - *Impact:* Continuously accumulates fresh arrival and modal price records across all 31 Karnataka APMCs.
    - *Effort:* 1.5 Days.
 
-5. **Full PlantVillage Multi-Epoch GPU Training**
-   - *Description:* Train `MobileNetV3-Small` or `EfficientNet-B0` across the full 54,306 images of the complete PlantVillage dataset on an NVIDIA GPU (e.g., T4/A10G) for 25 epochs.
-   - *Impact:* Elevates test accuracy from baseline ~15-20% (on small sample) to >98% with production-grade generalization.
-   - *Effort:* 1 Day (GPU compute).
+5. **Independent Field Evaluation of Disease Inference**
+   - *Description:* Evaluate the pinned pretrained EfficientNet-B4 on an appropriately labeled, independently collected field-image set before making field-accuracy claims. This is an evaluation task only; training and fine-tuning are not required.
+   - *Impact:* Quantifies domain shift from PlantVillage-style imagery without overstating the model card's validation result.
+   - *Effort:* Depends on data access and expert labeling.
 
 6. **Dense Sentence-Transformer Vector Upgrade for RAG**
    - *Description:* Upgrade ChromaDB embedding function from `DeterministicAgronomicEmbeddingFunction` (128-dim hashing) to `sentence-transformers/all-MiniLM-L6-v2` or `paraphrase-multilingual-MiniLM-L12-v2` via ONNX runtime.
@@ -83,12 +83,13 @@
 - [x] Authentic Public Datasets Acquired (PlantVillage, PlantDoc, Karnataka APMC, Open-Meteo ERA5, IMD).
 - [x] Provenance & License Manifests Documented (`plantvillage_manifest.csv`, `market_dataset_manifest.csv`, `rag_dataset_manifest.csv`).
 - [x] Synthetic Data Quarantined & Forensic Audit Documented.
-- [x] PyTorch Deep Learning Model Trained with Checkpoint Saved (`models/disease/mobilenetv3_best.pth`).
+- [x] Pinned pretrained EfficientNet-B4 checkpoint added with SHA-256 verification (`models/disease/plant_disease_efficientnetb4.h5`).
+- [ ] Disease classifier field accuracy independently validated (not claimed by the current service).
 - [x] Multi-Horizon Forecasting Evaluated on Real Volatile Mandi Data ($h \in \{1, 3, 7, 14, 30\}$).
 - [x] Grad-CAM Heatmap Visualization Verified.
-- [x] Clinical Uncertainty Gates Implemented (Confidence $< 85\%$ flags expert review).
+- [x] Confidence-threshold messaging flags uncertain image classifications for expert review.
 - [x] RAG Knowledge Base Grounded with 100% Verified ICAR/UAS Citations.
-- [x] Inference Latency Benchmarked (< 2ms for forecasting, < 500ms for vision).
+- [ ] Current EfficientNet-B4 field-inference latency SLA validated.
 - [x] End-to-End Workflows A, B, C, D Integration Tests Passing.
 - [x] NestJS Backend Client Integrated & Compiling with 0 Errors.
 - [x] React Frontend TypeScript Compiling with 0 Errors.

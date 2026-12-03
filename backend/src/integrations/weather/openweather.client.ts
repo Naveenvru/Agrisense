@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IWeatherHistory, IWeatherForecast } from '../../mongodb/interfaces/weather.interface';
 import { IIntegrationProvider } from '../common/provider.interface';
@@ -38,7 +38,7 @@ export class OpenWeatherClient implements IIntegrationProvider {
     private readonly mapper: WeatherMapper,
   ) {
     this.apiKey =
-      this.configService.get<string>('OPENWEATHER_API_KEY') || '';
+      this.configService.get<string>('OPENWEATHER_API_KEY')?.trim() || '';
     this.baseUrl =
       this.configService.get<string>('OPENWEATHER_BASE_URL') ||
       'https://api.openweathermap.org/data/2.5';
@@ -79,6 +79,7 @@ export class OpenWeatherClient implements IIntegrationProvider {
   async health(): Promise<ProviderHealthResult> {
     const start = Date.now();
     try {
+      this.requireApiKey();
       const url = `${this.baseUrl}/weather`;
       await this.httpClient.get<OWCurrentWeatherResponse>(url, {
         params: { lat: 51.5074, lon: -0.1278, appid: this.apiKey, units: 'metric' },
@@ -114,6 +115,7 @@ export class OpenWeatherClient implements IIntegrationProvider {
     longitude: number,
   ): Promise<IWeatherHistory> {
     this.logger.log(`Fetching current weather | lat=${latitude} lon=${longitude}`);
+    this.requireApiKey();
 
     const url = `${this.baseUrl}/weather`;
     const response = await this.httpClient.get<OWCurrentWeatherResponse>(url, {
@@ -131,6 +133,7 @@ export class OpenWeatherClient implements IIntegrationProvider {
     longitude: number,
   ): Promise<IWeatherForecast[]> {
     this.logger.log(`Fetching forecast | lat=${latitude} lon=${longitude}`);
+    this.requireApiKey();
 
     const url = `${this.baseUrl}/forecast`;
     const response = await this.httpClient.get<OWForecastResponse>(url, {
@@ -138,5 +141,11 @@ export class OpenWeatherClient implements IIntegrationProvider {
     });
 
     return this.mapper.mapForecast(response.data, latitude, longitude);
+  }
+
+  private requireApiKey(): void {
+    if (!this.apiKey || this.apiKey === 'your_api_key_here') {
+      throw new ServiceUnavailableException('OpenWeather API key is not configured.');
+    }
   }
 }

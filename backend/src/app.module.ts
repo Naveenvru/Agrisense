@@ -46,6 +46,7 @@ import { UserSettings } from './settings/user-settings.entity';
 import { SettingsModule } from './settings/settings.module';
 import { VegetationModule } from './vegetation/vegetation.module';
 import { MarketplaceModule } from './marketplace/marketplace.module';
+import { SoilIntelligenceModule } from './soil-intelligence/soil-intelligence.module';
 import {
   MarketplaceCart,
   MarketplaceCartItem,
@@ -150,6 +151,7 @@ import {
     SettingsModule,
     VegetationModule,
     MarketplaceModule,
+    SoilIntelligenceModule,
   ],
 })
 export class AppModule {}

@@ -3,7 +3,7 @@ AgriSense AI Microservice — Main Application Entry Point (Stage 14)
 ===================================================================
 Production FastAPI microservice integrating:
 - Price forecasting engines
-- PyTorch disease classification & Grad-CAM
+- TensorFlow EfficientNet disease classification & Grad-CAM
 - ChromaDB agricultural RAG
 - LangChain multi-provider conversational intelligence
 - Bilingual agricultural report generator
@@ -36,14 +36,19 @@ logger = logging.getLogger("agrisense-ai")
 async def lifespan(app: FastAPI):
     """
     Startup & shutdown events:
-    Preloads ML model weights and ChromaDB collections into RAM to ensure sub-100ms inference.
+    Preloads disease model weights and ChromaDB collections into RAM.
     """
     logger.info("Initializing AgriSense AI Microservice...")
 
     # 1. Preload Disease Vision Model
     try:
         predictor = DiseasePredictor.get_instance()
-        logger.info(f"Disease Vision Model loaded on {predictor.device}")
+        if predictor.model_loaded:
+            logger.info("EfficientNet-B4 disease model is ready on CPU.")
+        else:
+            logger.error(
+                "EfficientNet-B4 disease model is unavailable; disease inference endpoints will return 503."
+            )
     except Exception as e:
         logger.warning(f"Disease Vision Model initialization notice: {e}")
 
@@ -56,7 +61,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"ChromaDB initialization notice: {e}")
 
-    logger.info("AgriSense AI Microservice successfully initialized and ready for requests.")
+    logger.info("AgriSense AI Microservice initialization complete.")
     yield
     logger.info("Shutting down AgriSense AI Microservice...")
 
@@ -65,6 +70,7 @@ app = FastAPI(
     title="AgriSense AI Microservice",
     description="Enterprise agricultural intelligence platform providing price forecasting, foliar disease detection, and agronomic RAG.",
     version="2.0.0",
+    lifespan=lifespan,
 )
 
 # CORS Middleware

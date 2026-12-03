@@ -44,3 +44,7 @@ MarketArrivalSchema.index(
   { source: 1, state: 1, market: 1, commodity: 1, variety: 1, date: 1 },
   { unique: true, partialFilterExpression: { source: 'mandi_api' } },
 );
+MarketArrivalSchema.index(
+  { source: 1, state: 1, district: 1, market: 1, commodity: 1, variety: 1, date: 1 },
+  { unique: true, partialFilterExpression: { source: 'data_gov_in_agmarknet' } },
+);

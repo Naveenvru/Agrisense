@@ -11,7 +11,12 @@ import { HarvestAssessmentEngine } from './engines/harvest-assessment.engine';
 import { HarvestEstimatorEngine } from './engines/harvest-estimator.engine';
 import { HarvestEventPublisher } from './events/harvest-event.publisher';
 import { RegionalHarvestService } from './regional/regional-harvest.service';
-import type { WeatherContext, ActivityContext } from './interfaces/harvest-intelligence.types';
+import { WeatherService } from '../weather/weather.service';
+import type {
+  DailyTemperatureObservation,
+  WeatherContext,
+  ActivityContext,
+} from './interfaces/harvest-intelligence.types';
 
 /**
  * HarvestIntelligenceService
@@ -43,6 +48,7 @@ export class HarvestIntelligenceService {
     private readonly estimatorEngine: HarvestEstimatorEngine,
     private readonly eventPublisher: HarvestEventPublisher,
     private readonly regionalService: RegionalHarvestService,
+    private readonly weatherService: WeatherService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -66,11 +72,20 @@ export class HarvestIntelligenceService {
       throw new BadRequestException('Sowing date must be set before harvest assessment can run');
     }
 
+    // Accumulate GDD only from stored OpenWeather observations; missing days are not imputed.
+    const observedTemperatures = await this.loadObservedTemperatures(
+      cropData.parcel_id,
+      userId,
+      new Date(cropData.sowing_date),
+    );
+
     // Build lifecycle context
     const lifecycle = this.lifecycleEngine.compute(
       new Date(cropData.sowing_date),
       cropData.duration_days ?? 90,
       cropData.expected_harvest_date ? new Date(cropData.expected_harvest_date) : null,
+      cropData.crop_name,
+      observedTemperatures,
     );
 
     // Build weather context (graceful degradation if weather unavailable)
@@ -119,6 +134,9 @@ export class HarvestIntelligenceService {
 
     // Aggregate all explanations
     const allExplanations = [
+      lifecycle.growingDegreeDays === null
+        ? 'Crop stage uses its crop-specific catalog duration; no crop-specific GDD value is available for this crop.'
+        : `Observed growing degree days: ${lifecycle.growingDegreeDays}°C-days using base ${lifecycle.gddBaseTemperatureC}°C, from ${lifecycle.gddObservedDays}/${lifecycle.gddExpectedDays} days (${lifecycle.gddCoveragePercent}% coverage).`,
       ...assessment.explanations,
       yieldEstimate.explanation,
       qualityEstimate.explanation,
@@ -138,6 +156,13 @@ export class HarvestIntelligenceService {
       daysRemaining: lifecycle.daysRemaining,
       growthPercentage: lifecycle.growthPercentage,
       lifecycleStage: lifecycle.lifecycleStage,
+      growingDegreeDays: lifecycle.growingDegreeDays,
+      gddBaseTemperatureC: lifecycle.gddBaseTemperatureC,
+      gddObservedDays: lifecycle.gddObservedDays,
+      gddExpectedDays: lifecycle.gddExpectedDays,
+      gddCoveragePercent: lifecycle.gddCoveragePercent,
+      gddIsComplete: lifecycle.gddIsComplete,
+      phenologyMethod: lifecycle.phenologyMethod,
       // Readiness
       readinessScore: assessment.readinessScore,
       readinessStatus: assessment.readinessStatus,
@@ -274,6 +299,9 @@ export class HarvestIntelligenceService {
       readinessStatus: doc.readinessStatus,
       daysRemaining: doc.daysRemaining,
       lifecycleStage: doc.lifecycleStage,
+      growingDegreeDays: doc.growingDegreeDays ?? null,
+      gddCoveragePercent: doc.gddCoveragePercent ?? 0,
+      gddIsComplete: doc.gddIsComplete ?? false,
       explanations: doc.explanations?.slice(0, 3) ?? [],
       assessedAt: doc.assessedAt,
     };
@@ -377,6 +405,30 @@ export class HarvestIntelligenceService {
   // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
+
+  private async loadObservedTemperatures(
+    parcelId: string,
+    userId: string,
+    sowingDate: Date,
+  ): Promise<DailyTemperatureObservation[]> {
+    try {
+      const history = await this.weatherService.getWeatherHistory(
+        String(parcelId),
+        userId,
+        sowingDate,
+        new Date(),
+      );
+      return history.history.map((item) => ({
+        date: new Date(item.timestamp),
+        meanTemperatureC: item.temperature,
+      }));
+    } catch (error: any) {
+      this.logger.warn(
+        `GDD weather history unavailable for parcel ${parcelId}: ${error?.message || error}`,
+      );
+      return [];
+    }
+  }
 
   private async loadCropData(farmerCropId: string, userId: string): Promise<any> {
     const rows = await this.dataSource.query(

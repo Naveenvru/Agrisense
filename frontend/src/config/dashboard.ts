@@ -6,6 +6,7 @@ export interface DashboardConfig {
   showMarket: boolean;
   showCalendar: boolean;
   showActivity: boolean;
+  showDiseaseScan: boolean;
   
   // Future toggles
   showExplainAI?: boolean;
@@ -20,6 +21,7 @@ export const DASHBOARD_CONFIG: DashboardConfig = {
   showMarket: true,
   showCalendar: true,
   showActivity: true,
+  showDiseaseScan: true,
   
   showExplainAI: false,
   showAIPipeline: false,
@@ -30,6 +32,7 @@ export const DASHBOARD_SECTION_ORDER = [
   'hero',
   'quickStats',
   'farmOverview',
+  'diseaseScan',
   'weatherAndMarket', // We'll render these together in a row if both are visible
   'calendarAndActivity'
 ];

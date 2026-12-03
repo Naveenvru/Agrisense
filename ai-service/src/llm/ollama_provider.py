@@ -48,7 +48,7 @@ class OllamaClient:
             port = 11434
             if ":" in self.base_url.split("//")[-1]:
                 port = int(self.base_url.split(":")[-1].split("/")[0])
-            s = socket.create_connection(("127.0.0.1", port), timeout=0.15)
+            s = socket.create_connection(("127.0.0.1", port), timeout=1.0)
             s.close()
         except Exception:
             res = {
@@ -117,7 +117,7 @@ class OllamaClient:
             data=data,
             headers={"Content-Type": "application/json", "User-Agent": "AgriSense-AI"},
         )
-        with urllib.request.urlopen(req, timeout=60.0) as resp:
+        with urllib.request.urlopen(req, timeout=120.0) as resp:
             result = json.loads(resp.read().decode("utf-8"))
             return result.get("response", "")
 

@@ -4,33 +4,53 @@ export class ForecastRequestDto {
   commodity!: string;
   market!: string;
   state?: string;
-  currentModalPrice?: number;
+  priceUnit!: string;
+  history!: Array<{ date: string; modalPrice: number }>;
   horizonDays?: number;
-}
-
-export interface DailyTrajectoryPoint {
-  horizon_day: number;
-  projected_price: number;
-  lower_bound: number;
-  upper_bound: number;
 }
 
 export interface ForecastResponseDto {
   commodity: string;
   market: string;
   state: string;
+  priceUnit: string;
   currentModalPrice: number;
   forecastHorizonDays: number;
+  forecastTargetDate: string;
+  forecastTargetDefinition: 'exact_calendar_day';
   projectedPrice: number;
   priceChangePct: number;
   trendDirection: string;
-  dailyTrajectory: DailyTrajectoryPoint[];
   modelName: string;
+  modelId: string;
+  predictionSource: 'validated_lightgbm';
   validationMae: number;
-  confidenceInterval95: {
-    lower: number;
-    upper: number;
-  };
+  validationWape: number;
+  validationR2: number;
+  validationMetricsNote: string;
+}
+
+export interface DiseasePredictionDto {
+  predicted_crop: string;
+  predicted_condition: string;
+  is_healthy: boolean;
+  confidence_score: number;
+  confidence_tier: string;
+  uncertainty_advisory: string;
+  model_version: string;
+  architecture: string;
+  model_limitations: string;
+  top_predictions: Array<{
+    raw_class: string;
+    crop: string;
+    condition: string;
+    is_healthy: boolean;
+    confidence_score: number;
+  }>;
+  gradcam_heatmap_base64: string | null;
+  gradcam_warning: string | null;
+  requires_expert_verification: boolean;
+  crop_compatibility: string;
 }
 
 @Injectable()
@@ -61,8 +81,12 @@ export class AiMlServiceClient {
           commodity: req.commodity,
           market: req.market,
           state: req.state,
-          current_modal_price: req.currentModalPrice,
-          horizon_days: req.horizonDays || 7,
+          price_unit: req.priceUnit,
+          history: req.history.map((item) => ({
+            observation_date: item.date,
+            modal_price: item.modalPrice,
+          })),
+          horizon_days: req.horizonDays ?? 7,
         }),
       });
 
@@ -75,15 +99,21 @@ export class AiMlServiceClient {
         commodity: d.commodity,
         market: d.market,
         state: d.state,
+        priceUnit: d.price_unit,
         currentModalPrice: d.current_modal_price,
         forecastHorizonDays: d.forecast_horizon_days,
+        forecastTargetDate: d.forecast_target_date,
+        forecastTargetDefinition: d.forecast_target_definition,
         projectedPrice: d.projected_price,
         priceChangePct: d.price_change_pct,
         trendDirection: d.trend_direction,
-        dailyTrajectory: d.daily_trajectory,
         modelName: d.model_name,
+        modelId: d.model_id,
+        predictionSource: d.prediction_source,
         validationMae: d.validation_mae,
-        confidenceInterval95: d.confidence_interval_95,
+        validationWape: d.validation_wape,
+        validationR2: d.validation_r2,
+        validationMetricsNote: d.validation_metrics_note,
       };
     } catch (err: any) {
       this.logger.error(`AI forecast request failed: ${err.message}`);
@@ -109,7 +139,7 @@ export class AiMlServiceClient {
     }
   }
 
-  async predictDisease(imageBase64: string): Promise<any> {
+  async predictDisease(imageBase64: string, cropName?: string): Promise<DiseasePredictionDto> {
     try {
       const res = await fetch(`${this.baseUrl}/disease/predict/base64`, {
         method: 'POST',
@@ -117,6 +147,7 @@ export class AiMlServiceClient {
         body: JSON.stringify({
           image_base64: imageBase64,
           generate_gradcam: true,
+          crop_name: cropName,
         }),
       });
       if (!res.ok) {

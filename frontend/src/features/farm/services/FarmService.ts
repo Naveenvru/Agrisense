@@ -34,6 +34,63 @@ export interface CropConditionRecord {
   notes?: string | null;
 }
 
+export interface CropAgronomyAssessment {
+  farmerCropId: string;
+  cropName: string;
+  phenology: {
+    lifecycleStage: string;
+    daysElapsed: number;
+    daysRemaining: number;
+    growthPercentage: number;
+    growingDegreeDays: number | null;
+    gddBaseTemperatureC: number | null;
+    gddObservedDays: number;
+    gddExpectedDays: number;
+    gddCoveragePercent: number;
+    gddIsComplete: boolean;
+    gddDataSource: string;
+  };
+  irrigation: null | {
+    method: string;
+    supportedCrop: boolean;
+    daily: Array<{
+      date: string;
+      referenceEvapotranspirationMm: number;
+      cropEvapotranspirationMm: number;
+      forecastRainfallMm: number;
+      forecastWaterDeficitMm: number;
+      action: string;
+    }>;
+    decisionLimit?: string;
+    limitation?: string;
+  };
+  forecastUnavailableReason: string | null;
+  adaptiveCalendar: {
+    suggestions: Array<{ eventDate: string; taskName: string; taskDescription: string }>;
+  };
+}
+
+export interface SoilSuitabilityAssessment {
+  soil: {
+    source: string;
+    depth: string;
+    properties: {
+      pH: number | null;
+      sandPercent: number | null;
+      clayPercent: number | null;
+      siltPercent: number | null;
+      organicCarbonGPerKg: number | null;
+      nitrogenGPerKg: number | null;
+      bulkDensityGPerCm3: number | null;
+    };
+  };
+  suitability: {
+    status: string;
+    score: number | null;
+    explanation: string;
+  };
+}
+
 export class FarmService {
   private static async loadParcels() {
     const { data } = await apiClient.get('/land-parcels');
@@ -116,6 +173,27 @@ export class FarmService {
       farmerCropId: String(record.farmerCropId),
       observedAt: record.observedAt,
     }));
+  }
+
+  static async getCropAgronomy(farmerCropId: string): Promise<CropAgronomyAssessment> {
+    const response = await apiClient.get(`/farmer-crops/${encodeURIComponent(farmerCropId)}/agronomy`);
+    return response.data?.data;
+  }
+
+  static async applyAdaptiveCalendar(farmerCropId: string): Promise<{ added: number; message: string }> {
+    const response = await apiClient.post(`/farmer-crops/${encodeURIComponent(farmerCropId)}/calendar/adaptive`);
+    return response.data?.data;
+  }
+
+  static async assessSoilSuitability(
+    parcelId: string,
+    cropId: string,
+  ): Promise<SoilSuitabilityAssessment> {
+    const response = await apiClient.get(
+      `/soil/parcels/${encodeURIComponent(parcelId)}/suitability`,
+      { params: { cropId } },
+    );
+    return response.data;
   }
 
   static async createCropCondition(farmerCropId: string, observation: Record<string, unknown>) {

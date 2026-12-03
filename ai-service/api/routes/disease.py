@@ -1,7 +1,7 @@
 """
-AgriSense AI Service — Crop Disease Identification Router
+AgriSense AI Service — Crop Disease Classification Router
 =========================================================
-PyTorch deep learning inference with Grad-CAM heatmaps & uncertainty classification.
+EfficientNet-B4 inference with Grad-CAM heatmaps and uncertainty messaging.
 """
 
 import base64
@@ -43,15 +43,17 @@ def get_supported_classes():
 
 @router.get("/models")
 def get_model_info():
-    return {
-        "architecture": "MobileNetV3-Small (Transfer Learning)",
-        "framework": "PyTorch 2.15",
-        "input_resolution": "224x224 RGB",
-        "num_classes": len(CLASS_NAMES_LIST),
-        "explainability": "Grad-CAM (Gradient-weighted Class Activation Mapping)",
-        "uncertainty_mechanism": "Calibrated Softmax with Tri-Tier Risk Thresholds",
-        "device": "CPU / CUDA Auto-detected",
-    }
+    return DiseasePredictor.get_instance().get_model_info()
+
+
+def _get_available_predictor() -> DiseasePredictor:
+    predictor = DiseasePredictor.get_instance()
+    if not predictor.model_loaded:
+        raise HTTPException(
+            status_code=503,
+            detail="The verified EfficientNet-B4 disease model is unavailable.",
+        )
+    return predictor
 
 
 @router.post("/predict")
@@ -68,15 +70,15 @@ async def predict_crop_disease(file: UploadFile = File(...)):
     if len(image_bytes) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="Uploaded image must be 10 MB or smaller")
 
-    predictor = DiseasePredictor.get_instance()
+    predictor = _get_available_predictor()
     try:
         result = predictor.predict_image(image_bytes, top_k=3, generate_gradcam=True)
         return result
     except (UnidentifiedImageError, OSError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Uploaded file is not a readable image: {e}")
     except Exception as e:
-        logger.error(f"Inference error: {e}")
-        raise HTTPException(status_code=500, detail=f"Image inference failed: {str(e)}")
+        logger.exception("Disease inference failed")
+        raise HTTPException(status_code=500, detail="Image inference failed") from e
 
 
 @router.post("/predict/base64")
@@ -96,7 +98,7 @@ def predict_crop_disease_base64(req: DiseasePredictRequest):
     if len(image_bytes) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="Uploaded image must be 10 MB or smaller")
 
-    predictor = DiseasePredictor.get_instance()
+    predictor = _get_available_predictor()
     try:
         result = predictor.predict_image(image_bytes, top_k=3, generate_gradcam=req.generate_gradcam)
         if req.crop_name and result.get("predicted_crop", "").casefold() != req.crop_name.casefold():
@@ -108,5 +110,5 @@ def predict_crop_disease_base64(req: DiseasePredictRequest):
     except (UnidentifiedImageError, OSError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Uploaded file is not a readable image: {e}")
     except Exception as e:
-        logger.error(f"Inference error: {e}")
-        raise HTTPException(status_code=500, detail=f"Image inference failed: {str(e)}")
+        logger.exception("Disease inference failed")
+        raise HTTPException(status_code=500, detail="Image inference failed") from e

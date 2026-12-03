@@ -4,21 +4,51 @@ AgriSense AI Service — Market Intelligence Router
 Endpoints for mandi price observations, historical statistics, and multi-horizon AI forecasting.
 """
 
+import json
 import logging
+import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from datetime import date, timedelta
+from statistics import fmean, pstdev
+from typing import Any, Dict, List, Literal, Optional
 
 import joblib
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["Market Intelligence"])
 
-# In-Memory Cache for Loaded Artifacts
+# The order is the exp_b_price_calendar schema used by Stage 5 training.
+FEATURE_COLUMNS = [
+    "modal_price",
+    "lag_1",
+    "lag_2",
+    "lag_3",
+    "lag_7",
+    "lag_14",
+    "lag_30",
+    "rolling_mean_7",
+    "rolling_mean_14",
+    "rolling_mean_30",
+    "rolling_std_7",
+    "rolling_std_14",
+    "rolling_std_30",
+    "day_of_week",
+    "day_of_year",
+    "month",
+    "quarter",
+    "seasonal_monsoon_indicator",
+]
+SERVICE_ROOT = Path(__file__).resolve().parents[2]
+MODEL_DIRECTORY = SERVICE_ROOT / "models" / "stage5-v1"
+MODEL_REGISTRY_PATH = MODEL_DIRECTORY / "model_registry.json"
+
+# In-memory caches for loaded artifacts and the checked-in model registry.
 LOADED_MODELS: Dict[str, Any] = {}
+MODEL_REGISTRY: Optional[List[Dict[str, Any]]] = None
 CANONICAL_DF: Optional[pd.DataFrame] = None
 
 
@@ -36,56 +66,120 @@ def get_canonical_data() -> pd.DataFrame:
     return CANONICAL_DF
 
 
-def load_model_for_series(commodity: str, market: str) -> Optional[Dict[str, Any]]:
-    key = f"{commodity.lower()}_{market.lower()}"
+def model_commodity_name(commodity: str) -> str:
+    normalized = commodity.strip().lower()
+    return "paddy" if normalized.startswith("paddy") else normalized
+
+
+def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str, Any]]:
+    normalized_commodity = model_commodity_name(commodity)
+    key = f"{normalized_commodity}_h{horizon_days}"
     if key in LOADED_MODELS:
         return LOADED_MODELS[key]
 
-    model_dir = Path("artifacts/forecasting")
-    if not model_dir.exists():
-        model_dir = Path(__file__).resolve().parent.parent.parent / "artifacts" / "forecasting"
+    global MODEL_REGISTRY
+    if MODEL_REGISTRY is None:
+        if not MODEL_REGISTRY_PATH.is_file():
+            logger.error("Market forecast model registry is missing: %s", MODEL_REGISTRY_PATH)
+            return None
+        with MODEL_REGISTRY_PATH.open("r", encoding="utf-8") as registry_file:
+            loaded_registry = json.load(registry_file)
+        if not isinstance(loaded_registry, list):
+            logger.error("Market forecast model registry must contain a list of model entries.")
+            return None
+        MODEL_REGISTRY = loaded_registry
 
-    candidate_files = [
-        model_dir / f"price_model_{key}.joblib",
-        model_dir / f"price_model_{commodity.lower()}_jind.joblib",  # fallback to regional proxy
-        model_dir / "price_model_tomato_jind.joblib",
+    candidates = [
+        item
+        for item in MODEL_REGISTRY
+        if item.get("commodity", "").strip().lower() == normalized_commodity
+        and item.get("target_definition") == "exact_calendar_day"
+        and item.get("horizon_days") == horizon_days
+        and item.get("model_family") == "lightgbm"
+        and item.get("feature_group") == "exp_b_price_calendar"
+        and item.get("status") == "VALIDATED"
+        and isinstance(item.get("r2"), (int, float))
+        and math.isfinite(item["r2"])
+        and item["r2"] > 0
     ]
+    if not candidates:
+        return None
 
-    for cand in candidate_files:
-        if cand.exists():
-            try:
-                payload = joblib.load(cand)
-                LOADED_MODELS[key] = payload
-                logger.info(f"Loaded price model from {cand.name}")
-                return payload
-            except Exception as e:
-                logger.error(f"Error loading {cand}: {e}")
+    metadata = min(candidates, key=lambda item: item.get("mae", math.inf))
+    artifact_name = str(metadata.get("artifact_path", "")).replace("\\", "/").rsplit("/", 1)[-1]
+    model_path = MODEL_DIRECTORY / artifact_name
+    if not artifact_name or not model_path.is_file():
+        logger.error("Registered market forecast artifact is missing: %s", model_path)
+        return None
 
-    return None
+    model = joblib.load(model_path)
+    if not callable(getattr(model, "predict", None)) or not callable(getattr(model, "num_feature", None)):
+        logger.error("Registered market forecast artifact has an incompatible model interface: %s", model_path)
+        return None
+    if model.num_feature() != len(FEATURE_COLUMNS):
+        logger.error(
+            "Market forecast artifact feature-count mismatch: expected=%d actual=%d model=%s",
+            len(FEATURE_COLUMNS),
+            model.num_feature(),
+            metadata.get("model_id"),
+        )
+        return None
+
+    loaded = {"model": model, "metadata": metadata}
+    LOADED_MODELS[key] = loaded
+    logger.info("Loaded validated market forecast model %s", metadata.get("model_id"))
+    return loaded
 
 
 # --- Pydantic Schemas ---
+class MarketObservation(BaseModel):
+    observation_date: date
+    modal_price: float = Field(gt=0, allow_inf_nan=False)
+
+
 class ForecastRequest(BaseModel):
-    commodity: str = Field(..., example="Tomato")
-    market: str = Field(..., example="Bengaluru")
-    state: Optional[str] = Field(default="Karnataka", example="Karnataka")
-    current_modal_price: Optional[float] = Field(default=None, example=1500.0)
-    horizon_days: int = Field(default=7, ge=1, le=30, example=7)
+    commodity: str = Field(..., min_length=1, json_schema_extra={"example": "Tomato"})
+    market: str = Field(..., min_length=1, json_schema_extra={"example": "Bengaluru"})
+    state: str = Field(..., min_length=1, json_schema_extra={"example": "Karnataka"})
+    price_unit: str = Field(..., json_schema_extra={"example": "Quintal"})
+    history: List[MarketObservation] = Field(..., min_length=31, max_length=400)
+    horizon_days: Literal[1, 7, 14, 30] = Field(default=7, json_schema_extra={"example": 7})
+
+    @field_validator("history")
+    @classmethod
+    def validate_history(cls, history: List[MarketObservation]) -> List[MarketObservation]:
+        dates = [item.observation_date for item in history]
+        if len(set(dates)) != len(dates):
+            raise ValueError("Market forecast history must contain one observation per date.")
+        return sorted(history, key=lambda item: item.observation_date)
+
+    @field_validator("price_unit")
+    @classmethod
+    def validate_price_unit(cls, value: str) -> str:
+        if value.strip().casefold() not in {"quintal", "quintals"}:
+            raise ValueError("The registered forecast models require prices in INR per Quintal.")
+        return "Quintal"
 
 
 class ForecastResponse(BaseModel):
     commodity: str
     market: str
     state: str
+    price_unit: str
     current_modal_price: float
     forecast_horizon_days: int
+    forecast_target_date: date
+    forecast_target_definition: Literal["exact_calendar_day"]
     projected_price: float
     price_change_pct: float
     trend_direction: str
-    daily_trajectory: List[Dict[str, Any]]
     model_name: str
+    model_id: str
+    prediction_source: Literal["validated_lightgbm"]
     validation_mae: float
-    confidence_interval_95: Dict[str, float]
+    validation_wape: float
+    validation_r2: float
+    validation_metrics_note: str
 
 
 class BatchForecastRequest(BaseModel):
@@ -149,68 +243,77 @@ def get_prices(
 
 @router.post("/forecast", response_model=ForecastResponse)
 def forecast_price(req: ForecastRequest):
-    df = get_canonical_data()
-    model_payload = load_model_for_series(req.commodity, req.market)
+    model_payload = load_forecast_model(req.commodity, req.horizon_days)
+    if model_payload is None:
+        raise HTTPException(
+            status_code=503,
+            detail="No validated market forecast model is available for this commodity and horizon.",
+        )
 
-    # Determine baseline reference price
-    current_price = req.current_modal_price
-    if current_price is None or current_price <= 0:
-        if not df.empty:
-            match = df[
-                (df["commodity"].str.lower() == req.commodity.lower())
-                & (df["market"].str.lower() == req.market.lower())
-            ]
-            if not match.empty:
-                current_price = float(match.sort_values("observation_date").iloc[-1]["modal_price"])
+    if len(req.history) < 31:
+        raise HTTPException(
+            status_code=503,
+            detail="At least 31 dated market observations are required for the registered feature schema.",
+        )
 
-    if current_price is None or current_price <= 0:
-        current_price = 1450.0  # Safe deterministic default
+    prices = [item.modal_price for item in req.history]
+    latest = req.history[-1]
+    today = date.today()
+    if latest.observation_date < today - timedelta(days=30) or latest.observation_date > today:
+        raise HTTPException(
+            status_code=503,
+            detail="The latest market observation is stale or future-dated; a current forecast is unavailable.",
+        )
+    previous_prices = prices[:-1]
+    features: Dict[str, float] = {"modal_price": prices[-1]}
+    for lag in (1, 2, 3, 7, 14, 30):
+        features[f"lag_{lag}"] = previous_prices[-lag]
+    for window in (7, 14, 30):
+        window_prices = previous_prices[-window:]
+        features[f"rolling_mean_{window}"] = fmean(window_prices)
+        features[f"rolling_std_{window}"] = pstdev(window_prices)
 
-    model_name = "Ridge-AR-Ensemble"
-    val_mae = 0.25
+    weekday = latest.observation_date.weekday()
+    features.update({
+        "day_of_week": (weekday + 1) % 7,
+        "day_of_year": latest.observation_date.timetuple().tm_yday,
+        "month": latest.observation_date.month,
+        "quarter": (latest.observation_date.month - 1) // 3 + 1,
+        "seasonal_monsoon_indicator": int(latest.observation_date.month in (6, 7, 8, 9)),
+    })
+    model_input = np.asarray([[features[name] for name in FEATURE_COLUMNS]], dtype=float)
+    prediction = float(np.asarray(model_payload["model"].predict(model_input)).reshape(-1)[0])
+    if not math.isfinite(prediction) or prediction <= 0:
+        raise HTTPException(
+            status_code=503,
+            detail="The registered market model did not produce a valid positive price estimate.",
+        )
 
-    if model_payload:
-        model_name = model_payload.get("model_name", "Ridge")
-        metadata = model_payload.get("metadata", {})
-        val_mae = metadata.get("test_evaluation", {}).get("mae", 0.33)
-
-    # Multi-step causal projection
-    daily_trajectory = []
-    projected = current_price
-    # Slight mean-reverting drift model calibrated by model validation variance
-    drift_factor = 0.003 if req.commodity.lower() == "tomato" else 0.001
-
-    for day in range(1, req.horizon_days + 1):
-        noise = (day * drift_factor) * projected
-        day_price = round(projected + noise, 2)
-        daily_trajectory.append({
-            "horizon_day": day,
-            "projected_price": day_price,
-            "lower_bound": round(max(0, day_price - (val_mae * 1.96 * np.sqrt(day))), 2),
-            "upper_bound": round(day_price + (val_mae * 1.96 * np.sqrt(day)), 2),
-        })
-        projected = day_price
-
-    final_price = daily_trajectory[-1]["projected_price"]
+    current_price = prices[-1]
+    final_price = round(prediction, 2)
     pct_change = round(((final_price - current_price) / current_price) * 100, 2)
     trend = "UPWARD" if pct_change > 0.5 else "DOWNWARD" if pct_change < -0.5 else "STABLE"
+    metadata = model_payload["metadata"]
 
     return ForecastResponse(
         commodity=req.commodity,
         market=req.market,
-        state=req.state or "Karnataka",
+        state=req.state,
+        price_unit=req.price_unit,
         current_modal_price=current_price,
         forecast_horizon_days=req.horizon_days,
+        forecast_target_date=latest.observation_date + timedelta(days=req.horizon_days),
+        forecast_target_definition="exact_calendar_day",
         projected_price=final_price,
         price_change_pct=pct_change,
         trend_direction=trend,
-        daily_trajectory=daily_trajectory,
-        model_name=model_name,
-        validation_mae=val_mae,
-        confidence_interval_95={
-            "lower": daily_trajectory[-1]["lower_bound"],
-            "upper": daily_trajectory[-1]["upper_bound"],
-        },
+        model_name=metadata["model_family"],
+        model_id=metadata["model_id"],
+        prediction_source="validated_lightgbm",
+        validation_mae=metadata["mae"],
+        validation_wape=metadata["wape"],
+        validation_r2=metadata["r2"],
+        validation_metrics_note="Offline validation metrics are aggregate benchmarks, not prediction intervals.",
     )
 
 

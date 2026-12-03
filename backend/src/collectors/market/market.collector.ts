@@ -12,6 +12,7 @@ import {
 } from '../common/collector.constants';
 import { MockMarketDataSource } from './mock-market-data.source';
 import { MandiApiDataSource } from './mandi-api.data-source';
+import { DataGovAgmarknetDataSource } from './data-gov-agmarknet.data-source';
 import { DataLakeService } from '../../storage/datalake/datalake.service';
 import { STORAGE_CONSTANTS } from '../../storage/common/storage.constants';
 import type { MarketFetchParams } from '../../market/interfaces/market.interface';
@@ -50,6 +51,7 @@ export class MarketCollector implements ICollector {
   constructor(
     private readonly mockDataSource: MockMarketDataSource,
     private readonly mandiApiDataSource: MandiApiDataSource,
+    private readonly dataGovAgmarknetDataSource: DataGovAgmarknetDataSource,
     private readonly collectorLogger: CollectorLogger,
     private readonly dataLakeService: DataLakeService,
   ) {}
@@ -68,25 +70,31 @@ export class MarketCollector implements ICollector {
       ? this.mockDataSource.sourceName
       : configuredSource === 'mandi-api'
         ? this.mandiApiDataSource.sourceName
+        : configuredSource === 'data-gov-in'
+          ? this.dataGovAgmarknetDataSource.sourceName
         : configuredSource ?? 'unconfigured';
     this.collectorLogger.logStart(source, operation);
     this.logger.log(`Collection started | operation=${operation}`);
     this.totalCollections++;
 
     try {
-      if (configuredSource !== 'mock' && configuredSource !== 'mandi-api') {
-        throw new Error('No market data source is configured. Set MARKET_DATA_SOURCE=mandi-api or explicitly set MARKET_DATA_SOURCE=mock for development.');
+      if (configuredSource !== 'mock' && configuredSource !== 'mandi-api' && configuredSource !== 'data-gov-in') {
+        throw new Error('No market data source is configured. Set MARKET_DATA_SOURCE=data-gov-in or explicitly set MARKET_DATA_SOURCE=mock for development.');
       }
       const fetchParams: MarketFetchParams = {
         commodity: params.payload['commodity'] as string | undefined,
         market: params.payload['market'] as string | undefined,
         state: params.payload['state'] as string | undefined,
         district: params.payload['district'] as string | undefined,
-        date: params.payload['date'] ? new Date(params.payload['date'] as string) : new Date(),
+        date: params.payload['date'] ? new Date(params.payload['date'] as string) : undefined,
         limit: (params.payload['limit'] as number | undefined) ?? 50,
       };
 
-      const dataSource = configuredSource === 'mock' ? this.mockDataSource : this.mandiApiDataSource;
+      const dataSource = configuredSource === 'mock'
+        ? this.mockDataSource
+        : configuredSource === 'mandi-api'
+          ? this.mandiApiDataSource
+          : this.dataGovAgmarknetDataSource;
       const rawRecords = await dataSource.fetchPrices(fetchParams);
 
       const durationMs = Date.now() - startTime;

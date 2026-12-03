@@ -24,6 +24,7 @@ export interface IMarketRawRecord {
   arrivalQty?: number;
   unit: string;
   source: string;
+  sourceUrl?: string;
   rawPayload?: string;
   providerFetchedAt?: Date;
   collectedAt: Date;

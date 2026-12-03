@@ -78,8 +78,9 @@ export class BaseHttpClient {
   ): Promise<HttpResponse<T>> {
     const method = config.method ?? 'GET';
     const fullUrl = this.buildUrl(config.url, config.params);
+    const safeUrl = this.redactSensitiveQueryParams(fullUrl);
     const timeoutMs = config.timeoutMs ?? INTEGRATION_CONSTANTS.DEFAULT_TIMEOUT_MS;
-    const context = `${method} ${fullUrl}`;
+    const context = `${method} ${safeUrl}`;
 
     return this.retryService.execute<HttpResponse<T>>(
       () => this.executeRequest<T>(fullUrl, method, config, timeoutMs),
@@ -98,7 +99,8 @@ export class BaseHttpClient {
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     const startTime = Date.now();
 
-    this.logger.log(`→ ${method} ${url}`);
+    const safeUrl = this.redactSensitiveQueryParams(url);
+    this.logger.log(`→ ${method} ${safeUrl}`);
 
     try {
       const headers: Record<string, string> = {
@@ -120,13 +122,11 @@ export class BaseHttpClient {
       const response = await fetch(url, fetchOptions);
       const durationMs = Date.now() - startTime;
 
-      this.logger.log(`← ${response.status} ${method} ${url} (${durationMs}ms)`);
+      this.logger.log(`← ${response.status} ${method} ${safeUrl} (${durationMs}ms)`);
 
       if (!response.ok) {
-        const errorBody = await response.text();
-        this.logger.error(
-          `HTTP ${response.status} from ${url}: ${errorBody}`,
-        );
+        await response.body?.cancel();
+        this.logger.error(`HTTP ${response.status} from ${safeUrl}`);
         throw new ServiceUnavailableException(
           `External service returned HTTP ${response.status}`,
         );
@@ -143,7 +143,7 @@ export class BaseHttpClient {
       const durationMs = Date.now() - startTime;
 
       if (error?.name === 'AbortError') {
-        this.logger.error(`Timeout after ${durationMs}ms: ${method} ${url}`);
+        this.logger.error(`Timeout after ${durationMs}ms: ${method} ${this.redactSensitiveQueryParams(url)}`);
         throw new ServiceUnavailableException(
           `Request timed out after ${timeoutMs}ms`,
         );
@@ -153,11 +153,9 @@ export class BaseHttpClient {
         throw error; // already normalised — let RetryService handle it
       }
 
-      this.logger.error(
-        `Unexpected error on ${method} ${url}: ${error?.message}`,
-      );
+      this.logger.error(`Unexpected error on ${method} ${this.redactSensitiveQueryParams(url)} (${error?.name || 'network error'})`);
       throw new ServiceUnavailableException(
-        `Failed to communicate with external service: ${error?.message}`,
+        'Failed to communicate with external service.',
       );
     } finally {
       clearTimeout(timeoutId);
@@ -177,5 +175,19 @@ export class BaseHttpClient {
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
       .join('&');
     return `${base}?${qs}`;
+  }
+
+  private redactSensitiveQueryParams(url: string): string {
+    try {
+      const parsed = new URL(url);
+      for (const key of parsed.searchParams.keys()) {
+        if (/^(api[-_]?key|appid|access[-_]?token|token|key)$/i.test(key)) {
+          parsed.searchParams.set(key, '[REDACTED]');
+        }
+      }
+      return parsed.toString();
+    } catch {
+      return '[invalid external URL]';
+    }
   }
 }

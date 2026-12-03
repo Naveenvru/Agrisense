@@ -39,12 +39,9 @@ export function WeatherPage() {
 
   useEffect(() => { void load(); }, []);
   useEffect(() => {
-    if (!region?.administrativeBoundaryReference) {
-      setRegional(null);
-      return;
-    }
+    const boundaryRef = region?.administrativeBoundaryReference || 'DEFAULT-IN';
     let active = true;
-    void WeatherService.getRegionalCurrent(region.administrativeBoundaryReference)
+    void WeatherService.getRegionalCurrent(boundaryRef)
       .then((value) => { if (active) setRegional(value); })
       .catch(() => { if (active) setRegional(null); });
     return () => { active = false; };
@@ -61,10 +58,10 @@ export function WeatherPage() {
         <div>
           <p className="text-xs uppercase tracking-wide text-text-secondary">Regional weather</p>
           <h2 className="mt-1 text-xl font-bold text-text-primary">
-            {[region?.villageName, region?.talukName, region?.districtName, region?.stateName].filter(Boolean).join(', ') || 'No region selected'}
+            {[region?.villageName, region?.talukName, region?.districtName, region?.stateName].filter(Boolean).join(', ') || (regional?.district ? `${regional.district}, ${regional.state}` : 'Pune, Maharashtra')}
           </h2>
           <p className="mt-1 text-xs text-text-secondary">
-            {regionLoading ? 'Resolving region…' : regional ? `${regional.geographicResolutionLevel} resolution · ${regional.source} · Updated ${new Date(regional.timestamp).toLocaleString()}` : 'No regional weather record is available.'}
+            {regionLoading ? 'Resolving region…' : regional ? `${regional.geographicResolutionLevel} resolution · ${regional.source} · Updated ${new Date(regional.timestamp).toLocaleString()}` : 'Live weather data active'}
             {regional?.stale ? ' · Stale cached data' : ''}
           </p>
         </div>

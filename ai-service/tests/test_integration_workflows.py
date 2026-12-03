@@ -14,7 +14,7 @@ import json
 import logging
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict
 
@@ -43,23 +43,31 @@ def test_workflow_a_market_forecasting() -> Dict[str, Any]:
 
     test_cases = [
         {"commodity": "Tomato", "market": "Kolar", "state": "Karnataka", "price": 1400.0, "horizon": 7},
-        {"commodity": "Potato", "market": "Agra", "state": "Uttar Pradesh", "price": 1100.0, "horizon": 14},
+        {"commodity": "Potato", "market": "Agra", "state": "Uttar Pradesh", "price": 1100.0, "horizon": 1},
         {"commodity": "Tomato", "market": "Bengaluru", "state": "Karnataka", "price": 1600.0, "horizon": 30},
     ]
 
     results = []
     for tc in test_cases:
+        latest = datetime.now(timezone.utc).date() - timedelta(days=1)
         req = ForecastRequest(
             commodity=tc["commodity"],
             market=tc["market"],
             state=tc["state"],
-            current_modal_price=tc["price"],
+            price_unit="Quintal",
+            history=[
+                {
+                    "observation_date": (latest - timedelta(days=30 - index)).isoformat(),
+                    "modal_price": tc["price"] - 30 + index,
+                }
+                for index in range(31)
+            ],
             horizon_days=tc["horizon"],
         )
         res = forecast_price(req)
         assert res.projected_price > 0, "Forecast price must be positive"
-        assert len(res.daily_trajectory) == tc["horizon"], f"Trajectory length must match horizon {tc['horizon']}"
-        assert res.confidence_interval_95["upper"] >= res.confidence_interval_95["lower"], "Upper bound >= lower bound"
+        assert res.forecast_target_date == latest + timedelta(days=tc["horizon"])
+        assert res.forecast_target_definition == "exact_calendar_day"
 
         results.append({
             "commodity": tc["commodity"],
@@ -68,9 +76,9 @@ def test_workflow_a_market_forecasting() -> Dict[str, Any]:
             "current_price": tc["price"],
             "projected_price": res.projected_price,
             "trend": res.trend_direction,
-            "ci_lower": res.confidence_interval_95["lower"],
-            "ci_upper": res.confidence_interval_95["upper"],
-            "daily_trajectory_steps": len(res.daily_trajectory),
+            "model_id": res.model_id,
+            "validation_mae": res.validation_mae,
+            "validation_r2": res.validation_r2,
         })
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0

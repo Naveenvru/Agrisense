@@ -17,7 +17,7 @@ export interface CurrentWeatherResponse {
   weatherDescription: string;
   weatherIcon: string;
   visibility: number;
-  source: 'cache' | 'openweather' | 'gemini-grounded';
+  source: 'cache' | 'openweather';
   sourceUrl?: string;
   cachedAt?: Date;
 }
@@ -34,6 +34,7 @@ export interface ForecastItem {
   feelsLike: number;
   humidity: number;
   rainProbability: number;
+  rainfall: number;
   windSpeed: number;
   weatherCondition: string;
   weatherDescription: string;
@@ -46,7 +47,7 @@ export interface ForecastResponse {
   latitude: number;
   longitude: number;
   forecasts: ForecastItem[];
-  source: 'cache' | 'openweather' | 'gemini-grounded';
+  source: 'cache' | 'openweather';
 }
 
 export interface WeatherHistoryResponse {

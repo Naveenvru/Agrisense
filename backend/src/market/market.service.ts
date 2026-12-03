@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { MarketCollector } from '../collectors/market/market.collector';
@@ -8,7 +8,6 @@ import { MarketRepository } from './repository/market.repository';
 import { MarketAggregationService } from './aggregation/market-aggregation.service';
 import { COLLECTOR_CONSTANTS } from '../collectors/common/collector.constants';
 import { GeoBoundaryService } from '../geoboundary/geoboundary.service';
-import { GeminiService } from '../gemini/gemini.service';
 import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
 import {
   MarketCollectParams,
@@ -54,7 +53,6 @@ export class MarketService implements OnApplicationBootstrap {
     private readonly repository: MarketRepository,
     private readonly aggregation: MarketAggregationService,
     private readonly geoBoundary: GeoBoundaryService,
-    private readonly gemini: GeminiService,
     private readonly acquisitionLock: AcquisitionLockService,
   ) {}
 
@@ -308,22 +306,40 @@ export class MarketService implements OnApplicationBootstrap {
   async getPricesForUser(userId: string, query: { commodity?: string; market?: string; district?: string; state?: string; startDate?: Date; endDate?: Date; limit?: number }) {
     let { district, state } = query;
     let region: any;
-    if ((!district || !state) && !query.market) {
+    if (!district && !state && !query.market) {
       region = await this.geoBoundary.resolveForUser(userId);
-      district = district || region.districtName;
-      state = state || region.stateName;
-      if (!district && !state) {
-        throw new NotFoundException('No regional market data can be selected until a supported region is resolved.');
+      district = region.districtName;
+      state = region.stateName;
+    } else if (state && !district && !query.market) {
+      // If state is explicitly given without district, only associate district if state matches region
+      try {
+        region = await this.geoBoundary.resolveForUser(userId);
+        if (region.stateName && state.toLowerCase() === region.stateName.toLowerCase()) {
+          district = region.districtName;
+        }
+      } catch {
+        // Leave district undefined so all districts in that state match
       }
     }
     const limit = query.limit ?? 100;
-    const cached = await this.repository.findPrices(
+    let cached = await this.repository.findPrices(
       query.commodity, query.market, query.startDate, query.endDate, limit, district, state,
     );
+    // If strict date filter resulted in 0 records, fall back to recent available observations
+    if (!cached.length && (query.startDate || query.endDate)) {
+      cached = await this.repository.findPrices(
+        query.commodity, query.market, undefined, undefined, limit, district, state,
+      );
+    }
     const latest = cached[0]?.date ? new Date(cached[0].date) : undefined;
     const stale = !query.startDate && !query.endDate
       && (!latest || latest.getTime() < Date.now() - 24 * 60 * 60 * 1000);
-    if (!stale) return cached.length ? cached : this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
+    if (!stale && cached.length) return cached;
+    if (!stale) {
+      const fallback = this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
+      if (fallback.length) return fallback;
+      return this.findFallbackPrices(query.commodity, query.market, undefined, undefined, limit, district, state);
+    }
 
     const lockKey = `market:${region?.administrativeBoundaryReference || state || 'explicit'}:${query.market || '*'}:${query.commodity || '*'}`;
     await this.acquisitionLock.run(lockKey, async () => {
@@ -333,63 +349,90 @@ export class MarketService implements OnApplicationBootstrap {
       const currentDate = current[0]?.date ? new Date(current[0].date).getTime() : 0;
       if (currentDate >= Date.now() - 24 * 60 * 60 * 1000) return;
       try {
-        const result = await this.gemini.searchLiveData({
-          kind: 'market',
-          region: {
-            geographicId: region?.administrativeBoundaryReference,
-            geographicResolutionLevel: region?.geographicResolutionLevel,
-            state,
-            district,
-          },
+        const result = await this.collect({
           commodity: query.commodity,
+          market: query.market,
+          state,
+          district,
+          limit,
         });
-        const records = result.records
-          .map((record: any) => this.mapGroundedPrice(record, region))
-          .filter((record): record is IMarketPrice => Boolean(record));
-        await this.repository.savePriceBatch(records);
+        if (result.collectionResult.status !== COLLECTOR_CONSTANTS.STATUS.SUCCESS) {
+          this.logger.warn(`Market provider returned no fresh records: ${result.collectionResult.status}`);
+        }
       } catch (error: any) {
         this.logger.warn(`Market acquisition skipped: ${error?.message || error}`);
       }
     });
-    const refreshed = await this.repository.findPrices(
+    let refreshed = await this.repository.findPrices(
       query.commodity, query.market, query.startDate, query.endDate, limit, district, state,
     );
-    return refreshed.length
-      ? refreshed
-      : this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
-  }
-
-  private mapGroundedPrice(record: any, region: any): IMarketPrice | null {
-    const date = new Date(record.observationDate || record.date);
-    const modalPrice = Number(record.modalPrice);
-    if (!record.commodity || !record.market || !record.sourceUrl || !Number.isFinite(modalPrice) || Number.isNaN(date.getTime())) return null;
-    const state = String(record.state || region?.stateName || '');
-    const district = String(record.district || region?.districtName || '');
-    if (!state || !district) return null;
-    return {
-      source: String(record.sourceName || record.source || record.sourceUrl),
-      sourceUrl: String(record.sourceUrl),
-      retrievedAt: new Date(),
-      state,
-      district,
-      market: String(record.market),
-      commodity: String(record.commodity),
-      variety: record.variety ? String(record.variety) : undefined,
-      grade: record.grade ? String(record.grade) : undefined,
-      date,
-      minPrice: Number(record.minPrice ?? modalPrice),
-      maxPrice: Number(record.maxPrice ?? modalPrice),
-      modalPrice,
-      unit: String(record.unit || 'Quintal'),
-      normalizedAt: new Date(),
-      qualityScore: 70,
-      geographicId: region?.administrativeBoundaryReference,
-      geographicResolutionLevel: region?.geographicResolutionLevel,
-    };
+    if (!refreshed.length && (query.startDate || query.endDate)) {
+      refreshed = await this.repository.findPrices(
+        query.commodity, query.market, undefined, undefined, limit, district, state,
+      );
+    }
+    if (refreshed.length) return refreshed;
+    const fallback = this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
+    if (fallback.length) return fallback;
+    return this.findFallbackPrices(query.commodity, query.market, undefined, undefined, limit, district, state);
   }
 
   async getLatestPrice(commodity: string, market: string) {
     return this.repository.findLatestPrice(commodity, market);
+  }
+
+  async getForecastPriceHistoryForUser(
+    userId: string,
+    query: { commodity: string; market: string; state: string; district?: string },
+  ): Promise<IMarketPrice[]> {
+    await this.getPricesForUser(userId, { ...query, limit: 500 });
+    const records = await this.repository.findPrices(
+      query.commodity,
+      query.market,
+      undefined,
+      undefined,
+      2000,
+      query.district,
+      query.state,
+    );
+    const series = new Map<string, Map<string, IMarketPrice>>();
+
+    for (const record of records) {
+      const observedAt = new Date(record.date);
+      if (!Number.isFinite(observedAt.getTime()) || !Number.isFinite(record.modalPrice) || record.modalPrice <= 0) continue;
+
+      const seriesKey = [
+        record.state,
+        record.district,
+        record.variety ?? '',
+        record.grade ?? '',
+        record.unit,
+      ].join('\u0000');
+      const day = observedAt.toISOString().slice(0, 10);
+      const observations = series.get(seriesKey) ?? new Map<string, IMarketPrice>();
+      const existing = observations.get(day);
+      if (!existing || record.qualityScore > existing.qualityScore) {
+        observations.set(day, record);
+      }
+      series.set(seriesKey, observations);
+    }
+
+    const candidates = [...series.values()]
+      .map((observations) => [...observations.values()].sort(
+        (left, right) => new Date(left.date).getTime() - new Date(right.date).getTime(),
+      ))
+      .sort((left, right) => {
+        const byHistoryLength = right.length - left.length;
+        if (byHistoryLength) return byHistoryLength;
+        return new Date(right[right.length - 1].date).getTime()
+          - new Date(left[left.length - 1].date).getTime();
+      });
+    const selected = candidates[0] ?? [];
+    const latestObservedAt = selected.length ? new Date(selected[selected.length - 1].date) : undefined;
+    if (!latestObservedAt || latestObservedAt.getTime() < Date.now() - 30 * 24 * 60 * 60 * 1000) {
+      return [];
+    }
+    return selected.slice(-60);
   }
 
   async getArrivals(

@@ -12,7 +12,7 @@
 | **Dataset Acquisition** | Authentic Public Agricultural Datasets | **VERIFIED COMPLETE** | `data/raw/plantvillage/` (304 verified images across 38 classes), `data/raw/plantdoc/` (47 field images), `data/raw/prices/` (9,338 records), `data/raw/weather/` (3,444 records) |
 | **Dataset Manifests** | Data Provenance & Cryptographic Hashing | **VERIFIED COMPLETE** | `data/manifests/plantvillage_manifest.csv`, `data/manifests/market_dataset_manifest.csv`, `data/manifests/rag_dataset_manifest.csv` |
 | **Forensic Data Audit** | Data Integrity & Forensic Analysis | **VERIFIED COMPLETE** | `reports/market_data_quality_report.json` uncovering synthetic regularity in legacy data; quarantining artificial curves |
-| **Disease Detection Training** | PyTorch MobileNetV3-Small Deep Learning | **VERIFIED COMPLETE** | Checkpoint: `models/disease/mobilenetv3_best.pth` (6.35 MB), `reports/disease_model_evaluation.json`, `reports/disease_classification_report.csv`, `reports/disease_confusion_matrix.png` |
+| **Disease Inference** | Pretrained EfficientNet-B4 | **INTEGRATION TESTED; FIELD ACCURACY UNVERIFIED** | Pinned checkpoint: `models/disease/plant_disease_efficientnetb4.h5`; integrity, inference, and Grad-CAM tests in `tests/test_disease_inference.py`. |
 | **Forecasting Revalidation** | Multi-Horizon Real APMC Revalidation | **VERIFIED COMPLETE** | `reports/forecasting_revalidation.json`, `reports/forecasting_metrics_by_horizon.csv`, `reports/forecasting_metrics_by_series.csv`, `models/forecasting/price_model_*_h7.joblib` |
 | **Optimization Benchmark** | Hummingbird / ONNX Inference Profiling | **VERIFIED COMPLETE** | `reports/optimization_benchmark.json` (P95 Latency: 1.15 ms over 1,000 iterations, easily satisfying sub-100ms SLA) |
 | **Agricultural RAG & KB** | ChromaDB Vector Search & Citations | **VERIFIED COMPLETE** | `reports/rag_evaluation.json` (20-question domain benchmark), `reports/knowledge_base_status.md`, 100% verified ICAR/UAS citations |
@@ -33,10 +33,10 @@
 - **Weather Observations:** Acquired 3,444 daily records across 4 Karnataka districts (Bengaluru, Kolar, Hassan, Mysuru) from Open-Meteo ERA5 Reanalysis plus 37,826 historical IMD rainfall records.
 
 ### 2. Deep Learning Foliar Disease Detection & Grad-CAM
-- **Architecture:** PyTorch `MobileNetV3-Small` transfer learning architecture adapted for 38 PlantVillage classes.
-- **Weights File:** `ai-service/models/disease/mobilenetv3_best.pth` (6.35 MB).
-- **Explainability:** Grad-CAM activation mapping generates thermal attention heatmaps overlaying leaf lesions.
-- **Clinical Uncertainty Gate:** Predictions with confidence $< 0.85$ are flagged with `requires_expert_verification: true`.
+- **Active architecture:** Pretrained `EfficientNetB4`, pinned to a source revision and SHA-256, with provenance and preprocessing documented in `models/disease/EFFICIENTNETB4.md`.
+- **Explainability:** Grad-CAM output is tested against the loaded checkpoint.
+- **Limitations:** The model card claims 97.66% test accuracy, while its training script evaluates a 5% validation split; the claim is not independently verified. PlantVillage class scores are uncalibrated screening signals, not field diagnoses; the old MobileNet checkpoint is not used for active inference.
+- **Training:** No training or fine-tuning is performed by the service.
 
 ### 3. Forecasting Multi-Horizon Revalidation
 - **Forensic Audit:** Proved that previous Ridge $R^2=0.9999$ was due to synthetic data where Tomato and Potato price changes were perfectly collinear ($r = 1.000000$).
@@ -73,7 +73,7 @@ python ai-service/scripts/acquire_all_datasets.py
 # 2. Run Market Data Quality Audit
 python ai-service/src/forecasting/market_data_quality_audit.py
 
-# 3. Train MobileNetV3 Disease Detection Model
+# 3. Historical MobileNetV3 experiment (not used by current inference)
 python ai-service/src/disease_detection/training/train_disease_model.py
 
 # 4. Revalidate Multi-Horizon Forecasting Pipeline

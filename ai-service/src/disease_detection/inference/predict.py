@@ -1,89 +1,141 @@
-"""
-AgriSense AI Service — Disease Detection Inference & Grad-CAM (Stage 9)
-=======================================================================
-High-performance inference engine for crop disease identification:
-- Single-instance model caching at startup
-- Calibrated softmax probabilities for top-1 and top-k classes
-- Grad-CAM visual explanation heatmaps
-- Explicit uncertainty thresholding (Never claims diagnosis with certainty)
-- Expert verification advisories
-"""
+"""EfficientNet-B4 inference and Grad-CAM for PlantVillage disease classes."""
 
 import base64
+import hashlib
 import io
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Union
 
 import numpy as np
-import torch
-import torch.nn.functional as F
+import tensorflow as tf
+import tf_keras as keras
 from PIL import Image
-from torchvision import transforms
 
 from src.disease_detection.datasets.plantvillage_loader import (
     CLASS_NAMES_LIST,
     PLANTVILLAGE_CLASSES,
 )
-from src.disease_detection.training.disease_model import AgriDiseaseClassifier
 
 logger = logging.getLogger(__name__)
 
-# Standard ImageNet Evaluation Transforms
-EVAL_TRANSFORMS = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-])
+MODEL_REPOSITORY = "liriope/PlantDiseaseDetection"
+MODEL_REVISION = "1f17a46cdcb990f46d63b4874b953ade84e2c726"
+MODEL_LICENSE = "MIT"
+MODEL_ARCHITECTURE = "EfficientNetB4"
+MODEL_INPUT_SIZE = 380
+MODEL_CLASS_COUNT = 38
+MODEL_CHECKPOINT_SHA256 = "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed"
+MODEL_LIMITATIONS = (
+    "Trained on PlantVillage-style leaf images and restricted to its 38 known classes. "
+    "It does not detect non-leaf or out-of-distribution images; predictions are screening "
+    "signals, not field diagnoses."
+)
+MAX_IMAGE_PIXELS = 40_000_000
 
 
 class DiseasePredictor:
-    """
-    Inference and Explainability engine for crop foliar symptoms.
-    """
+    """Loads one pinned, integrity-checked EfficientNet-B4 checkpoint per process."""
 
     _instance: Optional["DiseasePredictor"] = None
 
-    def __init__(self, model_path: Optional[Path] = None, device: Optional[str] = None):
-        self.device = torch.device(device if device else ("cuda" if torch.cuda.is_available() else "cpu"))
-        self.model = AgriDiseaseClassifier(num_classes=len(CLASS_NAMES_LIST), pretrained=False)
-        self.model_loaded = False
-        self.model_version = "unavailable"
-
-        # Check both trained model paths
+    def __init__(self, model_path: Optional[Path] = None):
         base_dir = Path(__file__).resolve().parent.parent.parent.parent
-        trained_pth = base_dir / "models" / "disease" / "mobilenetv3_best.pth"
-        default_ckpt = base_dir / "artifacts" / "disease_detection" / "disease_model_mobilenetv3.pt"
-        
-        ckpt_to_load = model_path or (trained_pth if trained_pth.exists() else default_ckpt)
+        self.model_path = model_path or (
+            base_dir / "models" / "disease" / "plant_disease_efficientnetb4.h5"
+        )
+        self.model_version = f"{MODEL_REPOSITORY}@{MODEL_REVISION}"
+        self.model: Optional[keras.Model] = None
+        self.gradcam_model: Optional[keras.Model] = None
+        self.model_loaded = False
+        self.load_error: Optional[str] = None
 
-        if ckpt_to_load.exists():
-            try:
-                state_dict = torch.load(ckpt_to_load, map_location=self.device)
-                new_state = {}
-                for k, v in state_dict.items():
-                    if not k.startswith("backbone."):
-                        new_state[f"backbone.{k}"] = v
-                    else:
-                        new_state[k] = v
-                self.model.load_state_dict(new_state)
-                self.model_loaded = True
-                self.model_version = str(ckpt_to_load)
-                logger.info(f"Loaded disease model checkpoint from {ckpt_to_load}")
-            except Exception as e:
-                logger.error(f"Could not load checkpoint {ckpt_to_load}: {e}")
-        else:
-            logger.error(f"No trained disease checkpoint found at {ckpt_to_load}")
+        try:
+            if not self.model_path.is_file():
+                raise FileNotFoundError("The configured EfficientNet-B4 checkpoint is missing.")
+            actual_hash = self._sha256(self.model_path)
+            if actual_hash != MODEL_CHECKPOINT_SHA256:
+                raise ValueError("The EfficientNet-B4 checkpoint SHA-256 does not match the pinned artifact.")
 
-        self.model.to(self.device)
-        self.model.eval()
+            model = keras.models.load_model(
+                self.model_path,
+                compile=False,
+            )
+            self._validate_model(model)
+            backbone = model.get_layer("efficientnetb4")
+            feature_maps = backbone(model.inputs[0])
+            head = feature_maps
+            for layer in model.layers[2:]:
+                if isinstance(layer, keras.layers.Dropout):
+                    head = layer(head, training=False)
+                else:
+                    head = layer(head)
+            self.gradcam_model = keras.Model(
+                inputs=model.inputs,
+                outputs=[feature_maps, head],
+            )
+            self.model = model
+            self.model_loaded = True
+            logger.info("Loaded verified EfficientNet-B4 disease checkpoint.")
+        except Exception as error:
+            self.load_error = f"{type(error).__name__}: {error}"
+            logger.exception("EfficientNet-B4 disease inference is unavailable.")
 
     @classmethod
     def get_instance(cls, model_path: Optional[Path] = None) -> "DiseasePredictor":
-        """Singleton accessor for low-latency startup caching."""
         if cls._instance is None:
             cls._instance = DiseasePredictor(model_path)
         return cls._instance
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as checkpoint:
+            for chunk in iter(lambda: checkpoint.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    @staticmethod
+    def _validate_model(model: keras.Model) -> None:
+        input_shape = model.input_shape
+        output_shape = model.output_shape
+        if isinstance(input_shape, list) or isinstance(output_shape, list):
+            raise ValueError("The disease checkpoint must have a single input and output.")
+        if tuple(input_shape[1:]) != (MODEL_INPUT_SIZE, MODEL_INPUT_SIZE, 3):
+            raise ValueError(f"Expected RGB input shape 380x380; got {input_shape}.")
+        if output_shape[-1] != MODEL_CLASS_COUNT or MODEL_CLASS_COUNT != len(CLASS_NAMES_LIST):
+            raise ValueError(
+                f"Expected {len(CLASS_NAMES_LIST)} PlantVillage outputs; got {output_shape}."
+            )
+        backbone = model.get_layer("efficientnetb4")
+        if len(backbone.output_shape) != 4:
+            raise ValueError("EfficientNet-B4 feature map is not spatial.")
+
+    def get_model_info(self) -> Dict[str, Any]:
+        checkpoint_size = self.model_path.stat().st_size if self.model_path.is_file() else None
+        return {
+            "architecture": MODEL_ARCHITECTURE,
+            "framework": f"TensorFlow {tf.__version__} / tf-keras",
+            "input_resolution": f"{MODEL_INPUT_SIZE}x{MODEL_INPUT_SIZE} RGB",
+            "input_preprocessing": (
+                "PIL RGB resize to 380x380 with nearest-neighbor interpolation; "
+                "float pixels remain in [0,255] because EfficientNet includes rescaling."
+            ),
+            "num_classes": len(CLASS_NAMES_LIST),
+            "class_mapping": CLASS_NAMES_LIST,
+            "model_version": self.model_version,
+            "checkpoint_source": MODEL_REPOSITORY,
+            "checkpoint_revision": MODEL_REVISION,
+            "checkpoint_sha256": MODEL_CHECKPOINT_SHA256,
+            "checkpoint_size_bytes": checkpoint_size,
+            "license": MODEL_LICENSE,
+            "device": "CPU",
+            "available": self.model_loaded,
+            "unavailable_reason": None if self.model_loaded else (
+                "The pinned EfficientNet-B4 checkpoint could not be loaded or validated."
+            ),
+            "limitations": MODEL_LIMITATIONS,
+        }
 
     def predict_image(
         self,
@@ -91,115 +143,126 @@ class DiseasePredictor:
         top_k: int = 3,
         generate_gradcam: bool = True,
     ) -> Dict[str, Any]:
-        """
-        Runs inference and returns calibrated probabilities, uncertainty tier, and Grad-CAM.
-        """
-        if not self.model_loaded:
-            raise RuntimeError("A trained disease model checkpoint is not configured; inference is unavailable.")
-        # Load PIL image
-        if isinstance(image_input, (str, Path)):
-            pil_img = Image.open(image_input).convert("RGB")
-        elif isinstance(image_input, bytes):
-            pil_img = Image.open(io.BytesIO(image_input)).convert("RGB")
-        elif isinstance(image_input, Image.Image):
-            pil_img = image_input.convert("RGB")
-        else:
-            raise ValueError(f"Unsupported image input type: {type(image_input)}")
+        if not self.model_loaded or self.model is None:
+            raise RuntimeError("The verified EfficientNet-B4 checkpoint is unavailable; inference cannot run.")
+        if not isinstance(top_k, int) or top_k < 1:
+            raise ValueError("top_k must be a positive integer.")
 
-        orig_w, orig_h = pil_img.size
-        tensor_img = EVAL_TRANSFORMS(pil_img).unsqueeze(0).to(self.device)
+        image = self._open_image(image_input)
 
-        # Forward pass
-        self.model.zero_grad()
-        logits = self.model(tensor_img)
-        probs = F.softmax(logits, dim=1).squeeze(0)
+        resized = image.resize(
+            (MODEL_INPUT_SIZE, MODEL_INPUT_SIZE),
+            resample=Image.Resampling.NEAREST,
+        )
+        input_tensor = np.asarray(resized, dtype=np.float32)[np.newaxis, ...]
+        with tf.device("/CPU:0"):
+            probabilities = np.asarray(
+                self.model(input_tensor, training=False)[0],
+                dtype=np.float32,
+            )
+        if probabilities.shape != (len(CLASS_NAMES_LIST),) or not np.isfinite(probabilities).all():
+            raise RuntimeError("EfficientNet-B4 returned invalid class probabilities.")
 
-        topk_probs, topk_indices = torch.topk(probs, k=min(top_k, len(CLASS_NAMES_LIST)))
-        top1_idx = int(topk_indices[0].item())
-        top1_prob = float(topk_probs[0].item())
-        top1_raw_class = CLASS_NAMES_LIST[top1_idx]
-        class_meta = PLANTVILLAGE_CLASSES.get(top1_raw_class, {
-            "crop": "Unknown",
-            "condition": top1_raw_class,
-            "is_healthy": False,
-        })
-
-        # Uncertainty Classification
-        if top1_prob >= 0.85:
-            confidence_tier = "HIGH_CONFIDENCE"
-            uncertainty_advisory = "High statistical confidence. Confirm with localized field conditions."
-        elif top1_prob >= 0.60:
-            confidence_tier = "MODERATE_CONFIDENCE"
-            uncertainty_advisory = "Moderate confidence. Visual patterns partially match reference symptoms. Monitor closely."
-        else:
-            confidence_tier = "UNCERTAIN_LOW_CONFIDENCE"
-            uncertainty_advisory = "Prediction uncertainty is elevated. Symptom morphology is ambiguous. Recommend verification by local agricultural extension officer (KVK)."
-
-        # Compile Top-K predictions
+        top_indices = np.argsort(probabilities)[::-1][:min(top_k, len(CLASS_NAMES_LIST))]
         top_predictions = []
-        for prob_val, idx_val in zip(topk_probs, topk_indices):
-            c_name = CLASS_NAMES_LIST[int(idx_val.item())]
-            meta = PLANTVILLAGE_CLASSES.get(c_name, {})
+        for index in top_indices:
+            raw_class = CLASS_NAMES_LIST[int(index)]
+            class_info = PLANTVILLAGE_CLASSES[raw_class]
             top_predictions.append({
-                "raw_class": c_name,
-                "crop": meta.get("crop", "Unknown"),
-                "condition": meta.get("condition", c_name),
-                "is_healthy": meta.get("is_healthy", False),
-                "confidence_score": round(float(prob_val.item()), 4),
+                "raw_class": raw_class,
+                "crop": class_info["crop"],
+                "condition": class_info["condition"],
+                "is_healthy": class_info["is_healthy"],
+                "confidence_score": round(float(probabilities[index]), 4),
             })
 
-        # Generate Grad-CAM Heatmap
-        gradcam_base64: Optional[str] = None
-        if generate_gradcam and self.model.activations is not None:
+        top1 = top_predictions[0]
+        confidence = top1["confidence_score"]
+        if confidence >= 0.85:
+            confidence_tier = "HIGH_CONFIDENCE"
+            advisory = "Strong model score; verify against field conditions. Softmax scores are not calibrated field accuracy."
+        elif confidence >= 0.60:
+            confidence_tier = "MODERATE_CONFIDENCE"
+            advisory = "Partial visual match; monitor the crop and verify with a local expert. Softmax scores are not calibrated field accuracy."
+        else:
+            confidence_tier = "UNCERTAIN_LOW_CONFIDENCE"
+            advisory = "Low model score; no reliable class is indicated. Consult a local agricultural extension officer."
+
+        gradcam = None
+        gradcam_warning = None
+        if generate_gradcam:
             try:
-                # Backward pass for top-1 score
-                logits[0, top1_idx].backward(retain_graph=True)
-                gradients = self.model.gradients
-                activations = self.model.activations
-
-                if gradients is not None and activations is not None:
-                    # Global average pool gradients over spatial dimensions (H, W)
-                    weights = torch.mean(gradients, dim=(2, 3), keepdim=True)
-                    cam = torch.sum(weights * activations, dim=1).squeeze(0)
-                    cam = F.relu(cam)  # Only positive influence
-                    cam = cam - cam.min()
-                    cam = cam / (cam.max() + 1e-9)
-                    cam_np = cam.detach().cpu().numpy()
-
-                    # Resize CAM to original image dimensions using PIL
-                    cam_img = Image.fromarray(np.uint8(255 * cam_np)).resize(
-                        (orig_w, orig_h), resample=Image.BILINEAR
-                    )
-                    cam_resized = np.array(cam_img) / 255.0
-
-                    # Create colored heatmap overlay
-                    cmap = plt_colormap(cam_resized)
-                    orig_np = np.array(pil_img)
-                    overlay = np.uint8(0.6 * orig_np + 0.4 * cmap * 255)
-
-                    buffer = io.BytesIO()
-                    Image.fromarray(overlay).save(buffer, format="PNG")
-                    gradcam_base64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
-            except Exception as e:
-                logger.warning(f"Grad-CAM generation skipped: {e}")
+                gradcam = self._generate_gradcam(input_tensor, int(top_indices[0]), image)
+            except Exception as error:
+                gradcam_warning = f"Grad-CAM could not be generated: {error}"
+                logger.warning(gradcam_warning)
 
         return {
-            "predicted_crop": class_meta["crop"],
-            "predicted_condition": class_meta["condition"],
-            "is_healthy": class_meta["is_healthy"],
-            "confidence_score": round(top1_prob, 4),
+            "predicted_crop": top1["crop"],
+            "predicted_condition": top1["condition"],
+            "is_healthy": top1["is_healthy"],
+            "confidence_score": confidence,
             "confidence_tier": confidence_tier,
-            "uncertainty_advisory": uncertainty_advisory,
+            "uncertainty_advisory": advisory,
             "model_version": self.model_version,
+            "architecture": MODEL_ARCHITECTURE,
             "top_predictions": top_predictions,
-            "gradcam_heatmap_base64": gradcam_base64,
-            "requires_expert_verification": top1_prob < 0.85,
+            "gradcam_heatmap_base64": gradcam,
+            "gradcam_warning": gradcam_warning,
+            "requires_expert_verification": confidence < 0.85,
+            "model_limitations": MODEL_LIMITATIONS,
         }
 
+    @staticmethod
+    def _open_image(image_input: Union[Image.Image, bytes, str, Path]) -> Image.Image:
+        if isinstance(image_input, Image.Image):
+            DiseasePredictor._validate_image_size(image_input.size)
+            return image_input.convert("RGB")
+        if isinstance(image_input, bytes):
+            source: Any = io.BytesIO(image_input)
+        elif isinstance(image_input, (str, Path)):
+            source = image_input
+        else:
+            raise ValueError(f"Unsupported image input type: {type(image_input)}")
+        with Image.open(source) as image:
+            DiseasePredictor._validate_image_size(image.size)
+            return image.convert("RGB")
 
-def plt_colormap(val: np.ndarray) -> np.ndarray:
-    """Jet-like colormap implementation without requiring external plotting libraries."""
-    r = np.clip(1.5 - np.abs(val * 4.0 - 3.0), 0.0, 1.0)
-    g = np.clip(1.5 - np.abs(val * 4.0 - 2.0), 0.0, 1.0)
-    b = np.clip(1.5 - np.abs(val * 4.0 - 1.0), 0.0, 1.0)
-    return np.dstack([r, g, b])
+    @staticmethod
+    def _validate_image_size(size: tuple[int, int]) -> None:
+        if size[0] * size[1] > MAX_IMAGE_PIXELS:
+            raise ValueError("Image dimensions exceed the supported 40-megapixel limit.")
+
+    def _generate_gradcam(
+        self,
+        input_tensor: np.ndarray,
+        class_index: int,
+        original_image: Image.Image,
+    ) -> str:
+        if self.gradcam_model is None:
+            raise RuntimeError("Grad-CAM model is unavailable.")
+        tensor = tf.convert_to_tensor(input_tensor)
+        with tf.GradientTape() as tape:
+            feature_maps, probabilities = self.gradcam_model(tensor, training=False)
+            class_score = probabilities[:, class_index]
+        gradients = tape.gradient(class_score, feature_maps)
+        if gradients is None:
+            raise RuntimeError("No gradients were produced for the selected class.")
+
+        channel_weights = tf.reduce_mean(gradients, axis=(1, 2), keepdims=True)
+        heatmap = tf.nn.relu(tf.reduce_sum(channel_weights * feature_maps, axis=-1))[0]
+        heatmap = heatmap - tf.reduce_min(heatmap)
+        heatmap = heatmap / tf.maximum(tf.reduce_max(heatmap), 1e-9)
+        heatmap_image = Image.fromarray(
+            np.uint8(255 * heatmap.numpy()),
+        ).resize(original_image.size, resample=Image.Resampling.BILINEAR)
+        heatmap_array = np.asarray(heatmap_image, dtype=np.float32) / 255.0
+        red = np.clip(1.5 - np.abs(heatmap_array * 4.0 - 3.0), 0.0, 1.0)
+        green = np.clip(1.5 - np.abs(heatmap_array * 4.0 - 2.0), 0.0, 1.0)
+        blue = np.clip(1.5 - np.abs(heatmap_array * 4.0 - 1.0), 0.0, 1.0)
+        color_map = np.dstack([red, green, blue])
+        original = np.asarray(original_image, dtype=np.float32)
+        overlay = np.uint8(np.clip(0.6 * original + 0.4 * color_map * 255.0, 0, 255))
+        buffer = io.BytesIO()
+        Image.fromarray(overlay).save(buffer, format="PNG")
+        return base64.b64encode(buffer.getvalue()).decode("utf-8")

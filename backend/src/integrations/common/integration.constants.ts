@@ -25,6 +25,7 @@ export const INTEGRATION_CONSTANTS = {
   PROVIDERS: {
     OPENWEATHER: 'openweather',
     AGMARKNET: 'agmarknet',
+    DATA_GOV_IN_AGMARKNET: 'data_gov_in_agmarknet',
     MANDI_API: 'mandi_api',
     ENAM: 'enam',
     IMD: 'imd',

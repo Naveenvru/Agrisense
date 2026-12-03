@@ -110,6 +110,7 @@ export class MarketRepository {
         filter: {
           source: record.source,
           state: record.state,
+          district: record.district,
           market: record.market,
           commodity: record.commodity,
           variety: record.variety ?? null,
@@ -200,6 +201,7 @@ export class MarketRepository {
         filter: {
           source: record.source,
           state: record.state,
+          district: record.district,
           market: record.market,
           commodity: record.commodity,
           variety: record.variety ?? null,

@@ -20,11 +20,13 @@ import { RegionalHarvestService } from './regional/regional-harvest.service';
 import { HarvestMongoModule } from '../mongodb/harvest/harvest-mongo.module';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { EventBusService } from '../common/events/event-bus.service';
+import { WeatherModule } from '../weather/weather.module';
 
 @Module({
   imports: [
     HarvestMongoModule,
     SchedulerModule,
+    WeatherModule,
   ],
   controllers: [HarvestIntelligenceController],
   providers: [

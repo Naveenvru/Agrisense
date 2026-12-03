@@ -17,13 +17,17 @@ import { FarmerCropsService } from './farmer-crops.service';
 import { CreateFarmerCropDto } from './dto/create-farmer-crop.dto';
 import { UpdateFarmerCropDto } from './dto/update-farmer-crop.dto';
 import { CreateCropConditionDto } from './dto/create-crop-condition.dto';
+import { CropCycleAgronomyService } from './crop-cycle-agronomy.service';
 
 @ApiTags('Farmer Crops')
 @ApiBearerAuth()
 @Controller('farmer-crops')
 @UseGuards(JwtAuthGuard)
 export class FarmerCropsController {
-  constructor(private farmerCropsService: FarmerCropsService) {}
+  constructor(
+    private farmerCropsService: FarmerCropsService,
+    private readonly agronomyService: CropCycleAgronomyService,
+  ) {}
 
   @ApiOperation({ summary: 'Assign crop to land parcel' })
   @Post()
@@ -54,6 +58,18 @@ export class FarmerCropsController {
     return {
       data: farmerCrop,
     };
+  }
+
+  @ApiOperation({ summary: 'Get crop phenology, observed GDD, irrigation screening, and adaptive calendar suggestions' })
+  @Get(':id/agronomy')
+  async getAgronomy(@Param('id') id: string, @Req() req: any) {
+    return { data: await this.agronomyService.assess(id, req.user.id) };
+  }
+
+  @ApiOperation({ summary: 'Append previewed weather-based tasks without modifying existing calendar events' })
+  @Post(':id/calendar/adaptive')
+  async applyAdaptiveCalendar(@Param('id') id: string, @Req() req: any) {
+    return { data: await this.agronomyService.applyAdaptiveCalendar(id, req.user.id) };
   }
 
   @ApiOperation({ summary: 'List manual field condition observations for a crop cycle' })

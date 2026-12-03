@@ -76,3 +76,7 @@ MarketPriceV2Schema.index(
   { source: 1, state: 1, market: 1, commodity: 1, variety: 1, grade: 1, date: 1 },
   { unique: true, partialFilterExpression: { source: 'mandi_api' } },
 );
+MarketPriceV2Schema.index(
+  { source: 1, state: 1, district: 1, market: 1, commodity: 1, variety: 1, grade: 1, date: 1 },
+  { unique: true, partialFilterExpression: { source: 'data_gov_in_agmarknet' } },
+);

@@ -46,6 +46,18 @@ export interface LifecycleContext {
   daysRemaining: number;
   growthPercentage: number;
   lifecycleStage: LifecycleStage;
+  growingDegreeDays?: number | null;
+  gddBaseTemperatureC?: number | null;
+  gddObservedDays?: number;
+  gddExpectedDays?: number;
+  gddCoveragePercent?: number;
+  gddIsComplete?: boolean;
+  phenologyMethod?: 'crop-specific-duration' | 'catalog-duration-fallback';
+}
+
+export interface DailyTemperatureObservation {
+  date: Date;
+  meanTemperatureC: number;
 }
 
 /** Weather context snapshot for assessment engines */

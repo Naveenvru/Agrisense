@@ -24,17 +24,29 @@ export class WeatherForecast implements IWeatherForecast {
   @Prop({ required: true })
   temperature: number;
 
+  @Prop()
+  feelsLike?: number;
+
   @Prop({ required: true })
   humidity: number;
 
   @Prop({ required: true })
   rainProbability: number;
 
+  @Prop()
+  rainfall?: number;
+
   @Prop({ required: true })
   windSpeed: number;
 
   @Prop({ required: true })
   weatherCondition: string;
+
+  @Prop()
+  weatherDescription?: string;
+
+  @Prop()
+  weatherIcon?: string;
 
   @Prop({ required: true })
   source: string;

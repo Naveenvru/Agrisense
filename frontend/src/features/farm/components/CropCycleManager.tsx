@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Loader2, Plus, Sprout, ClipboardList, Check, Trash2 } from 'lucide-react';
 import { apiClient } from '@/lib/axios';
-import { FarmService, type CropConditionRecord, type FarmCropCycle } from '../services/FarmService';
+import {
+  FarmService,
+  type CropAgronomyAssessment,
+  type CropConditionRecord,
+  type FarmCropCycle,
+  type SoilSuitabilityAssessment,
+} from '../services/FarmService';
 
 interface CropCycleManagerProps {
   parcelId: string;
@@ -10,7 +16,15 @@ interface CropCycleManagerProps {
 }
 
 type CropCatalogEntry = { id: string; cropName: string; season?: string; durationDays?: number | null };
-type CropCycleDetails = { events: any[]; observations: CropConditionRecord[]; calendarError?: string };
+type CropCycleDetails = {
+  events: any[];
+  observations: CropConditionRecord[];
+  calendarError?: string;
+  agronomy?: CropAgronomyAssessment;
+  agronomyError?: string;
+  soilAssessment?: SoilSuitabilityAssessment;
+  soilError?: string;
+};
 
 const dateOnly = (value?: string | null) => value ? new Date(value).toLocaleDateString() : 'Not recorded';
 const errorText = (error: any) => error?.response?.data?.message || (error?.message === 'Network Error'
@@ -30,6 +44,9 @@ export function CropCycleManager({ parcelId, farmName, onChanged }: CropCycleMan
   const [savingConditionFor, setSavingConditionFor] = useState<string | null>(null);
   const [deletingCropId, setDeletingCropId] = useState<string | null>(null);
   const [regeneratingCalendarFor, setRegeneratingCalendarFor] = useState<string | null>(null);
+  const [agronomyLoadingFor, setAgronomyLoadingFor] = useState<string | null>(null);
+  const [soilLoadingFor, setSoilLoadingFor] = useState<string | null>(null);
+  const [adaptiveCalendarFor, setAdaptiveCalendarFor] = useState<string | null>(null);
   const [conditionFormFor, setConditionFormFor] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -184,6 +201,78 @@ export function CropCycleManager({ parcelId, farmName, onChanged }: CropCycleMan
     }
   };
 
+  const loadAgronomy = async (cycle: FarmCropCycle) => {
+    setAgronomyLoadingFor(cycle.id);
+    setDetails((current) => ({
+      ...current,
+      [cycle.id]: { ...current[cycle.id], agronomyError: undefined },
+    }));
+    try {
+      const agronomy = await FarmService.getCropAgronomy(cycle.id);
+      setDetails((current) => ({
+        ...current,
+        [cycle.id]: { ...current[cycle.id], agronomy },
+      }));
+    } catch (cause: any) {
+      setDetails((current) => ({
+        ...current,
+        [cycle.id]: { ...current[cycle.id], agronomyError: errorText(cause) },
+      }));
+    } finally {
+      setAgronomyLoadingFor(null);
+    }
+  };
+
+  const loadSoilSuitability = async (cycle: FarmCropCycle) => {
+    setSoilLoadingFor(cycle.id);
+    setDetails((current) => ({
+      ...current,
+      [cycle.id]: { ...current[cycle.id], soilError: undefined },
+    }));
+    try {
+      const soilAssessment = await FarmService.assessSoilSuitability(cycle.parcelId, cycle.cropId);
+      setDetails((current) => ({
+        ...current,
+        [cycle.id]: { ...current[cycle.id], soilAssessment },
+      }));
+    } catch (cause: any) {
+      setDetails((current) => ({
+        ...current,
+        [cycle.id]: { ...current[cycle.id], soilError: errorText(cause) },
+      }));
+    } finally {
+      setSoilLoadingFor(null);
+    }
+  };
+
+  const applyAdaptiveCalendar = async (cycle: FarmCropCycle) => {
+    setAdaptiveCalendarFor(cycle.id);
+    setError('');
+    setFeedback('');
+    try {
+      const result = await FarmService.applyAdaptiveCalendar(cycle.id);
+      const [eventsResult, agronomyResult] = await Promise.allSettled([
+        FarmService.getCropCalendar(cycle.id),
+        FarmService.getCropAgronomy(cycle.id),
+      ]);
+      setDetails((current) => ({
+        ...current,
+        [cycle.id]: {
+          ...current[cycle.id],
+          ...(eventsResult.status === 'fulfilled' ? { events: eventsResult.value } : {}),
+          ...(agronomyResult.status === 'fulfilled'
+            ? { agronomy: agronomyResult.value, agronomyError: undefined }
+            : { agronomyError: errorText(agronomyResult.reason) }),
+        },
+      }));
+      setFeedback(result.message);
+    } catch (cause: any) {
+      setError(errorText(cause));
+    } finally {
+      setAdaptiveCalendarFor(null);
+    }
+  };
+
   return <section className="space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h3 className="font-semibold text-text-primary">Crop cycles & field conditions</h3><p className="mt-1 text-xs text-text-secondary">Add each planting as a separate crop cycle for {farmName}. Previous seasons remain in this field’s history.</p></div>
@@ -207,7 +296,7 @@ export function CropCycleManager({ parcelId, farmName, onChanged }: CropCycleMan
         const cycleDetails = details[cycle.id] || { events: [], observations: [] };
         return <article key={cycle.id} className="space-y-3 rounded-xl border border-border bg-background/70 p-4">
           <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-3"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Sprout className="h-5 w-5" /></span><div><h4 className="font-semibold text-text-primary">{cycle.cropName}{cycle.variety ? ` · ${cycle.variety}` : ''}</h4><p className="mt-1 text-xs text-text-secondary">{farmName} · Planted {dateOnly(cycle.sowingDate)} · Harvest {dateOnly(cycle.expectedHarvestDate)}</p></div></div><div className="flex items-center gap-2"><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${cycle.status === 'active' ? 'bg-success/10 text-success' : 'bg-surface text-text-secondary'}`}>{cycle.status === 'active' ? 'Current crop' : cycle.status}</span><button type="button" disabled={deletingCropId === cycle.id} onClick={() => void deleteCycle(cycle)} className="inline-flex items-center gap-1.5 rounded-lg border border-error/30 px-2.5 py-1.5 text-[11px] font-semibold text-error disabled:opacity-50" title="Delete crop cycle, calendar, and conditions">{deletingCropId === cycle.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}Delete crop</button></div></div>
-          {cycle.status === 'active' && <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setConditionFormFor(conditionFormFor === cycle.id ? null : cycle.id)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary">{conditionFormFor === cycle.id ? 'Close condition form' : 'Add field condition'}</button><button type="button" disabled={regeneratingCalendarFor === cycle.id} onClick={() => void regenerateCalendar(cycle)} className="inline-flex items-center gap-2 rounded-lg border border-primary/30 px-3 py-2 text-xs font-semibold text-primary disabled:opacity-50">{regeneratingCalendarFor === cycle.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Update calendar with Gemini</button><button type="button" onClick={() => void finishCycle(cycle)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary">Mark crop harvested</button></div>}
+          {cycle.status === 'active' && <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setConditionFormFor(conditionFormFor === cycle.id ? null : cycle.id)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary">{conditionFormFor === cycle.id ? 'Close condition form' : 'Add field condition'}</button><button type="button" disabled={regeneratingCalendarFor === cycle.id} onClick={() => void regenerateCalendar(cycle)} className="inline-flex items-center gap-2 rounded-lg border border-primary/30 px-3 py-2 text-xs font-semibold text-primary disabled:opacity-50">{regeneratingCalendarFor === cycle.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Update calendar with Gemini</button><button type="button" disabled={agronomyLoadingFor === cycle.id} onClick={() => void loadAgronomy(cycle)} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary disabled:opacity-50">{agronomyLoadingFor === cycle.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Crop stage & water</button><button type="button" disabled={soilLoadingFor === cycle.id} onClick={() => void loadSoilSuitability(cycle)} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary disabled:opacity-50">{soilLoadingFor === cycle.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Soil suitability</button><button type="button" onClick={() => void finishCycle(cycle)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary">Mark crop harvested</button></div>}
 
           {conditionFormFor === cycle.id && cycle.status === 'active' && <form onSubmit={(event) => void saveCondition(event, cycle.id)} className="space-y-3 rounded-lg border border-border bg-surface/40 p-3">
             <h5 className="text-sm font-semibold text-text-primary">Manual field observation <span className="font-normal text-text-secondary">(farmer-reported; no sensors connected)</span></h5>
@@ -218,6 +307,47 @@ export function CropCycleManager({ parcelId, farmName, onChanged }: CropCycleMan
             <label className="block text-xs text-text-secondary">Additional notes<textarea rows={2} value={condition.notes} onChange={(event) => setCondition({ ...condition, notes: event.target.value })} className="mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-primary" /></label>
             <div className="flex justify-end"><button type="submit" disabled={savingConditionFor === cycle.id || !condition.label.trim()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50">{savingConditionFor === cycle.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}Save observation</button></div>
           </form>}
+
+          {(cycleDetails.agronomy || cycleDetails.agronomyError) && <section className="rounded-lg border border-border bg-surface/40 p-3">
+            <h5 className="font-semibold text-text-primary">Crop stage & irrigation screening</h5>
+            {cycleDetails.agronomyError && <p role="alert" className="mt-2 text-xs text-error">{cycleDetails.agronomyError}</p>}
+            {cycleDetails.agronomy && <>
+              <p className="mt-2 text-xs text-text-secondary">{cycleDetails.agronomy.phenology.lifecycleStage} · {cycleDetails.agronomy.phenology.growthPercentage}% · {cycleDetails.agronomy.phenology.daysRemaining} days remaining</p>
+              <p className="mt-1 text-xs text-text-secondary">{cycleDetails.agronomy.phenology.growingDegreeDays == null
+                ? 'GDD unavailable: no observed daily temperatures are stored yet.'
+                : `${cycleDetails.agronomy.phenology.growingDegreeDays} °C-days from ${cycleDetails.agronomy.phenology.gddObservedDays}/${cycleDetails.agronomy.phenology.gddExpectedDays} observed days (${cycleDetails.agronomy.phenology.gddCoveragePercent}% coverage).`}</p>
+              {cycleDetails.agronomy.forecastUnavailableReason && <p role="alert" className="mt-2 text-xs text-error">Irrigation forecast unavailable: {cycleDetails.agronomy.forecastUnavailableReason}</p>}
+              {cycleDetails.agronomy.irrigation && <>
+                <p className="mt-2 text-xs text-text-secondary">{cycleDetails.agronomy.irrigation.method} · daily results use the 5-day OpenWeather forecast.</p>
+                {cycleDetails.agronomy.irrigation.limitation && <p className="mt-1 text-xs text-text-secondary">{cycleDetails.agronomy.irrigation.limitation}</p>}
+                {cycleDetails.agronomy.irrigation.decisionLimit && <p className="mt-1 text-xs text-text-secondary">{cycleDetails.agronomy.irrigation.decisionLimit}</p>}
+                <ul className="mt-2 space-y-1 text-xs text-text-secondary">{cycleDetails.agronomy.irrigation.daily.map((day) => <li key={day.date}>{dateOnly(day.date)} · ETc {day.cropEvapotranspirationMm} mm · rain {day.forecastRainfallMm} mm · estimated deficit {day.forecastWaterDeficitMm} mm · {day.action === 'check-soil-moisture' ? 'check soil moisture' : 'no deficit indicated'}</li>)}</ul>
+              </>}
+              {cycleDetails.agronomy.adaptiveCalendar.suggestions.length > 0 && <div className="mt-3 border-t border-border pt-3">
+                <p className="text-xs font-semibold text-text-primary">Adaptive calendar suggestions</p>
+                <ul className="mt-2 space-y-2 text-xs text-text-secondary">{cycleDetails.agronomy.adaptiveCalendar.suggestions.map((suggestion) => <li key={`${suggestion.eventDate}-${suggestion.taskName}`}><b>{dateOnly(suggestion.eventDate)} · {suggestion.taskName}</b><br />{suggestion.taskDescription}</li>)}</ul>
+                <button type="button" disabled={adaptiveCalendarFor === cycle.id} onClick={() => void applyAdaptiveCalendar(cycle)} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50">{adaptiveCalendarFor === cycle.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Add new reminders to calendar</button>
+              </div>}
+            </>}
+          </section>}
+          {(cycleDetails.soilAssessment || cycleDetails.soilError) && <section className="rounded-lg border border-border bg-surface/40 p-3">
+            <h5 className="font-semibold text-text-primary">SoilGrids crop suitability</h5>
+            {cycleDetails.soilError && <p role="alert" className="mt-2 text-xs text-error">{cycleDetails.soilError}</p>}
+            {cycleDetails.soilAssessment && <>
+              <p className="mt-2 text-xs text-text-secondary">{cycleDetails.soilAssessment.soil.source} · {cycleDetails.soilAssessment.soil.depth}</p>
+              <p className="mt-1 text-xs text-text-secondary">
+                pH {cycleDetails.soilAssessment.soil.properties.pH ?? 'unavailable'} ·
+                sand {cycleDetails.soilAssessment.soil.properties.sandPercent ?? 'unavailable'}% ·
+                silt {cycleDetails.soilAssessment.soil.properties.siltPercent ?? 'unavailable'}% ·
+                clay {cycleDetails.soilAssessment.soil.properties.clayPercent ?? 'unavailable'}% ·
+                organic carbon {cycleDetails.soilAssessment.soil.properties.organicCarbonGPerKg ?? 'unavailable'} g/kg ·
+                nitrogen {cycleDetails.soilAssessment.soil.properties.nitrogenGPerKg ?? 'unavailable'} g/kg ·
+                bulk density {cycleDetails.soilAssessment.soil.properties.bulkDensityGPerCm3 ?? 'unavailable'} g/cm³
+              </p>
+              <p className="mt-2 text-sm font-semibold text-text-primary">{cycleDetails.soilAssessment.suitability.status}{cycleDetails.soilAssessment.suitability.score != null ? ` · ${cycleDetails.soilAssessment.suitability.score}/100` : ''}</p>
+              <p className="mt-1 text-xs text-text-secondary">{cycleDetails.soilAssessment.suitability.explanation}</p>
+            </>}
+          </section>}
 
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-lg bg-surface/40 p-3"><h5 className="mb-2 flex items-center gap-2 text-xs font-semibold text-text-primary"><CalendarDays className="h-4 w-4 text-primary" />Crop calendar · {cycleDetails.events.length} tasks</h5>{cycleDetails.calendarError && <p role="alert" className="mb-2 rounded border border-error/30 bg-error/10 p-2 text-xs text-error">Could not load calendar: {cycleDetails.calendarError}</p>}{cycleDetails.events.length ? <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">{cycleDetails.events.map((item) => <li key={item.id} className="border-b border-border/60 pb-2 text-xs last:border-0"><span className="font-medium text-text-primary">{dateOnly(item.eventDate)} · {item.taskName}</span><span className="ml-2 rounded bg-surface px-1.5 py-0.5 text-[10px] text-text-secondary">{item.sourceConditionId ? 'Field condition' : item.generatedByAi ? 'Gemini' : 'Template'}</span><span className="mt-1 block text-text-secondary">{item.taskDescription || 'No description provided.'}</span></li>)}</ul> : <div><p className="text-xs text-text-secondary">{cycleDetails.calendarError ? 'Calendar tasks could not be loaded. Use the update button to retry.' : cycle.status === 'active' ? 'No tasks have been generated yet. Use “Update calendar with Gemini” to create a schedule or load verified crop templates.' : 'No saved calendar tasks for this cycle.'}</p></div>}</div>

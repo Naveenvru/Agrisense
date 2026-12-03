@@ -8,7 +8,6 @@ import { DataSource } from 'typeorm';
 import { WeatherMongoService } from '../mongodb/weather/weather-mongo.service';
 import { WeatherApiService } from './weather-api.service';
 import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
-import { GeminiService } from '../gemini/gemini.service';
 import {
   CurrentWeatherResponse,
   ForecastResponse,
@@ -29,7 +28,6 @@ export class WeatherService {
     private readonly weatherMongoService: WeatherMongoService,
     private readonly weatherApiService: WeatherApiService,
     private readonly acquisitionLock: AcquisitionLockService,
-    private readonly geminiService: GeminiService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -47,7 +45,10 @@ export class WeatherService {
     // 1. Check MongoDB cache
     const cached = await this.weatherMongoService.getLatestWeather(locationId);
 
-    if (cached && this.isCacheValid(cached.timestamp, CURRENT_WEATHER_TTL_MINUTES)) {
+    if (
+      cached?.source === 'openweather'
+      && this.isCacheValid(cached.timestamp, CURRENT_WEATHER_TTL_MINUTES)
+    ) {
       this.logger.log(`Cache HIT for current weather | locationId=${locationId}`);
       return {
         locationId,
@@ -77,12 +78,11 @@ export class WeatherService {
     this.logger.log(`Cache MISS for current weather | locationId=${locationId}. Calling OpenWeather API...`);
     const weatherData = await this.acquisitionLock.run(`weather:${locationId}:current`, async () => {
       const current = await this.weatherMongoService.getLatestWeather(locationId);
-      if (current && this.isCacheValid(current.timestamp, CURRENT_WEATHER_TTL_MINUTES)) return current;
-      const fresh = await this.fetchCurrentWeatherWithFallback(
-        latitude,
-        longitude,
-        locationId,
-      );
+      if (
+        current?.source === 'openweather'
+        && this.isCacheValid(current.timestamp, CURRENT_WEATHER_TTL_MINUTES)
+      ) return current;
+      const fresh = await this.weatherApiService.fetchCurrentWeather(latitude, longitude);
       return this.weatherMongoService.saveWeather({ ...fresh, locationId, weatherType: 'current' } as any);
     });
 
@@ -107,7 +107,7 @@ export class WeatherService {
       weatherDescription: (weatherData as any).weatherDescription ?? weatherData.weatherCondition,
       weatherIcon: (weatherData as any).weatherIcon ?? '',
       visibility: (weatherData as any).visibility ?? 0,
-      source: weatherData.source === 'gemini-grounded' ? 'gemini-grounded' : 'openweather',
+      source: weatherData.source === 'openweather' ? 'openweather' : 'cache',
       sourceUrl: (weatherData as any).sourceUrl,
     };
   }
@@ -128,7 +128,10 @@ export class WeatherService {
     const now = new Date();
     const cachedForecasts = await this.weatherMongoService.getForecast(locationId, now);
 
-    if (cachedForecasts.length > 0 && this.isForecastCacheValid((cachedForecasts[0] as any)['createdAt'] ?? now, FORECAST_TTL_HOURS)) {
+    if (
+      cachedForecasts.length > 0
+      && this.isForecastCacheValid((cachedForecasts[0] as any)['createdAt'] ?? now, FORECAST_TTL_HOURS)
+    ) {
       this.logger.log(`Cache HIT for forecast | locationId=${locationId}`);
       return {
         locationId,
@@ -139,13 +142,14 @@ export class WeatherService {
         forecasts: cachedForecasts.map((f) => ({
           forecastDate: f.forecastDate,
           temperature: f.temperature,
-          feelsLike: (f as any).feelsLike ?? f.temperature,
+          feelsLike: f.feelsLike ?? f.temperature,
           humidity: f.humidity,
           rainProbability: f.rainProbability,
+          rainfall: f.rainfall ?? 0,
           windSpeed: f.windSpeed,
           weatherCondition: f.weatherCondition,
-          weatherDescription: (f as any).weatherDescription ?? f.weatherCondition,
-          weatherIcon: (f as any).weatherIcon ?? '',
+          weatherDescription: f.weatherDescription ?? f.weatherCondition,
+          weatherIcon: f.weatherIcon ?? '',
         })),
       };
     }
@@ -170,13 +174,14 @@ export class WeatherService {
       forecasts: forecastData.map((f) => ({
         forecastDate: f.forecastDate,
         temperature: f.temperature,
-        feelsLike: (f as any).feelsLike ?? f.temperature,
+        feelsLike: f.feelsLike ?? f.temperature,
         humidity: f.humidity,
         rainProbability: f.rainProbability,
+        rainfall: f.rainfall ?? 0,
         windSpeed: f.windSpeed,
         weatherCondition: f.weatherCondition,
-        weatherDescription: (f as any).weatherDescription ?? f.weatherCondition,
-        weatherIcon: (f as any).weatherIcon ?? '',
+        weatherDescription: f.weatherDescription ?? f.weatherCondition,
+        weatherIcon: f.weatherIcon ?? '',
       })),
     };
   }
@@ -232,14 +237,21 @@ export class WeatherService {
     const region = rows[0];
     const locationId = `region:${region.regionId}`;
     const cached = await this.weatherMongoService.getLatestWeather(locationId);
-    const stale = !cached || !this.isCacheValid(cached.timestamp, CURRENT_WEATHER_TTL_MINUTES);
+    const stale = cached?.source !== 'openweather'
+      || !this.isCacheValid(cached.timestamp, CURRENT_WEATHER_TTL_MINUTES);
     if (!stale) return this.toRegionalResponse(cached, region, false);
 
     try {
       const saved = await this.acquisitionLock.run(`weather:${locationId}:current`, async () => {
         const current = await this.weatherMongoService.getLatestWeather(locationId);
-        if (current && this.isCacheValid(current.timestamp, CURRENT_WEATHER_TTL_MINUTES)) return current;
-        const weather = await this.fetchRegionalWeatherWithFallback(region);
+        if (
+          current?.source === 'openweather'
+          && this.isCacheValid(current.timestamp, CURRENT_WEATHER_TTL_MINUTES)
+        ) return current;
+        const weather = await this.weatherApiService.fetchCurrentWeather(
+          Number(region.latitude),
+          Number(region.longitude),
+        );
         return this.weatherMongoService.saveWeather({
         ...weather,
         locationId,
@@ -254,7 +266,7 @@ export class WeatherService {
       });
       return this.toRegionalResponse(saved, region, false);
     } catch (error) {
-      if (cached) return this.toRegionalResponse(cached, region, true);
+      if (cached?.source === 'openweather') return this.toRegionalResponse(cached, region, true);
       throw error;
     }
   }
@@ -278,104 +290,10 @@ export class WeatherService {
       weatherDescription: weather.weatherDescription ?? weather.weatherCondition,
       weatherIcon: weather.weatherIcon ?? '',
       visibility: weather.visibility ?? 0,
-      source: weather.source === 'cache'
-        ? 'cache'
-        : weather.source === 'gemini-grounded'
-          ? 'gemini-grounded'
-          : 'openweather',
+      source: stale ? 'cache' : weather.source === 'openweather' ? 'openweather' : 'cache',
       sourceUrl: weather.sourceUrl,
       cachedAt: weather.fetchedAt ?? weather.timestamp,
       stale,
-    };
-  }
-
-  private async fetchCurrentWeatherWithFallback(
-    latitude: number,
-    longitude: number,
-    locationId: string,
-  ): Promise<any> {
-    if (process.env.WEATHER_ACQUISITION_PROVIDER === 'openweather') {
-      return this.weatherApiService.fetchCurrentWeather(latitude, longitude);
-    }
-    try {
-      const result = await this.geminiService.searchLiveData({
-        kind: 'weather',
-        region: { geographicId: locationId, latitude: String(latitude), longitude: String(longitude) },
-      });
-      const grounded = this.mapGroundedWeather(result?.records?.[0], latitude, longitude, locationId);
-      if (grounded) return grounded;
-      throw new Error('Grounded weather response contained no valid record');
-    } catch (error: any) {
-      this.logger.warn(`Grounded weather acquisition unavailable; using OpenWeather fallback: ${error?.message || error}`);
-      return this.weatherApiService.fetchCurrentWeather(latitude, longitude);
-    }
-  }
-
-  private async fetchRegionalWeatherWithFallback(region: any): Promise<any> {
-    const locationId = `region:${region.regionId}`;
-    if (process.env.WEATHER_ACQUISITION_PROVIDER === 'openweather') {
-      return this.weatherApiService.fetchCurrentWeather(Number(region.latitude), Number(region.longitude));
-    }
-    try {
-      const result = await this.geminiService.searchLiveData({
-        kind: 'weather',
-        region: {
-          geographicId: region.regionId,
-          geographicResolutionLevel: region.level,
-          state: region.state,
-          district: region.district,
-        },
-      });
-      const grounded = this.mapGroundedWeather(
-        result?.records?.[0],
-        Number(region.latitude),
-        Number(region.longitude),
-        locationId,
-      );
-      if (grounded) return grounded;
-      throw new Error('Grounded regional weather response contained no valid record');
-    } catch (error: any) {
-      this.logger.warn(`Grounded regional weather unavailable; using OpenWeather fallback: ${error?.message || error}`);
-      return this.weatherApiService.fetchCurrentWeather(Number(region.latitude), Number(region.longitude));
-    }
-  }
-
-  private mapGroundedWeather(
-    record: any,
-    latitude: number,
-    longitude: number,
-    locationId: string,
-  ): any | null {
-    if (!record?.sourceUrl || !record?.observedAt) return null;
-    const timestamp = new Date(record.observedAt);
-    const temperature = Number(record.temperature);
-    const humidity = Number(record.humidity);
-    if (
-      Number.isNaN(timestamp.getTime())
-      || !Number.isFinite(temperature)
-      || !Number.isFinite(humidity)
-    ) return null;
-    return {
-      locationId,
-      district: String(record.district || ''),
-      state: String(record.state || ''),
-      country: String(record.country || 'IN'),
-      latitude,
-      longitude,
-      timestamp,
-      temperature,
-      feelsLike: Number(record.feelsLike ?? temperature),
-      humidity,
-      rainfall: Number(record.rainfall ?? 0),
-      windSpeed: Number(record.windSpeed ?? 0),
-      pressure: Number(record.pressure ?? 0),
-      weatherCondition: String(record.condition || record.weatherCondition || 'Unknown'),
-      weatherDescription: String(record.description || record.condition || 'Unknown'),
-      weatherIcon: String(record.weatherIcon || ''),
-      visibility: Number(record.visibility ?? 0),
-      source: 'gemini-grounded',
-      sourceUrl: String(record.sourceUrl),
-      fetchedAt: new Date(),
     };
   }
 

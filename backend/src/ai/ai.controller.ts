@@ -57,11 +57,11 @@ export class AiController {
 
   @Post('disease/detect')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Run PyTorch foliar symptom classification and Grad-CAM on uploaded leaf' })
-  async detectDisease(@Req() req: any, @Body() body: { imageBase64: string }) {
+  @ApiOperation({ summary: 'Run EfficientNet-B4 foliar symptom classification and Grad-CAM on uploaded leaf' })
+  async detectDisease(@Req() req: any, @Body() body: { imageBase64: string; cropName?: string }) {
     const settings = await this.settings.findOne({ where: { userId: req.user.id } });
     if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
-    const data = await this.aiMlClient.predictDisease(body.imageBase64);
+    const data = await this.aiMlClient.predictDisease(body.imageBase64, body.cropName);
     return { success: true, data };
   }
 

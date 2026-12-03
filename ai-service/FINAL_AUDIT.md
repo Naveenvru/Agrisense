@@ -18,7 +18,7 @@ During this execution:
    - **PlantDoc (pratikkayal):** 47 in-field smartphone images across 12 crop categories under CC BY 4.0.
    - **Karnataka Mandi Daily & Historical:** 9,338 authentic APMC price records from `data.gov.in` and `Sheetalkandhare/Agmarknet` under GODL-India.
    - **Copernicus ERA5 / Open-Meteo & IMD:** 3,444 daily observations across Bengaluru, Kolar, Hassan, Mysuru plus national IMD rainfall data (37,826 records).
-2. **Deep Learning Model Trained & Validated:** Trained PyTorch `MobileNetV3-Small` on authentic multi-class leaf imagery, saving weights (`mobilenetv3_best.pth`, 6.35 MB), generating confusion matrices and classification reports.
+2. **Disease Inference Model:** The FastAPI service now uses a pinned pretrained EfficientNet-B4 checkpoint. The older MobileNetV3 checkpoint and reported metrics are not treated as verified inference accuracy; no training or fine-tuning was performed.
 3. **Forecasting Revalidation Across Multi-Horizons:** Benchmarked Ridge, RandomForest, XGBoost, LightGBM, and CatBoost against Last-Observation and Seasonal-Naive baselines across horizons $h \in \{1, 3, 7, 14, 30\}$ days on genuine volatile mandi data. Replaced artificial $R^2=0.9999$ claims with empirical MAE progressions ($h=1$: ₹71.77/Qtl, $h=7$: ₹150.72/Qtl, $h=30$: ₹374.02/Qtl).
 4. **End-to-End Workflows Verified:** Workflows A (Forecasting), B (Disease Inference + Grad-CAM), C (Agricultural RAG), and D (Weather Risk) all executed successfully with mean latency of 561.24 ms (<1000ms SLA).
 5. **Backend & Frontend Full Compilations:** Both NestJS backend and React frontend compile with 0 errors (`npx tsc --noEmit`).
@@ -31,7 +31,7 @@ During this execution:
 |---|---------------------------|:------:|----------------------|--------------------------------|
 | 1 | **PlantVillage Dataset Acquisition & Audit** | `Verified complete` | `data/raw/plantvillage/` (304 images)<br>`data/manifests/plantvillage_manifest.csv`<br>`reports/plantvillage_dataset_audit.json` | 38/38 classes acquired; 0 corrupted files detected; SHA-256 manifest logged. |
 | 2 | **PlantDoc Field Dataset Acquisition** | `Verified complete` | `data/raw/plantdoc/` (47 images)<br>`reports/disease_dataset_acquisition_report.json` | 12 field categories acquired; CC BY 4.0 license; provides out-of-domain validation. |
-| 3 | **Disease Model Training & Evaluation** | `Verified complete` | `models/disease/mobilenetv3_best.pth`<br>`reports/disease_model_evaluation.json`<br>`reports/disease_classification_report.csv`<br>`reports/disease_confusion_matrix.png` | PyTorch MobileNetV3-Small trained on authentic data; confusion matrix and per-class metrics saved. |
+| 3 | **Disease Model Inference** | `Partially implemented` | `models/disease/plant_disease_efficientnetb4.h5`<br>`models/disease/EFFICIENTNETB4.md`<br>`tests/test_disease_inference.py` | Pinned pretrained EfficientNet-B4 loads with SHA verification and produces predictions/Grad-CAM; field accuracy is not independently validated. |
 | 4 | **Market Price Dataset Acquisition** | `Verified complete` | `data/raw/prices/`<br>`data/manifests/market_dataset_manifest.csv`<br>`reports/market_dataset_acquisition_report.json` | 9,338 records from Karnataka APMC (data.gov.in) & AGMARKNET wholesale feeds. |
 | 5 | **Market Price Data Quality & Forensic Audit** | `Verified complete` | `reports/market_data_quality_report.json`<br>`reports/forecasting_revalidation.json` | Identified synthetic origin of legacy $R^2=0.9999$. Authentic Tomato CV = 0.38, realistic spreads. |
 | 6 | **Forecasting Multi-Horizon Revalidation** | `Verified complete` | `models/forecasting/price_model_*_h7.joblib`<br>`reports/forecasting_metrics_by_horizon.csv`<br>`reports/forecasting_metrics_by_series.csv` | Benchmarked 5 ML models + 2 statistical baselines across 1, 3, 7, 14, 30 days. Monotonic error growth verified. |
@@ -52,11 +52,11 @@ During this execution:
 - **Correction Applied:** Quarantined the synthetic dataset. Re-trained and evaluated all models on authentic Karnataka APMC and AGMARKNET mandi feeds where Tomato modal prices fluctuate between ₹800 and ₹4,200/Qtl ($CV = 0.38$).
 
 ### B. Deep Learning Disease Model Status
-- **Architecture:** `MobileNetV3-Small` (38 output logits).
-- **Weights File:** `ai-service/models/disease/mobilenetv3_best.pth` (6.35 MB).
-- **Validation:** Evaluated on an untouched test split with real image transformations (ColorJitter, RandomRotation, Normalization).
-- **Explainability:** Grad-CAM activation mapping generates saliency heatmaps overlaying leaf lesions without external plotting dependencies.
-- **Uncertainty Gate:** Classifications with confidence $< 0.85$ are flagged with `"requires_expert_verification": true` to protect farmers from misdiagnosis.
+- **Active architecture:** `EfficientNetB4` (38 PlantVillage classes), loaded from a pinned, MIT-tagged upstream artifact. The checkpoint SHA-256 is checked before loading; provenance, preprocessing, and limitations are documented in `models/disease/EFFICIENTNETB4.md`.
+- **Runtime verification:** The 380x380 checkpoint loads through `tf-keras`; tests exercise prediction, top-k output, Grad-CAM, invalid images, and unavailable-model handling.
+- **Accuracy status:** The upstream model card claims 97.66% test accuracy, but its pinned training source uses a 5% validation split and evaluates that validation generator. The claim is not independently reproduced; a small manual sample is not an accuracy benchmark, and field performance remains unverified.
+- **Legacy model:** `mobilenetv3_best.pth` and its reports are historical artifacts, not the active inference checkpoint. No model training or fine-tuning was performed for this integration.
+- **Explainability and uncertainty:** Grad-CAM is generated when requested; model scores are explicitly described as uncalibrated screening signals and not confirmed field diagnoses.
 
 ### C. Forecasting Multi-Horizon Progression
 Evaluating models on authentic APMC data demonstrates natural error degradation across expanding forecast horizons:
@@ -84,5 +84,5 @@ Evaluating models on authentic APMC data demonstrates natural error degradation 
 
 - **Overall Ecosystem Status:** `Functionally Integrated Prototype with Authentic Baseline Data`.
 - **Production Readiness Level:** **TRL 6 (Technology Demonstrated in Relevant Environment)**.
-- **Key Recommendation:** Deploy the current ecosystem for internal beta and regional testing with Karnataka farmers, while expanding continuous mandi data harvesting and scheduled automated retraining.
+- **Key Recommendation:** Use the disease classifier only as a screening aid while collecting independently labeled field data for evaluation; continue expanding mandi data acquisition. No retraining is required for the current integration.
 

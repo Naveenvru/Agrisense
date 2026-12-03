@@ -29,6 +29,13 @@ export class HarvestIntelligenceDocument extends Document {
   @Prop() daysRemaining: number;
   @Prop() growthPercentage: number;
   @Prop() lifecycleStage: string;
+  @Prop() growingDegreeDays?: number;
+  @Prop() gddBaseTemperatureC?: number;
+  @Prop() gddObservedDays?: number;
+  @Prop() gddExpectedDays?: number;
+  @Prop() gddCoveragePercent?: number;
+  @Prop() gddIsComplete?: boolean;
+  @Prop() phenologyMethod?: string;
 
   // Readiness
   @Prop() readinessScore: number;

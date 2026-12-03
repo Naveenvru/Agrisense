@@ -68,9 +68,15 @@ export function RegionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     const selection = savedSelection();
     try {
-      await resolve(selection);
+      const hasExplicit = Boolean(selection.state || selection.district || selection.taluk || selection.village);
+      await resolve(hasExplicit ? selection : {});
     } catch {
-      setError('Select a supported region or choose “Use my device location” to continue.');
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        await resolve({});
+      } catch {
+        setError('Select a supported region or choose “Use my device location” to continue.');
+      }
     }
   }, [resolve]);
 
@@ -83,8 +89,13 @@ export function RegionProvider({ children }: { children: ReactNode }) {
       taluk: selection.talukName || '',
       village: selection.villageName || '',
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(params));
-    await resolve(params);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(params));
+      await resolve(params);
+    } catch (err) {
+      // If explicit resolution failed, keep current region or registered farm without throwing to callers
+      console.warn('Explicit region resolution fallback:', err);
+    }
   }, [resolve]);
 
   const requestDeviceRegion = useCallback(async () => {

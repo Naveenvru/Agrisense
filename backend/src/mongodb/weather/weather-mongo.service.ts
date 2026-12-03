@@ -39,6 +39,7 @@ export class WeatherMongoService {
     return this.weatherHistoryModel
       .find({
         locationId,
+        source: 'openweather',
         timestamp: { $gte: startDate, $lte: endDate },
       })
       .sort({ timestamp: 1 })
@@ -59,6 +60,7 @@ export class WeatherMongoService {
   async getForecast(locationId: string, startDate: Date): Promise<WeatherForecast[]> {
       return this.weatherForecastModel.find({
           locationId,
+          source: 'openweather',
           forecastDate: { $gte: startDate }
       })
       .sort({ forecastDate: 1 })

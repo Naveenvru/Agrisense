@@ -9,11 +9,11 @@ const dateString = (date: Date) => date.toISOString().slice(0, 10);
 
 export function MarketPage() {
   const today = new Date();
-  const thirtyDaysAgo = new Date(today);
-  thirtyDaysAgo.setDate(today.getDate() - 30);
+  const ninetyDaysAgo = new Date(today);
+  ninetyDaysAgo.setDate(today.getDate() - 90);
   const [form, setForm] = useState<MarketQuery>({
     commodity: '',
-    startDate: dateString(thirtyDaysAgo), endDate: dateString(today), limit: 200,
+    startDate: dateString(ninetyDaysAgo), endDate: dateString(today), limit: 200,
   });
   const [records, setRecords] = useState<MarketPriceRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -41,12 +41,16 @@ export function MarketPage() {
       const updated = { ...form, state: region.stateName || '', district: region.districtName || '' };
       setForm(updated);
       fetchPrices(updated);
+    } else if (!regionLoading) {
+      fetchPrices(form);
     }
-  }, [region]);
+  }, [region, regionLoading]);
 
   const runQuery = async (event?: FormEvent) => {
     event?.preventDefault();
-    await setExplicitRegion({ stateName: form.state, districtName: form.district });
+    if (form.state || form.district) {
+      void setExplicitRegion({ stateName: form.state, districtName: form.district });
+    }
     fetchPrices(form);
   };
 

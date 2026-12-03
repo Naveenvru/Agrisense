@@ -8,7 +8,7 @@ export interface CurrentObservation {
 }
 export interface ForecastObservation {
   forecastDate: string; temperature: number; feelsLike: number; humidity: number; rainProbability: number;
-  windSpeed: number; weatherCondition: string; weatherDescription: string;
+  rainfall: number; windSpeed: number; weatherCondition: string; weatherDescription: string; weatherIcon: string;
 }
 export interface HistoricalObservation {
   timestamp: string; temperature: number; humidity: number; rainfall: number; windSpeed: number;

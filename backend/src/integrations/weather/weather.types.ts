@@ -57,7 +57,7 @@ export interface OWForecastItem {
   rain?: { '3h'?: number };
   clouds: { all: number };
   /** Probability of precipitation (0–1) */
-  pop: number;
+  pop?: number;
   dt_txt: string;
 }
 

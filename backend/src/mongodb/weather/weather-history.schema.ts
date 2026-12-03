@@ -45,6 +45,9 @@ export class WeatherHistory implements IWeatherHistory {
   @Prop({ required: true })
   temperature: number;
 
+  @Prop()
+  feelsLike?: number;
+
   @Prop({ required: true })
   humidity: number;
 
@@ -59,6 +62,15 @@ export class WeatherHistory implements IWeatherHistory {
 
   @Prop({ required: true })
   weatherCondition: string;
+
+  @Prop()
+  weatherDescription?: string;
+
+  @Prop()
+  weatherIcon?: string;
+
+  @Prop()
+  visibility?: number;
 
   @Prop({ required: true })
   source: string;

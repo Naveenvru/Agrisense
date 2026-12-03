@@ -36,11 +36,15 @@ export class WeatherMapper {
       longitude,
       timestamp: new Date(raw.dt * 1000),
       temperature: raw.main.temp,
+      feelsLike: raw.main.feels_like,
       humidity: raw.main.humidity,
       rainfall: raw.rain?.['1h'] ?? raw.rain?.['3h'] ?? 0,
       windSpeed: raw.wind.speed,
       pressure: raw.main.pressure,
       weatherCondition: raw.weather[0]?.main || 'Unknown',
+      weatherDescription: raw.weather[0]?.description || 'Unknown',
+      weatherIcon: raw.weather[0]?.icon || '',
+      visibility: raw.visibility,
       source: INTEGRATION_CONSTANTS.PROVIDERS.OPENWEATHER,
     };
   }
@@ -59,10 +63,14 @@ export class WeatherMapper {
       locationId,
       forecastDate: new Date(item.dt * 1000),
       temperature: item.main.temp,
+      feelsLike: item.main.feels_like,
       humidity: item.main.humidity,
       rainProbability: Math.round((item.pop ?? 0) * 100),
+      rainfall: item.rain?.['3h'] ?? 0,
       windSpeed: item.wind.speed,
       weatherCondition: item.weather[0]?.main || 'Unknown',
+      weatherDescription: item.weather[0]?.description || 'Unknown',
+      weatherIcon: item.weather[0]?.icon || '',
       source: INTEGRATION_CONSTANTS.PROVIDERS.OPENWEATHER,
     }));
   }

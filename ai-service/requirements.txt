@@ -22,8 +22,10 @@ lightgbm>=4.1.0
 catboost>=1.2.0
 statsmodels>=0.14.0
 
-# --- Deep Learning (CPU-first; GPU auto-detected at runtime) ---
+# --- Deep Learning ---
 # torch and torchvision installed separately to pick CPU/GPU wheel
+tensorflow>=2.20,<2.21
+tf-keras>=2.20,<2.21
 # timm>=0.9.0  — optional, install manually: pip install timm
 
 # --- Image Processing ---

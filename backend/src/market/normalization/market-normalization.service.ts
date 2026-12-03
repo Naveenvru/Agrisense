@@ -217,6 +217,7 @@ export class MarketNormalizationService {
       modalPrice: this.normalizePrice(raw.modalPrice),
       unit: this.normalizeUnit(raw.unit),
       source: raw.source ?? INTEGRATION_CONSTANTS.PROVIDERS.AGMARKNET,
+      sourceUrl: raw.sourceUrl,
       retrievedAt: raw.providerFetchedAt ?? raw.collectedAt,
       normalizedAt,
       qualityScore: 100, // updated by quality service

@@ -44,6 +44,7 @@ models/stage*/
 *.arrow
 *.h5
 *.safetensors
+!models/disease/plant_disease_efficientnetb4.h5
 
 # Testing & Coverage
 .pytest_cache/

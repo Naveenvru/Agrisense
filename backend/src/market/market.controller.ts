@@ -10,7 +10,7 @@ import {
   Logger,
   Req,
   BadRequestException,
-  NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -173,13 +173,16 @@ export class MarketController {
   @Get('forecast')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Get multi-horizon AI price forecast for commodity and market',
-    description: 'Retrieves multi-horizon AI price forecast from the FastAPI microservice.',
+    summary: 'Get an exact-date market price model estimate',
+    description:
+      'Uses an exact-calendar-day LightGBM artifact only when its registry metrics are usable. ' +
+      'Requires at least 31 recent observations from one market series; otherwise the forecast is unavailable.',
   })
   @ApiQuery({ name: 'commodity', required: true, example: 'Tomato' })
   @ApiQuery({ name: 'market', required: false, example: 'Bengaluru' })
   @ApiQuery({ name: 'state', required: false, example: 'Karnataka' })
   @ApiQuery({ name: 'horizonDays', required: false, example: 7 })
+  @ApiResponse({ status: 503, description: 'Recent verified history or a validated model is unavailable.' })
   async getForecast(
     @Query('commodity') commodity: string,
     @Query('market') market?: string,
@@ -190,14 +193,34 @@ export class MarketController {
     if (!market) throw new BadRequestException('A market must be selected for a price forecast.');
     const resolvedState = state || (req ? (await this.geoBoundary.resolveForUser(req.user.id)).stateName : undefined);
     if (!resolvedState) throw new BadRequestException('A supported region must be selected for a price forecast.');
-    const latest = await this.marketService.getLatestPrice(commodity, market);
-    if (!latest) throw new NotFoundException('No recorded market price is available for this forecast.');
+    const requestedHorizon = horizonDays === undefined ? 7 : Number(horizonDays);
+    if (![1, 7, 14, 30].includes(requestedHorizon)) {
+      throw new BadRequestException('Forecast horizon must be one of 1, 7, 14, or 30 calendar days.');
+    }
+    const history = await this.marketService.getForecastPriceHistoryForUser(req.user.id, {
+      commodity,
+      market,
+      state: resolvedState,
+    });
+    if (history.length < 31) {
+      throw new ServiceUnavailableException(
+        'A forecast requires at least 31 recent, verified observations from one market series.',
+      );
+    }
+    const priceUnit = history[history.length - 1].unit;
+    if (!['quintal', 'quintals'].includes(priceUnit.trim().toLowerCase())) {
+      throw new ServiceUnavailableException('The registered forecast model requires market prices in INR per Quintal.');
+    }
     return this.aiMlClient.getForecast({
       commodity,
       market,
       state: resolvedState,
-      currentModalPrice: latest.modalPrice,
-      horizonDays: horizonDays ? Number(horizonDays) : 7,
+      priceUnit,
+      horizonDays: requestedHorizon,
+      history: history.map((record) => ({
+        date: new Date(record.date).toISOString().slice(0, 10),
+        modalPrice: record.modalPrice,
+      })),
     });
   }
 

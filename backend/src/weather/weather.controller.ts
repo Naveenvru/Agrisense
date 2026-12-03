@@ -120,6 +120,7 @@ export class WeatherController {
             feelsLike: 26.5,
             humidity: 72,
             rainProbability: 40,
+            rainfall: 4.5,
             windSpeed: 2.8,
             weatherCondition: 'Rain',
             weatherDescription: 'light rain',
