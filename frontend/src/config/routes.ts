@@ -8,6 +8,7 @@ export const ROUTES = {
   MARKET: '/market',
   MARKETPLACE: '/marketplace',
   CALENDAR: '/calendar',
+  RECOMMENDATIONS: '/recommendations',
   AI: '/ai',
   DISEASE: '/disease',
   REPORTS: '/reports',

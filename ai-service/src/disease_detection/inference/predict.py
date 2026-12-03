@@ -1,16 +1,20 @@
 """EfficientNet-B4 inference and Grad-CAM for PlantVillage disease classes."""
 
+from __future__ import annotations
+
 import base64
 import hashlib
 import io
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
 import numpy as np
-import tensorflow as tf
-import tf_keras as keras
 from PIL import Image
+
+if TYPE_CHECKING:
+    import tensorflow as tf
+    import tf_keras as keras
 
 from src.disease_detection.datasets.plantvillage_loader import (
     CLASS_NAMES_LIST,
@@ -45,12 +49,20 @@ class DiseasePredictor:
             base_dir / "models" / "disease" / "plant_disease_efficientnetb4.h5"
         )
         self.model_version = f"{MODEL_REPOSITORY}@{MODEL_REVISION}"
-        self.model: Optional[keras.Model] = None
-        self.gradcam_model: Optional[keras.Model] = None
+        self.model = None
+        self.gradcam_model = None
         self.model_loaded = False
         self.load_error: Optional[str] = None
+        self._tf: Any = None
+        self._keras: Any = None
 
         try:
+            import tensorflow as tf
+            import tf_keras as keras
+
+            self._tf = tf
+            self._keras = keras
+
             if not self.model_path.is_file():
                 raise FileNotFoundError("The configured EfficientNet-B4 checkpoint is missing.")
             actual_hash = self._sha256(self.model_path)
@@ -113,9 +125,10 @@ class DiseasePredictor:
 
     def get_model_info(self) -> Dict[str, Any]:
         checkpoint_size = self.model_path.stat().st_size if self.model_path.is_file() else None
+        tf_version = getattr(self._tf, "__version__", "not installed") if self._tf is not None else "not installed"
         return {
             "architecture": MODEL_ARCHITECTURE,
-            "framework": f"TensorFlow {tf.__version__} / tf-keras",
+            "framework": f"TensorFlow {tf_version} / tf-keras",
             "input_resolution": f"{MODEL_INPUT_SIZE}x{MODEL_INPUT_SIZE} RGB",
             "input_preprocessing": (
                 "PIL RGB resize to 380x380 with nearest-neighbor interpolation; "
@@ -155,7 +168,9 @@ class DiseasePredictor:
             resample=Image.Resampling.NEAREST,
         )
         input_tensor = np.asarray(resized, dtype=np.float32)[np.newaxis, ...]
-        with tf.device("/CPU:0"):
+        if self._tf is None:
+            raise RuntimeError("TensorFlow is not installed.")
+        with self._tf.device("/CPU:0"):
             probabilities = np.asarray(
                 self.model(input_tensor, training=False)[0],
                 dtype=np.float32,
@@ -239,8 +254,9 @@ class DiseasePredictor:
         class_index: int,
         original_image: Image.Image,
     ) -> str:
-        if self.gradcam_model is None:
+        if self.gradcam_model is None or self._tf is None:
             raise RuntimeError("Grad-CAM model is unavailable.")
+        tf = self._tf
         tensor = tf.convert_to_tensor(input_tensor)
         with tf.GradientTape() as tape:
             feature_maps, probabilities = self.gradcam_model(tensor, training=False)

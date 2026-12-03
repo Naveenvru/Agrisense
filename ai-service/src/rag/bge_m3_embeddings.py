@@ -166,12 +166,27 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
         if use_hf_if_available and os.getenv("OFFLINE_MODE", "true").lower() != "strict_offline_no_hf":
             self._try_load_hf_model()
 
+    @staticmethod
+    def name() -> str:
+        return "agrisense_bge_m3_v1"
+
+    def get_config(self) -> Dict[str, Any]:
+        return {
+            "model_name": self.model_name,
+            "batch_size": self.batch_size,
+            "dimension": self.dimension,
+        }
+
     def _try_load_hf_model(self):
         try:
             from sentence_transformers import SentenceTransformer  # type: ignore
-            # Only load if cached locally to guarantee no unexpected online hangs
-            logger.info(f"Attempting to load {self.model_name} on {self.device}...")
-            self._hf_model = SentenceTransformer(self.model_name, device=self.device)
+            local_only = os.getenv("ALLOW_HF_DOWNLOAD", "false").lower() != "true"
+            logger.info(f"Attempting to load {self.model_name} on {self.device} (local_files_only={local_only})...")
+            self._hf_model = SentenceTransformer(
+                self.model_name,
+                device=self.device,
+                local_files_only=local_only,
+            )
             logger.info(f"Successfully loaded {self.model_name} into memory.")
         except Exception as e:
             logger.info(

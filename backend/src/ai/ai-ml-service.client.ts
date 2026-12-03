@@ -1,4 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 
 export class ForecastRequestDto {
   commodity!: string;
@@ -151,12 +157,28 @@ export class AiMlServiceClient {
         }),
       });
       if (!res.ok) {
-        throw new Error(`Disease inference HTTP ${res.status}: ${res.statusText}`);
+        let detail = res.statusText;
+        try {
+          const errJson: any = await res.json();
+          if (errJson?.detail) detail = String(errJson.detail);
+        } catch {}
+
+        if (res.status >= 400 && res.status < 500) {
+          throw new BadRequestException(detail || `Invalid disease image request (HTTP ${res.status})`);
+        }
+        throw new ServiceUnavailableException(
+          detail || `Disease detection AI service unavailable (HTTP ${res.status}).`,
+        );
       }
       return await res.json();
     } catch (err: any) {
+      if (err instanceof HttpException) {
+        throw err;
+      }
       this.logger.error(`AI disease inference failed: ${err.message}`);
-      throw err;
+      throw new ServiceUnavailableException(
+        `AI disease service at ${this.baseUrl} is unreachable or unavailable (${err.message}).`,
+      );
     }
   }
 

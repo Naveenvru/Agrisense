@@ -15,6 +15,7 @@ import { SignupPage } from '@/features/auth/components/SignupPage';
 import { OAuthCallbackPage } from '@/features/auth/components/OAuthCallbackPage';
 import { DashboardPage } from '@/features/dashboard/components/DashboardPage';
 import { FarmPage } from '@/features/farm/components/FarmPage';
+import { CropRecommendationPage } from '@/features/recommendations/components/CropRecommendationPage';
 import { WeatherPage } from '@/features/weather/components/WeatherPage';
 import { MarketPage } from '@/features/market/components/MarketPage';
 import { MarketplacePage } from '@/features/marketplace/components/MarketplacePage';
@@ -53,6 +54,7 @@ function App() {
               <Route path={ROUTES.MARKET} element={<MarketPage />} />
               <Route path={ROUTES.MARKETPLACE} element={<MarketplacePage />} />
               <Route path={ROUTES.CALENDAR} element={<CalendarPage />} />
+              <Route path={ROUTES.RECOMMENDATIONS} element={<CropRecommendationPage />} />
               <Route path={ROUTES.AI} element={<AiPage />} />
               <Route path={ROUTES.DISEASE} element={<DiseasePage />} />
               <Route path={ROUTES.REPORTS} element={<ReportsPage />} />

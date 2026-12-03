@@ -27,9 +27,19 @@ class DeterministicAgronomicEmbeddingFunction(EmbeddingFunction):
     Guarantees instant startup with zero external network downloads.
     """
 
+    def __init__(self, dimension: int = 128):
+        self.dimension = dimension
+
+    @staticmethod
+    def name() -> str:
+        return "agrisense_deterministic_bow_128"
+
+    def get_config(self) -> Dict[str, Any]:
+        return {"dimension": self.dimension}
+
     def __call__(self, input: Documents) -> Embeddings:
         embeddings = []
-        dim = 128
+        dim = self.dimension
         for text in input:
             vec = np.zeros(dim, dtype=np.float32)
             words = str(text).lower().replace(",", " ").replace(".", " ").split()
@@ -205,7 +215,8 @@ class AgriculturalRAG:
     """
 
     def __init__(self, persist_dir: Optional[Path] = None):
-        self.persist_dir = persist_dir or Path("ai-service/chroma_db")
+        default_dir = Path(__file__).resolve().parents[2] / "chroma_db"
+        self.persist_dir = persist_dir or default_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
         self.client = chromadb.PersistentClient(path=str(self.persist_dir))

@@ -192,16 +192,14 @@ export function HeroCarouselSection() {
           return (
             <div
               key={item.id}
-              className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${
-                isActive ? 'opacity-100 z-0' : 'opacity-0 -z-10 pointer-events-none'
-              }`}
+              className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${isActive ? 'opacity-100 z-0' : 'opacity-0 -z-10 pointer-events-none'
+                }`}
             >
               <img
                 src={bgSrc}
                 alt={item.titleHighlight}
-                className={`w-full h-full object-cover object-center transform transition-transform duration-1000 ease-out ${
-                  isActive ? 'scale-100' : 'scale-105'
-                }`}
+                className={`w-full h-full object-cover object-center transform transition-transform duration-1000 ease-out ${isActive ? 'scale-100' : 'scale-105'
+                  }`}
                 onError={() => setImgError((prev) => ({ ...prev, [index]: true }))}
                 loading={index === 0 ? 'eager' : 'lazy'}
               />
@@ -271,11 +269,10 @@ export function HeroCarouselSection() {
                 type="button"
                 onClick={() => setCurrentSlide(idx)}
                 aria-label={`Go to slide ${idx + 1}: ${s.titlePrefix}`}
-                className={`transition-all duration-300 rounded-full h-1.5 ${
-                  idx === currentSlide
-                    ? 'w-8 bg-emerald-400 shadow-sm shadow-emerald-400/50'
-                    : 'w-5 bg-white/30 hover:bg-white/60'
-                }`}
+                className={`transition-all duration-300 rounded-full h-1.5 ${idx === currentSlide
+                  ? 'w-8 bg-emerald-400 shadow-sm shadow-emerald-400/50'
+                  : 'w-5 bg-white/30 hover:bg-white/60'
+                  }`}
               />
             ))}
             <Leaf className="w-4 h-4 text-emerald-400 ml-1.5 animate-pulse" />
@@ -349,7 +346,7 @@ export function HeroCarouselSection() {
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
-                    onClick={() => navigate(ROUTES.AI)}
+                    onClick={() => navigate(ROUTES.RECOMMENDATIONS)}
                     className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold"
                   >
                     <Sparkles className="w-3.5 h-3.5" />

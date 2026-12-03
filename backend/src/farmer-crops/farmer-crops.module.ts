@@ -11,6 +11,7 @@ import { CropCondition, CropConditionSchema } from './crop-condition.schema';
 import { CalendarEvent } from '../calendar/calendar-event.entity';
 import { CropCalendarTemplate } from '../calendar/crop-calendar-template.entity';
 import { UserSettings } from '../settings/user-settings.entity';
+import { CropCycleOutcome } from '../crop-recommendations/entities/crop-cycle-outcome.entity';
 import { WeatherModule } from '../weather/weather.module';
 import { CropLifecycleEngine } from '../harvest-intelligence/engines/crop-lifecycle.engine';
 import { Fao56IrrigationEngine } from './engines/fao56-irrigation.engine';
@@ -19,7 +20,7 @@ import { CropCycleAgronomyService } from './crop-cycle-agronomy.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([FarmerCrop, CalendarEvent, CropCalendarTemplate, LandParcel, Crop, FarmerProfile, UserSettings]),
+    TypeOrmModule.forFeature([FarmerCrop, CalendarEvent, CropCalendarTemplate, LandParcel, Crop, FarmerProfile, UserSettings, CropCycleOutcome]),
     MongooseModule.forFeature([{ name: CropCondition.name, schema: CropConditionSchema }]),
     WeatherModule,
   ],

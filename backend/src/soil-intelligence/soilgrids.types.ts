@@ -8,6 +8,23 @@ export interface SoilGridsProfile {
   bulkDensityGPerCm3: number | null;
 }
 
+export interface SoilGridsUncertainty {
+  pHIqrWidth: number | null;
+  sandIqrWidth: number | null;
+  clayIqrWidth: number | null;
+}
+
+export interface DetailedSoilGridsProfile {
+  topsoil: SoilGridsProfile;
+  subsoil: SoilGridsProfile | null;
+  depthsReturned: string[];
+  hasSubsoilDepth: boolean;
+  uncertainty: SoilGridsUncertainty;
+  spatialResolutionMeters: number;
+  source: string;
+  retrievedAt: string;
+}
+
 export interface SoilGridsDepthValues {
   label?: string;
   values?: Record<string, number | null | undefined>;

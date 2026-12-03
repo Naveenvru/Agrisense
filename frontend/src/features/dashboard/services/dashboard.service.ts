@@ -33,7 +33,24 @@ class DashboardService {
   }
 
   async getRecommendation(): Promise<RecommendationData | null> {
-    return null;
+    try {
+      const { data } = await apiClient.get('/crop-recommendations/history', {
+        params: { limit: 1 },
+      });
+      const latest = Array.isArray(data?.data) ? data.data[0] : null;
+      if (!latest || !latest.topCrop) return null;
+
+      return {
+        title: `Latest Agronomic Pick (${latest.season}): ${latest.topCrop}`,
+        description: `Evaluated via deterministic agronomic suitability engine (${latest.engineVersion}) with run status "${latest.status}". Review soil, rotation, and separate APMC market context before sowing.`,
+        confidence: latest.topScore != null ? Number(latest.topScore) : 0,
+        expectedProfitImpact: 'Market price assessed separately (not harvest profit)',
+        primaryActionText: 'Open Recommendation Workbench',
+        secondaryActionText: 'View Farm Parcels',
+      };
+    } catch {
+      return null;
+    }
   }
 
   async getFarms(): Promise<FarmData[]> {

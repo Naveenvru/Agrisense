@@ -10,7 +10,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
-import { IsNull, MoreThanOrEqual } from 'typeorm';
+import { IsNull, MoreThanOrEqual, Not } from 'typeorm';
 import { FarmerCrop } from './farmer-crop.entity';
 import { CreateFarmerCropDto } from './dto/create-farmer-crop.dto';
 import { UpdateFarmerCropDto } from './dto/update-farmer-crop.dto';
@@ -23,6 +23,9 @@ import { CropStatus } from './farmer-crop.entity';
 import { CalendarEvent } from '../calendar/calendar-event.entity';
 import { CropCalendarTemplate } from '../calendar/crop-calendar-template.entity';
 import { UserSettings } from '../settings/user-settings.entity';
+import { CropCycleOutcome } from '../crop-recommendations/entities/crop-cycle-outcome.entity';
+import { CropAgronomicProfile } from '../crops/crop-agronomic-profile.entity';
+import { RecordCropOutcomeDto } from './dto/record-crop-outcome.dto';
 
 @Injectable()
 export class FarmerCropsService {
@@ -42,6 +45,8 @@ export class FarmerCropsService {
     private farmerProfilesRepository: Repository<FarmerProfile>,
     @InjectRepository(UserSettings)
     private userSettingsRepository: Repository<UserSettings>,
+    @InjectRepository(CropCycleOutcome)
+    private cropOutcomeRepository: Repository<CropCycleOutcome>,
     @InjectModel(CropCondition.name)
     private conditionsModel: Model<CropCondition>,
     private readonly configService: ConfigService,
@@ -482,5 +487,110 @@ Return ONLY JSON in this exact shape: {"tasks":[{"dayOffset":0,"title":"...","de
     await this.conditionsModel.deleteMany({ farmerCropId: id, userId }).exec();
     await this.calendarEventsRepository.delete({ farmerCropId: id });
     await this.farmerCropsRepository.delete(id);
+  }
+
+  /**
+   * Retrieve crop rotation history (active, harvested, failed) for a parcel owned by the user.
+   */
+  async findParcelCropHistory(parcelId: string, userId: string): Promise<
+    Array<{
+      farmerCropId: string;
+      cropId: string;
+      cropName: string;
+      rotationFamily: string | null;
+      status: 'active' | 'harvested' | 'failed';
+      sowingDate: string | null;
+      expectedHarvestDate: string | null;
+    }>
+  > {
+    await this.verifyParcelOwnership(parcelId, userId);
+
+    const rows = await this.farmerCropsRepository.find({
+      where: { parcelId },
+      relations: { crop: true },
+      order: { createdAt: 'DESC' },
+    });
+
+    const profileRows = await this.cropsRepository.manager.find(CropAgronomicProfile, {
+      where: { validationStatus: Not('deprecated') },
+    });
+    const familyByCropId = new Map<string, string>();
+    for (const p of profileRows) {
+      if (p.rotationFamily && !familyByCropId.has(String(p.cropId))) {
+        familyByCropId.set(String(p.cropId), p.rotationFamily);
+      }
+    }
+
+    return rows.map((row) => ({
+      farmerCropId: String(row.id),
+      cropId: String(row.cropId),
+      cropName: row.crop?.cropName ?? `Crop #${row.cropId}`,
+      rotationFamily: familyByCropId.get(String(row.cropId)) ?? null,
+      status: row.status,
+      sowingDate: row.sowingDate ? String(row.sowingDate) : null,
+      expectedHarvestDate: row.expectedHarvestDate ? String(row.expectedHarvestDate) : null,
+    }));
+  }
+
+  /**
+   * Record or update post-harvest / crop failure outcome for an owned farmer crop.
+   * Deliberately separate from recommendation acceptance feedback.
+   */
+  async recordOutcome(
+    farmerCropId: string,
+    userId: string,
+    dto: RecordCropOutcomeDto,
+  ): Promise<CropCycleOutcome> {
+    const farmerCrop = await this.verifyFarmerCropOwnership(farmerCropId, userId);
+
+    let outcome = await this.cropOutcomeRepository.findOne({
+      where: { farmerCropId },
+    });
+
+    if (!outcome) {
+      outcome = this.cropOutcomeRepository.create({
+        farmerCropId,
+        userId,
+        cropOutcomeStatus: dto.cropOutcomeStatus,
+        actualYieldKg: dto.actualYieldKg ?? null,
+        failureReason: dto.failureReason ?? null,
+        inputCostInr: dto.inputCostInr ?? null,
+        grossRevenueInr: dto.grossRevenueInr ?? null,
+        recommendationRunId: dto.recommendationRunId ?? null,
+        recommendationItemId: dto.recommendationItemId ?? null,
+        soilHealthCardVerified: dto.soilHealthCardVerified ?? false,
+        farmerNotes: dto.farmerNotes ?? null,
+      });
+    } else {
+      outcome.cropOutcomeStatus = dto.cropOutcomeStatus;
+      if (dto.actualYieldKg !== undefined) outcome.actualYieldKg = dto.actualYieldKg;
+      if (dto.failureReason !== undefined) outcome.failureReason = dto.failureReason;
+      if (dto.inputCostInr !== undefined) outcome.inputCostInr = dto.inputCostInr;
+      if (dto.grossRevenueInr !== undefined) outcome.grossRevenueInr = dto.grossRevenueInr;
+      if (dto.recommendationRunId !== undefined) outcome.recommendationRunId = dto.recommendationRunId;
+      if (dto.recommendationItemId !== undefined) outcome.recommendationItemId = dto.recommendationItemId;
+      if (dto.soilHealthCardVerified !== undefined) {
+        outcome.soilHealthCardVerified = dto.soilHealthCardVerified;
+      }
+      if (dto.farmerNotes !== undefined) outcome.farmerNotes = dto.farmerNotes;
+    }
+
+    if (dto.cropOutcomeStatus === 'harvested' && farmerCrop.status !== CropStatus.HARVESTED) {
+      farmerCrop.status = CropStatus.HARVESTED;
+      if (dto.actualYieldKg !== undefined) {
+        farmerCrop.actualYieldKg = dto.actualYieldKg;
+      }
+      await this.farmerCropsRepository.save(farmerCrop);
+    } else if (dto.cropOutcomeStatus === 'failed' && farmerCrop.status !== CropStatus.FAILED) {
+      farmerCrop.status = CropStatus.FAILED;
+      await this.farmerCropsRepository.save(farmerCrop);
+    }
+
+    return this.cropOutcomeRepository.save(outcome);
+  }
+
+  async getOutcome(farmerCropId: string, userId: string): Promise<CropCycleOutcome | null> {
+    await this.verifyFarmerCropOwnership(farmerCropId, userId);
+    return this.cropOutcomeRepository.findOne({ where: { farmerCropId } });
   }
 }

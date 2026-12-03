@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { SoilGridsProfile } from './soilgrids.types';
 
-type SuitabilityStatus =
+export type SuitabilityStatus =
   | 'suitable'
   | 'conditionally-suitable'
   | 'unsuitable'
   | 'insufficient-data';
 
-interface CropSoilRule {
+export interface CropSoilRule {
   pH: [number, number];
   sandPercent: [number, number];
   clayPercent: [number, number];
@@ -51,6 +51,10 @@ export class SoilSuitabilityEngine {
       };
     }
 
+    return this.assessWithRule(rule, soil);
+  }
+
+  assessWithRule(rule: CropSoilRule, soil: SoilGridsProfile) {
     const factors: Record<string, SoilFactor> = {};
     if (soil.pH !== null) {
       factors.pH = {

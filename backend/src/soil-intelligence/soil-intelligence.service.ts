@@ -7,7 +7,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { Crop } from '../crops/crop.entity';
 import { SoilGridsClient } from './soilgrids.client';
-import { SoilSuitabilityEngine } from './soil-suitability.engine';
+import { DetailedSoilGridsProfile, SoilGridsProfile } from './soilgrids.types';
+import { CropSoilRule, SoilSuitabilityEngine } from './soil-suitability.engine';
 
 @Injectable()
 export class SoilIntelligenceService {
@@ -18,6 +19,14 @@ export class SoilIntelligenceService {
     @InjectRepository(Crop)
     private readonly cropsRepository: Repository<Crop>,
   ) {}
+
+  async getDetailedParcelSoil(latitude: number, longitude: number): Promise<DetailedSoilGridsProfile> {
+    return this.soilGridsClient.getDetailedProfile(latitude, longitude);
+  }
+
+  scoreWithRule(rule: CropSoilRule, soil: SoilGridsProfile) {
+    return this.suitabilityEngine.assessWithRule(rule, soil);
+  }
 
   async assessParcel(parcelId: string, cropId: string, userId: string) {
     if (!/^\d+$/.test(parcelId) || !/^\d+$/.test(cropId)) {

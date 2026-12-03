@@ -47,6 +47,13 @@ import { SettingsModule } from './settings/settings.module';
 import { VegetationModule } from './vegetation/vegetation.module';
 import { MarketplaceModule } from './marketplace/marketplace.module';
 import { SoilIntelligenceModule } from './soil-intelligence/soil-intelligence.module';
+import { CropRecommendationsModule } from './crop-recommendations/crop-recommendations.module';
+import { CropAgronomicProfile } from './crops/crop-agronomic-profile.entity';
+import { DistrictClimateNormal } from './weather/district-climate-normal.entity';
+import { CropRecommendationRun } from './crop-recommendations/entities/crop-recommendation-run.entity';
+import { CropRecommendationItem } from './crop-recommendations/entities/crop-recommendation-item.entity';
+import { CropRecommendationFeedback } from './crop-recommendations/entities/crop-recommendation-feedback.entity';
+import { CropCycleOutcome } from './crop-recommendations/entities/crop-cycle-outcome.entity';
 import {
   MarketplaceCart,
   MarketplaceCartItem,
@@ -106,6 +113,12 @@ import {
           MarketplacePayment,
           MarketplaceDelivery,
           MarketplaceReview,
+          CropAgronomicProfile,
+          DistrictClimateNormal,
+          CropRecommendationRun,
+          CropRecommendationItem,
+          CropRecommendationFeedback,
+          CropCycleOutcome,
         ],
         synchronize: false, // Schema is frozen
       }),
@@ -152,6 +165,7 @@ import {
     VegetationModule,
     MarketplaceModule,
     SoilIntelligenceModule,
+    CropRecommendationsModule,
   ],
 })
 export class AppModule {}

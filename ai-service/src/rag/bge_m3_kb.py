@@ -615,7 +615,8 @@ class BgeM3AgriculturalKB:
     """
 
     def __init__(self, persist_dir: Optional[Path] = None):
-        self.persist_dir = persist_dir or Path("ai-service/chroma_db")
+        default_dir = Path(__file__).resolve().parents[2] / "chroma_db"
+        self.persist_dir = persist_dir or default_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
         self.client = chromadb.PersistentClient(path=str(self.persist_dir))
@@ -629,6 +630,7 @@ class BgeM3AgriculturalKB:
                 "embedding_model": "BAAI/bge-m3",
                 "dimension": 1024,
                 "version": "1.0",
+                "hnsw:space": "cosine",
             },
         )
 
@@ -709,6 +711,7 @@ class BgeM3AgriculturalKB:
             )
 
         matched_docs: List[Dict[str, Any]] = []
+        space = (self.collection.metadata or {}).get("hnsw:space", "l2")
         if results["documents"] and results["documents"][0]:
             for doc, meta, doc_id, dist in zip(
                 results["documents"][0],
@@ -716,6 +719,8 @@ class BgeM3AgriculturalKB:
                 results["ids"][0],
                 results.get("distances", [[0.0] * len(results["ids"][0])])[0],
             ):
+                d_val = float(dist) if dist is not None else 0.0
+                sim = 1.0 - d_val if space == "cosine" else 1.0 - (d_val / 2.0)
                 matched_docs.append({
                     "id": doc_id,
                     "title": meta.get("title", ""),
@@ -728,8 +733,8 @@ class BgeM3AgriculturalKB:
                     "district": meta.get("district", ""),
                     "season": meta.get("season", ""),
                     "content": doc,
-                    "distance": float(dist) if dist is not None else 0.0,
-                    "relevance_score": round(max(0.0, 1.0 - (float(dist) if dist is not None else 0.0)), 4),
+                    "distance": d_val,
+                    "relevance_score": round(max(0.0, min(1.0, sim)), 4),
                 })
 
         return matched_docs

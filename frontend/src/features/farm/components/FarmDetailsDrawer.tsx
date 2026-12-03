@@ -152,9 +152,20 @@ export function FarmDetailsDrawer({ farm, parcels, isOpen, onClose, isLoading, d
                     <BrainCircuit className="w-6 h-6 text-primary" />
                   </div>
                   <div>
-                    <p className="text-text-primary font-medium">AgriSense AI Analysis</p>
-                    <p className="text-sm text-text-secondary mt-1">Recommendations will appear here after AI analysis.</p>
+                    <p className="text-text-primary font-medium">AgriSense Agronomic Recommendation Engine</p>
+                    <p className="text-sm text-text-secondary mt-1">
+                      Evaluate crop suitability using parcel SoilGrids/Soil Health Card data, rotation history, water availability, and separate APMC price context.
+                    </p>
                   </div>
+                  <Link
+                    to={`${ROUTES.RECOMMENDATIONS}?parcelId=${parcels[0]?.id ?? farm.id}`}
+                    onClick={onClose}
+                  >
+                    <Button size="sm" className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90">
+                      <BrainCircuit className="w-4 h-4" />
+                      Analyze Crop Suitability
+                    </Button>
+                  </Link>
                 </div>
               </AccordionSection>
 

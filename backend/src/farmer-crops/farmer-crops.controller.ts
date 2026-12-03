@@ -18,6 +18,7 @@ import { CreateFarmerCropDto } from './dto/create-farmer-crop.dto';
 import { UpdateFarmerCropDto } from './dto/update-farmer-crop.dto';
 import { CreateCropConditionDto } from './dto/create-crop-condition.dto';
 import { CropCycleAgronomyService } from './crop-cycle-agronomy.service';
+import { RecordCropOutcomeDto } from './dto/record-crop-outcome.dto';
 
 @ApiTags('Farmer Crops')
 @ApiBearerAuth()
@@ -120,6 +121,32 @@ export class FarmerCropsController {
     await this.farmerCropsService.remove(id, req.user.id);
     return {
       message: 'Farmer crop deleted successfully',
+    };
+  }
+
+  @ApiOperation({ summary: 'Record post-harvest or crop failure outcome for an owned crop cycle' })
+  @ApiParam({ name: 'id', description: 'ID of the farmer crop', example: '3' })
+  @Post(':id/outcome')
+  async recordOutcome(
+    @Param('id') id: string,
+    @Req() req: any,
+    @Body() dto: RecordCropOutcomeDto,
+  ) {
+    const data = await this.farmerCropsService.recordOutcome(id, req.user.id, dto);
+    return {
+      message: 'Crop cycle outcome recorded',
+      data,
+    };
+  }
+
+  @ApiOperation({ summary: 'Get post-harvest outcome for an owned crop cycle' })
+  @ApiParam({ name: 'id', description: 'ID of the farmer crop', example: '3' })
+  @Get(':id/outcome')
+  async getOutcome(@Param('id') id: string, @Req() req: any) {
+    const data = await this.farmerCropsService.getOutcome(id, req.user.id);
+    return {
+      message: 'Crop cycle outcome retrieved',
+      data,
     };
   }
 }

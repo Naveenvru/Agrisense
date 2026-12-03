@@ -6,6 +6,7 @@ import {
   LineChart, 
   ShoppingBasket,
   CalendarDays, 
+  Sprout,
   BrainCircuit, 
   Bug, 
   FileText, 
@@ -46,6 +47,12 @@ export const SIDEBAR_ITEMS: SidebarItem[] = [
     icon: CalendarDays,
     href: ROUTES.CALENDAR,
     roles: ['farmer'],
+  },
+  {
+    title: 'Crop Advisory',
+    icon: Sprout,
+    href: ROUTES.RECOMMENDATIONS,
+    roles: ['farmer', 'admin'],
   },
   {
     title: 'Weather',
