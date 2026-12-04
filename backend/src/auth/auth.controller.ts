@@ -86,6 +86,7 @@ export class AuthController {
   async googleLink() {}
 
   @ApiOperation({ summary: 'Exchange a short-lived Google sign-in code for an application session' })
+  @UseGuards(AuthRateLimitGuard)
   @Post('google/exchange')
   @HttpCode(HttpStatus.OK)
   async exchangeGoogleCode(@Body('code') code: string) {
