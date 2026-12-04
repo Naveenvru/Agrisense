@@ -79,21 +79,6 @@ export class AuthController {
   @UseGuards(GoogleLinkGuard)
   async googleLink() {}
 
-  // Token login endpoint for React app directly calling Google OAuth SDK
-  @ApiOperation({ summary: 'Get profile using Google access token' })
-  @Post('google/token')
-  @HttpCode(HttpStatus.OK)
-  async googleTokenAuth(@Body('email') email: string, @Body('name') name: string) {
-    const user = await this.authService.validateOAuthUser(email, name);
-    const { accessToken } = this.authService.generateToken(user);
-    
-    const { passwordHash: _, ...result } = user;
-    return {
-      accessToken,
-      user: result,
-    };
-  }
-
   @ApiOperation({ summary: 'Get current user profile (Protected)' })
   @ApiBearerAuth()
   @Get('profile')
