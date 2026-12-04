@@ -171,7 +171,6 @@ def test_ingestion_pipeline():
 from api.routes.rag import (
     RAGChatRequest,
     RAGSearchRequest,
-    IngestTextRequest,
     rag_chat,
     rag_stream,
     rag_search,
