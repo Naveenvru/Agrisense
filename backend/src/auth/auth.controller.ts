@@ -48,9 +48,8 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Initiate Google OAuth' })
-  @UseGuards(AuthRateLimitGuard)
   @Get('google')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(AuthRateLimitGuard, AuthGuard('google'))
   async googleAuth() {
     // Guards handle redirection to Google
   }
