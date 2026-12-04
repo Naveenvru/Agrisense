@@ -41,6 +41,7 @@ def test_market_answer_uses_observation_and_does_not_invent_forecast():
     assert "₹1,725.00" in answer
     assert "2026-12-01" in answer
     assert "AGMARKNET" in answer
+    assert "Data freshness: stored observation within the last 7 days" in answer
     assert "forecast" in answer.lower()
     assert "7-Day Projected" not in answer
     assert "₹1,580" not in answer
@@ -166,3 +167,23 @@ def test_cloud_gemini_provider_is_disabled_by_default(monkeypatch):
     selected = get_llm_provider(prefer_gemini=True)
 
     assert isinstance(selected, DeterministicAgronomicEngine)
+
+
+
+def test_market_answer_labels_old_records_stale():
+    engine = DeterministicAgronomicEngine()
+    engine.live_prices = {
+        "tomato": [{
+            "commodity": "Tomato",
+            "market": "Kolar APMC",
+            "district": "Kolar",
+            "observation_date": "2026-10-16",
+            "modal_price": 1725,
+            "source_provider": "AGMARKNET",
+        }]
+    }
+
+    answer = engine._answer_market_query("tomato price in Kolar", "tomato price in kolar", False)
+
+    assert "STALE stored observation" in answer
+    assert "2026-10-16" in answer
