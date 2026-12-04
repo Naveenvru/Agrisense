@@ -2,6 +2,7 @@ import {
   Injectable,
   ConflictException,
   UnauthorizedException,
+  BadRequestException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
@@ -20,13 +21,17 @@ export class AuthService {
   ) {}
 
   async register(registerDto: RegisterDto): Promise<Omit<User, 'passwordHash'>> {
+    if (![UserRole.FARMER, UserRole.BUYER].includes(registerDto.role)) {
+      throw new BadRequestException('Public registration is limited to farmer and buyer accounts');
+    }
+
     const existingUser = await this.usersService.findOneByEmail(registerDto.email);
     if (existingUser) {
       throw new ConflictException('Email already registered');
     }
 
     const passwordHash = await bcrypt.hash(registerDto.password, 10);
-    
+
     const user = await this.usersService.create({
       name: registerDto.name,
       email: registerDto.email,
