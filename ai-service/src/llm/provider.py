@@ -13,6 +13,7 @@ Enterprise provider abstraction for agricultural language assistance:
 import logging
 import os
 import re
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -86,12 +87,16 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
                 try:
                     with open(path_cand, "r", encoding="utf-8") as f:
                         records = json.load(f).get("records", [])
-                        for r in records:
-                            c = r.get("commodity", "").lower().strip()
+                        for raw_record in records:
+                            if not isinstance(raw_record, dict):
+                                continue
+                            record = dict(raw_record)
+                            record.setdefault("source_provider", "data.gov.in / Karnataka State Agricultural Marketing Board")
+                            c = str(record.get("commodity", "")).lower().strip()
                             if c:
                                 if c not in self.live_prices:
                                     self.live_prices[c] = []
-                                self.live_prices[c].append(r)
+                                self.live_prices[c].append(record)
                     break
                 except Exception as e:
                     logger.warning(f"Failed to load APMC records: {e}")
@@ -219,6 +224,23 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
         district_name = str(record.get("district") or "")
         observed_on = observation_key(record) or "date not supplied"
         source_name = str(record.get("source_provider") or record.get("source") or "source not recorded")
+        age_days = None
+        try:
+            observed_date = date.fromisoformat(observed_on)
+        except ValueError:
+            try:
+                observed_date = datetime.strptime(observed_on, "%d/%m/%Y").date()
+            except ValueError:
+                observed_date = None
+        if observed_date is not None:
+            age_days = (date.today() - observed_date).days
+        freshness_note = (
+            f"STALE stored observation ({age_days} days old)"
+            if age_days is not None and age_days > 7
+            else "stored observation within the last 7 days"
+            if age_days is not None
+            else "freshness unknown because the source date is missing"
+        )
         try:
             min_price = float(record.get("min_price"))
             max_price = float(record.get("max_price"))
