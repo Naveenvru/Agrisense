@@ -331,6 +331,12 @@ export class AiMlServiceClient {
           language: payload.language,
         }),
       });
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new ServiceUnavailableException(
+          `AI RAG ingestion was rejected (HTTP ${res.status}): ${detail.slice(0, 300)}`,
+        );
+      }
       return await res.json();
     } catch (err: any) {
       this.logger.error(`ingestRag failed: ${err.message}`);
