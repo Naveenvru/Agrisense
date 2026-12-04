@@ -37,12 +37,12 @@ Phase 2 hardens the AI/ML paths so the service does not present fabricated marke
 - If local BAAI/bge-m3 transformer weights are unavailable, the service identifies the deterministic lexical hashing implementation as `agrisense-deterministic-hash-v1`; it does not label that fallback BGE-M3.
 - If a transformer loads but fails during inference, the service raises an error instead of switching to hashing and mixing incompatible vector spaces.
 - ChromaDB metadata records the actual backend for newly created collections.
-- A persisted collection with unknown or incompatible embedding metadata now fails closed and requires a consistent re-index before retrieval.
+- A persisted collection without explicit matching model and backend metadata, or with incompatible metadata, now fails closed and requires a consistent re-index before retrieval.
 - Crop/category/language filters are no longer silently dropped if a filtered ChromaDB query fails.
 - RAG health and model endpoints report the actual embedder. RAG health is degraded when the transformer model is not active.
 - Language endpoints list the 11 configured language codes and explicitly state that configuration is not independent quality evaluation.
 
-**Important local migration note:** If an existing `ai-service/chroma_db` collection was created with the old misleading BGE-M3 metadata while the host now uses deterministic hashing, back it up and rebuild the collection with one consistent embedder. Do not delete the existing database without making a backup.
+**Important local migration note:** If an existing `ai-service/chroma_db` collection was created before the backend metadata was added, back it up and rebuild the collection with one consistent embedder. Legacy collections are intentionally treated as unverified, even if their model-name field looks plausible. Do not delete the existing database without making a backup.
 
 ## 2.4 Disease model integrity
 
