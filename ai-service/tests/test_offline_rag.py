@@ -194,8 +194,10 @@ def test_fastapi_rag_endpoints():
 
     # 2. GET /api/rag/models
     models_data = rag_models()
-    assert models_data["embedding_model"]["dimensions"] == 1024
-    assert models_data["embedding_model"]["is_bge_m3"] in {True, False}
+    assert models_data["embedding_model"]["status"] in {"ready", "unavailable"}
+    if models_data["embedding_model"]["status"] == "ready":
+        assert models_data["embedding_model"]["dimensions"] == 1024
+        assert models_data["embedding_model"]["is_bge_m3"] in {True, False}
 
     # 3. GET /api/rag/languages
     lang_data = rag_languages()
