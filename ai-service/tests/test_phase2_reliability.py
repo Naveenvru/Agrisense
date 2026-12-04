@@ -8,6 +8,7 @@ from api.routes import market
 from src.llm import provider
 from src.llm.provider import DeterministicAgronomicEngine, get_llm_provider
 from src.rag.bge_m3_embeddings import BgeM3EmbeddingFunction
+from src.langchain_agents.multilingual_chain import MultilingualAgriculturalChain
 
 
 def test_market_answer_does_not_invent_price_without_observation():
@@ -187,3 +188,26 @@ def test_market_answer_labels_old_records_stale():
 
     assert "STALE stored observation" in answer
     assert "2026-10-16" in answer
+
+
+
+def test_rag_does_not_treat_keyword_overlap_as_retrieval_relevance():
+    class LowRelevanceKB:
+        def query_knowledge(self, **kwargs):
+            return [{
+                "id": "unrelated-document",
+                "title": "Unrelated crop advisory",
+                "publisher": "Test",
+                "source_url": "",
+                "crop": "Onion",
+                "category": "Storage",
+                "content": "Unrelated storage guidance.",
+                "relevance_score": 0.05,
+            }]
+
+    chain = MultilingualAgriculturalChain(kb=LowRelevanceKB())
+    result = chain.run("How do I treat tomato blight?")
+
+    assert result["mode"] == "unmatched_query_clarification"
+    assert result["citations"] == []
+    assert result["matched_documents_count"] == 0
