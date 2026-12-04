@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, VerifyCallback } from 'passport-google-oauth20';
 import { ConfigService } from '@nestjs/config';
@@ -21,6 +21,10 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
     done: VerifyCallback,
   ): Promise<any> {
     const { id, name, emails, photos } = profile;
+    const verifiedEmail = profile?._json?.verified_email === true;
+    if (!id || !verifiedEmail || !emails?.[0]?.value) {
+      return done(new UnauthorizedException('Google sign-in requires a Google-verified email address.'));
+    }
     const user = {
       googleId: id,
       email: emails && emails[0] ? emails[0].value : '',
