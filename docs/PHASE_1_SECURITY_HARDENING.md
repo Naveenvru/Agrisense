@@ -6,13 +6,13 @@ This checklist describes the security changes on `release/48h-stabilization`. It
 
 - Public registration accepts only `farmer` and `buyer`; the service independently enforces the same rule.
 - The unused email/name-only Google token endpoint has been removed.
-- Google OAuth continues through Passport, but the callback now redirects with a random, single-use exchange code (60-second lifetime) rather than an application JWT. The frontend exchanges the code over HTTPS and removes it from the address bar before the request.
+- Google OAuth continues through Passport, rejects profiles without a provider-verified email, and redirects with a random, single-use exchange code (60-second lifetime) rather than an application JWT. The frontend exchanges the code over HTTPS and removes it from the address bar before the request.
 - OAuth callback responses are marked no-store and no-referrer.
 - Backend startup fails closed when `JWT_SECRET` is missing, shorter than 32 characters, or an obvious placeholder. The JWT strategy has no fallback signing secret.
 - Login, registration, and Google OAuth initiation have per-IP, per-route rate limits.
 - The demo password compatibility bypass and frontend demo credential autofill have been removed.
-- The demo seed script no longer creates an admin account, requires an explicit `SEED_DEMO_PASSWORD`, and reads database connection settings from environment variables.
-- The password reset helper requires explicit target email(s), a new password, and database settings from environment variables.
+- The demo seed script no longer creates an admin account, loads `backend/.env`, requires an explicit `SEED_DEMO_PASSWORD`, and reads database connection settings from environment variables.
+- The password reset helper loads `backend/.env` and requires explicit target email(s), a new password, and database settings from environment variables.
 - Shared RAG ingestion is administrator-only through NestJS. The FastAPI ingestion endpoint independently requires `X-AgriSense-Service-Token`; the same `AI_SERVICE_AUTH_TOKEN` must be configured in both services.
 
 ## Required local configuration
