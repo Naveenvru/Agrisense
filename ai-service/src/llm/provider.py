@@ -358,11 +358,15 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
 
 
 def get_llm_provider(prefer_gemini: bool = True) -> BaseLLMProvider:
-    """Factory function returning Gemini if available and reachable, or Deterministic Engine."""
+    """Use cloud Gemini only when explicitly enabled; otherwise stay deterministic and local."""
+    external_enabled = os.getenv("ENABLE_EXTERNAL_LLMS", "false").strip().lower() == "true"
     gemini_key = os.getenv("GEMINI_API_KEY")
-    if prefer_gemini and gemini_key and is_gemini_reachable():
+    if prefer_gemini and external_enabled and gemini_key and is_gemini_reachable():
         try:
-            return GeminiLLMProvider(api_key=gemini_key, model_name=os.getenv("GEMINI_MODEL") or os.getenv("LLM_MODEL_GEMINI") or "gemini-2.5-flash")
-        except Exception:
-            pass
+            return GeminiLLMProvider(
+                api_key=gemini_key,
+                model_name=os.getenv("GEMINI_MODEL") or os.getenv("LLM_MODEL_GEMINI") or "gemini-2.5-flash",
+            )
+        except Exception as error:
+            logger.warning("Gemini initialization failed; using deterministic local provider: %s", error)
     return DeterministicAgronomicEngine()
