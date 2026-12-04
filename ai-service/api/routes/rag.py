@@ -297,17 +297,26 @@ def rag_health():
 @router.get("/models")
 def rag_models():
     """Describe configured models separately from models actually loaded."""
-    kb = get_kb()
-    embedding_status = kb.embedding_fn.get_status()
+    try:
+        kb = get_kb()
+        embedding_status = {
+            **kb.embedding_fn.get_status(),
+            "dimensions": kb.embedding_fn.dimension,
+            "status": "ready",
+        }
+    except Exception as error:
+        logger.exception("RAG model metadata could not be loaded")
+        embedding_status = {
+            "status": "unavailable",
+            "reason": type(error).__name__,
+        }
+
     engine = get_engine()
     ollama_health = engine.client.check_health()
     ollama_ready = bool(ollama_health.get("online") and ollama_health.get("target_model_available"))
 
     return {
-        "embedding_model": {
-            **embedding_status,
-            "dimensions": kb.embedding_fn.dimension,
-        },
+        "embedding_model": embedding_status,
         "llm_model": {
             "configured": engine.model_name,
             "engine": "Ollama" if ollama_ready else "deterministic local rule-based synthesizer",
