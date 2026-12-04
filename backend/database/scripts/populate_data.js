@@ -1,5 +1,6 @@
 const bcrypt = require('bcrypt');
 const { Client } = require('pg');
+require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
 
 const requiredEnv = ['DB_PASSWORD', 'SEED_DEMO_PASSWORD'];
 for (const key of requiredEnv) {
