@@ -15,10 +15,11 @@ Production FastAPI endpoints providing:
 import json
 import logging
 import os
+import secrets
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -91,6 +92,14 @@ class RAGSearchRequest(BaseModel):
     crop_filter: Optional[str] = Field(default=None)
     category_filter: Optional[str] = Field(default=None)
     language_filter: Optional[str] = Field(default=None)
+
+
+def require_ingestion_service_token(x_agrisense_service_token: str = Header(default='')) -> None:
+    expected = os.getenv('AI_SERVICE_AUTH_TOKEN', '')
+    if not expected:
+        raise HTTPException(status_code=503, detail='RAG ingestion service authentication is not configured.')
+    if not secrets.compare_digest(x_agrisense_service_token, expected):
+        raise HTTPException(status_code=401, detail='Unauthorized RAG ingestion request.')
 
 
 class IngestTextRequest(BaseModel):
@@ -221,7 +230,7 @@ def rag_search(req: RAGSearchRequest):
 
 
 @router.post("/ingest")
-def rag_ingest_text(req: IngestTextRequest):
+def rag_ingest_text(req: IngestTextRequest, _auth: None = Depends(require_ingestion_service_token)):
     """
     Ingests text documents directly into ChromaDB.
     """
