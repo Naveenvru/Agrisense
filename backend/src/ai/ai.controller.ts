@@ -89,6 +89,9 @@ export class AiController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Ingest agronomic text documents into agrisense_bge_m3_v1 collection' })
   async ingestRag(@Req() req: any, @Body() body: { title: string; content: string; publisher?: string; sourceUrl?: string; crop?: string; category?: string; language?: string }) {
+    if (req.user.role !== 'admin') {
+      throw new ForbiddenException('Only administrators can ingest shared RAG knowledge.');
+    }
     const data = await this.aiMlClient.ingestRag(body);
     return { success: true, data };
   }
