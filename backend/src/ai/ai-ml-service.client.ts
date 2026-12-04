@@ -311,9 +311,16 @@ export class AiMlServiceClient {
     language?: string;
   }): Promise<any> {
     try {
+      const serviceToken = process.env.AI_SERVICE_AUTH_TOKEN;
+      if (!serviceToken) {
+        throw new ServiceUnavailableException('AI_SERVICE_AUTH_TOKEN is required for protected RAG ingestion.');
+      }
       const res = await fetch(`${this.baseUrl}/api/rag/ingest`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-AgriSense-Service-Token': serviceToken,
+        },
         body: JSON.stringify({
           title: payload.title,
           content: payload.content,
