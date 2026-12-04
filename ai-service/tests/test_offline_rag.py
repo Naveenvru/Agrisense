@@ -175,7 +175,6 @@ from api.routes.rag import (
     rag_chat,
     rag_stream,
     rag_search,
-    rag_ingest_text,
     rag_health,
     rag_models,
     rag_languages,
@@ -216,15 +215,20 @@ def test_fastapi_rag_endpoints():
     assert stream_resp.media_type == "text/event-stream"
     assert stream_resp.body_iterator is not None
 
-    # 7. POST /api/rag/ingest
-    ingest_data = rag_ingest_text(
-        IngestTextRequest(
-            title="API Ingest Test Document",
-            content="Arecanut yellow leaf disease is managed through balanced organic nutrition and drainage.",
-            publisher="UAS Bengaluru Extension",
-        )
+    # 7. POST /api/rag/ingest (now requires the backend service token)
+    os.environ["AI_SERVICE_AUTH_TOKEN"] = "offline-rag-test-service-token"
+    client = TestClient(app)
+    ingest_response = client.post(
+        "/api/rag/ingest",
+        headers={"X-AgriSense-Service-Token": "offline-rag-test-service-token"},
+        json={
+            "title": "API Ingest Test Document",
+            "content": "Arecanut yellow leaf disease is managed through balanced organic nutrition and drainage.",
+            "publisher": "UAS Bengaluru Extension",
+        },
     )
-    assert ingest_data["success"] is True
+    assert ingest_response.status_code == 200
+    assert ingest_response.json()["success"] is True
 
     # 8. DELETE /api/rag/conversations/{id}
     del_data = rag_delete_conversation("test_conv_999")
