@@ -2,10 +2,10 @@
 AgriSense AI Service — Offline Multilingual RAG API Router (Phase 6)
 ====================================================================
 Production FastAPI endpoints providing:
-1. POST /api/rag/chat : Conversational question answering grounded in BGE-M3 ChromaDB
+1. POST /api/rag/chat : Conversational question answering grounded in the configured ChromaDB embedding backend
 2. POST /api/rag/stream : Server-Sent Events (SSE) streaming token output
 3. POST /api/rag/ingest : Ingest text or file chunks into `agrisense_bge_m3_v1`
-4. POST /api/rag/search : Raw semantic search with distance and relevance scores
+4. POST /api/rag/search : Raw vector search with distance and relevance scores
 5. GET  /api/rag/health : ChromaDB status, memory profile, LLM availability
 6. GET  /api/rag/models : Details of loaded embedding function and local LLM
 7. GET  /api/rag/languages : List of supported Indian languages
