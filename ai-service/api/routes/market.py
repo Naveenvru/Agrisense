@@ -66,6 +66,57 @@ def get_canonical_data() -> pd.DataFrame:
     return CANONICAL_DF
 
 
+MARKET_FEED_PATH = SERVICE_ROOT / "data" / "raw" / "prices" / "karnataka_mandi_live.json"
+MARKET_DATA_STALE_AFTER_DAYS = 7
+MARKET_DATA_SOURCE_NAME = "data.gov.in / Karnataka State Agricultural Marketing Board"
+
+
+def get_market_feed_records() -> List[Dict[str, Any]]:
+    """Load only raw Karnataka mandi-feed observations and attach explicit freshness metadata."""
+    if not MARKET_FEED_PATH.is_file():
+        return []
+    try:
+        payload = json.loads(MARKET_FEED_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logger.exception("Karnataka mandi feed could not be read.")
+        return []
+    rows = payload.get("records", []) if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        return []
+
+    today = date.today()
+    normalized: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_date = row.get("observation_date") or row.get("arrival_date") or row.get("date")
+        parsed_date = pd.to_datetime(raw_date, dayfirst=True, errors="coerce")
+        if pd.isna(parsed_date):
+            continue
+        observed_date = parsed_date.date()
+        if observed_date > today:
+            continue
+        try:
+            modal_price = float(row.get("modal_price"))
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(modal_price) or modal_price <= 0:
+            continue
+
+        age_days = (today - observed_date).days
+        record = dict(row)
+        record["observation_date"] = observed_date.isoformat()
+        record["modal_price"] = modal_price
+        record["source_provider"] = row.get("source_provider") or MARKET_DATA_SOURCE_NAME
+        record["price_unit"] = row.get("price_unit") or "INR per Quintal"
+        record["age_days"] = age_days
+        record["is_stale"] = age_days > MARKET_DATA_STALE_AFTER_DAYS
+        record["data_freshness"] = "stale" if record["is_stale"] else "recent_stored_observation"
+        normalized.append(record)
+
+    return sorted(normalized, key=lambda item: item["observation_date"], reverse=True)
+
+
 def model_commodity_name(commodity: str) -> str:
     normalized = commodity.strip().lower()
     return "paddy" if normalized.startswith("paddy") else normalized
@@ -260,42 +311,33 @@ def health_check():
 
 @router.get("/markets")
 def get_markets(state: Optional[str] = Query(None)):
-    df = get_canonical_data()
-    if df.empty:
-        return []
-    if isinstance(state, str) and state:
-        df = df[df["state"].str.lower() == state.lower()]
-    markets = sorted(df["market"].dropna().unique().tolist())
-    return markets
+    records = get_market_feed_records()
+    if state:
+        records = [row for row in records if str(row.get("state", "")).casefold() == state.casefold()]
+    return sorted({str(row.get("market")).strip() for row in records if row.get("market")})
 
 
 @router.get("/commodities")
 def get_commodities():
-    df = get_canonical_data()
-    if df.empty:
-        return []
-    commodities = sorted(df["commodity"].dropna().unique().tolist())
-    return commodities
+    records = get_market_feed_records()
+    return sorted({str(row.get("commodity")).strip() for row in records if row.get("commodity")})
 
 
 @router.get("/prices")
 def get_prices(
     commodity: Optional[str] = Query(None),
     market: Optional[str] = Query(None),
-    limit: int = Query(50, le=500),
+    state: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=500),
 ):
-    df = get_canonical_data()
-    if df.empty:
-        return []
-    filtered = df.copy()
-    if isinstance(commodity, str) and commodity:
-        filtered = filtered[filtered["commodity"].str.lower() == commodity.lower()]
-    if isinstance(market, str) and market:
-        filtered = filtered[filtered["market"].str.lower() == market.lower()]
-
-    limit_val = limit if isinstance(limit, int) else 50
-    filtered = filtered.sort_values("observation_date", ascending=False).head(limit_val)
-    return filtered.to_dict(orient="records")
+    records = get_market_feed_records()
+    if commodity:
+        records = [row for row in records if str(row.get("commodity", "")).casefold() == commodity.casefold()]
+    if market:
+        records = [row for row in records if str(row.get("market", "")).casefold() == market.casefold()]
+    if state:
+        records = [row for row in records if str(row.get("state", "")).casefold() == state.casefold()]
+    return records[:limit]
 
 
 @router.post("/forecast", response_model=ForecastResponse)
