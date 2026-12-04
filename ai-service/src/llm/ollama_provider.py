@@ -18,12 +18,13 @@ import socket
 import time
 import urllib.request
 import urllib.error
+from urllib.parse import urlparse
 from typing import Any, AsyncGenerator, Dict, Generator, List, Optional
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-DEFAULT_MODEL = os.getenv("LLM_MODEL", "gemma3:4b")
+DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", os.getenv("LLM_MODEL", "gemma3:4b"))
 
 
 class OllamaClient:
@@ -43,17 +44,17 @@ class OllamaClient:
         if self._cached_health is not None and (now - self._last_health_check) < 5.0:
             return self._cached_health
 
-        # Fast non-blocking socket probe to prevent Windows proxy lookup latency
+        # Probe the configured host/port (not always 127.0.0.1) before HTTP.
         try:
-            port = 11434
-            if ":" in self.base_url.split("//")[-1]:
-                port = int(self.base_url.split(":")[-1].split("/")[0])
-            s = socket.create_connection(("127.0.0.1", port), timeout=1.0)
-            s.close()
+            parsed = urlparse(self.base_url)
+            host = parsed.hostname or "127.0.0.1"
+            port = parsed.port or (443 if parsed.scheme == "https" else 11434)
+            with socket.create_connection((host, port), timeout=1.0):
+                pass
         except Exception:
             res = {
                 "online": False,
-                "error": "Ollama daemon not running on localhost",
+                "error": "Ollama daemon is not reachable at the configured URL",
                 "target_model_available": False,
                 "target_model": self.model,
             }
@@ -68,7 +69,7 @@ class OllamaClient:
                 if resp.status == 200:
                     data = json.loads(resp.read().decode("utf-8"))
                     models = [m.get("name", "") for m in data.get("models", [])]
-                    has_target = any(self.model in m for m in models)
+                    has_target = self.model in models
                     res = {
                         "online": True,
                         "models": models,
@@ -293,6 +294,8 @@ class LocalRAGInferenceEngine:
                     f"Farmer Question: {question}\nAnswer:"
                 )
                 response = self.client.generate(prompt=prompt, system=system_prompt)
+                if not isinstance(response, str) or not response.strip():
+                    raise RuntimeError("Ollama returned an empty response.")
                 return {
                     "text": response,
                     "engine": f"Ollama ({self.model_name})",
