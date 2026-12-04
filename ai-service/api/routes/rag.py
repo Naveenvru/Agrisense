@@ -46,7 +46,14 @@ _active_conversations: Dict[str, List[Dict[str, Any]]] = {}
 def get_kb() -> BgeM3AgriculturalKB:
     global _kb_instance
     if _kb_instance is None:
-        _kb_instance = BgeM3AgriculturalKB()
+        try:
+            _kb_instance = BgeM3AgriculturalKB()
+        except Exception as error:
+            logger.exception("RAG vector store initialization failed.")
+            raise HTTPException(
+                status_code=503,
+                detail="RAG vector store is unavailable. Check /api/rag/health and rebuild legacy collections with a consistent embedding backend if required.",
+            ) from error
     return _kb_instance
 
 
