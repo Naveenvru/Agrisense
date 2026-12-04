@@ -62,6 +62,8 @@ export class AuthController {
     const oauthUser = req.user;
     const state = req.query?.state;
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     if (state) {
       await this.settingsService.completeGoogleLink(String(state), oauthUser.googleId);
       res.redirect(`${frontendUrl}/settings?google=connected`);
