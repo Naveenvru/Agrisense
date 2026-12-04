@@ -11,6 +11,7 @@ Enterprise provider abstraction for agricultural language assistance:
 """
 
 import logging
+import math
 import os
 import re
 from datetime import date, datetime
@@ -91,6 +92,26 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
                             if not isinstance(raw_record, dict):
                                 continue
                             record = dict(raw_record)
+                            raw_date = record.get("observation_date") or record.get("arrival_date") or record.get("date")
+                            try:
+                                observed_date = date.fromisoformat(str(raw_date))
+                            except (TypeError, ValueError):
+                                try:
+                                    observed_date = datetime.strptime(str(raw_date), "%d/%m/%Y").date()
+                                except (TypeError, ValueError):
+                                    continue
+                            if observed_date > date.today():
+                                continue
+                            try:
+                                modal_price = float(record.get("modal_price"))
+                            except (TypeError, ValueError):
+                                continue
+                            if not math.isfinite(modal_price) or modal_price <= 0:
+                                continue
+                            record["observation_date"] = observed_date.isoformat()
+                            record["modal_price"] = modal_price
+                            record["age_days"] = (date.today() - observed_date).days
+                            record["is_stale"] = record["age_days"] > 7
                             record.setdefault("source_provider", "data.gov.in / Karnataka State Agricultural Marketing Board")
                             c = str(record.get("commodity", "")).lower().strip()
                             if c:
