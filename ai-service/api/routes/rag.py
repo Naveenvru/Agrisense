@@ -265,7 +265,7 @@ def rag_health():
     ollama_ready = bool(ollama_health.get("online") and ollama_health.get("target_model_available"))
     import psutil  # type: ignore
     vm = psutil.virtual_memory()
-    overall = "healthy" if vector_status == "ready" else "degraded"
+    overall = "healthy" if vector_status == "ready" and embedding_status.get("is_bge_m3") is True else "degraded"
 
     return {
         "status": overall,
@@ -320,20 +320,18 @@ def rag_models():
 
 @router.get("/languages")
 def rag_languages():
-    """
-    Lists the 22 scheduled Indian languages with evaluation priority flags.
-    """
+    """List language codes configured in the current text-processing pipeline."""
     return {
-        "primary_languages": [
-            {"code": "en", "name": "English", "status": "fully_verified"},
-            {"code": "kn", "name": "Kannada (ಕನ್ನಡ)", "status": "fully_verified"},
-            {"code": "hi", "name": "Hindi (हिन्दी)", "status": "fully_verified"},
-        ],
-        "extended_indian_languages": [
-            {"code": code, "name": name, "status": "supported"}
+        "languages": [
+            {
+                "code": code,
+                "name": name,
+                "status": "configured_not_independently_evaluated",
+            }
             for code, name in INDIAN_LANGUAGES.items()
-            if code not in ["en", "kn", "hi"]
         ],
+        "language_count": len(INDIAN_LANGUAGES),
+        "evaluation_note": "Configured language detection is not evidence of translation quality or retrieval accuracy.",
     }
 
 
