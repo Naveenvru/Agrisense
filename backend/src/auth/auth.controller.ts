@@ -21,6 +21,7 @@ import { UsersService } from '../users/users.service';
 import type { Response } from 'express';
 import { GoogleLinkGuard } from './guards/google-link.guard';
 import { SettingsService } from '../settings/settings.service';
+import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -32,12 +33,14 @@ export class AuthController {
   ) {}
 
   @ApiOperation({ summary: 'Register a new user' })
+  @UseGuards(AuthRateLimitGuard)
   @Post('register')
   async register(@Body() registerDto: RegisterDto) {
     return this.authService.register(registerDto);
   }
 
   @ApiOperation({ summary: 'Login user and get JWT' })
+  @UseGuards(AuthRateLimitGuard)
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(@Body() loginDto: LoginDto) {
@@ -45,6 +48,7 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Initiate Google OAuth' })
+  @UseGuards(AuthRateLimitGuard)
   @Get('google')
   @UseGuards(AuthGuard('google'))
   async googleAuth() {
