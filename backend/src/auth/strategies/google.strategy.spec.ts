@@ -29,7 +29,7 @@ describe('GoogleStrategy profile validation', () => {
       '',
       {
         id: 'google-user-2',
-        _json: { verified_email: true },
+        _json: { email_verified: true },
         emails: [{ value: 'verified@example.test' }],
         name: { givenName: 'Test', familyName: 'Farmer' },
         displayName: 'Test Farmer',
