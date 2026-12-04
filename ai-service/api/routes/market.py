@@ -187,16 +187,62 @@ class BatchForecastRequest(BaseModel):
 
 
 # --- Endpoints ---
+def get_forecasting_status() -> Dict[str, Any]:
+    """Report only model artifacts that are present in the configured validated registry."""
+    if not MODEL_REGISTRY_PATH.is_file():
+        return {
+            "status": "unavailable",
+            "available_models": 0,
+            "reason": "Validated model registry is missing; unregistered artifacts are not loaded.",
+        }
+    try:
+        registry = json.loads(MODEL_REGISTRY_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return {
+            "status": "unavailable",
+            "available_models": 0,
+            "reason": f"Model registry could not be read: {type(error).__name__}",
+        }
+    if not isinstance(registry, list):
+        return {"status": "unavailable", "available_models": 0, "reason": "Model registry must be a JSON list."}
+    available = 0
+    for item in registry:
+        if not isinstance(item, dict) or item.get("status") != "VALIDATED":
+            continue
+        artifact = str(item.get("artifact_path") or "").replace("\\\\", "/").rsplit("/", 1)[-1]
+        if artifact and (MODEL_DIRECTORY / artifact).is_file():
+            available += 1
+    return {
+        "status": "available" if available else "unavailable",
+        "available_models": available,
+        "reason": None if available else "No validated registry entry points to an artifact present on disk.",
+    }
+
+
 @router.get("/health")
 def health_check():
+    forecast_status = get_forecasting_status()
+    disease_checkpoint = SERVICE_ROOT / "models" / "disease" / "plant_disease_efficientnetb4.h5"
+    disease_status = "checkpoint_present" if disease_checkpoint.is_file() else "unavailable"
+    components = {
+        "price_forecasting": forecast_status["status"],
+        "disease_detection": disease_status,
+        "chroma_rag": "not_probed",
+    }
+    degraded = forecast_status["status"] != "available" or disease_status == "unavailable"
     return {
-        "status": "healthy",
+        "status": "degraded" if degraded else "ready",
         "service": "AgriSense AI Microservice",
         "version": "2.0.0",
-        "components": {
-            "price_forecasting": "operational",
-            "disease_detection": "operational",
-            "chroma_rag": "operational",
+        "components": components,
+        "details": {
+            "price_forecasting": forecast_status,
+            "disease_detection": {
+                "status": disease_status,
+                "checkpoint_path": str(disease_checkpoint.relative_to(SERVICE_ROOT)),
+                "runtime_loaded": "not_probed",
+            },
+            "chroma_rag": "Use /api/rag/health for runtime diagnostics.",
         },
     }
 
@@ -205,20 +251,20 @@ def health_check():
 def get_markets(state: Optional[str] = Query(None)):
     df = get_canonical_data()
     if df.empty:
-        return ["Bengaluru", "Kolar", "Mysuru", "Jind"]
+        return []
     if isinstance(state, str) and state:
         df = df[df["state"].str.lower() == state.lower()]
     markets = sorted(df["market"].dropna().unique().tolist())
-    return markets if markets else ["Bengaluru", "Kolar", "Mysuru", "Jind"]
+    return markets
 
 
 @router.get("/commodities")
 def get_commodities():
     df = get_canonical_data()
     if df.empty:
-        return ["Tomato", "Potato", "Onion", "Paddy", "Maize"]
+        return []
     commodities = sorted(df["commodity"].dropna().unique().tolist())
-    return commodities if commodities else ["Tomato", "Potato", "Onion", "Paddy", "Maize"]
+    return commodities
 
 
 @router.get("/prices")
