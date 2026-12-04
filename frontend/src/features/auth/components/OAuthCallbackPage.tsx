@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { ROUTES } from '@/config/routes';
@@ -10,8 +10,12 @@ export function OAuthCallbackPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const exchangeStarted = useRef(false);
 
   useEffect(() => {
+    if (exchangeStarted.current) return;
+    exchangeStarted.current = true;
+
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(location.search);
       const code = params.get('code');
