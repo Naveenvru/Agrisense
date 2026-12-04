@@ -21,7 +21,8 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
     done: VerifyCallback,
   ): Promise<any> {
     const { id, name, emails, photos } = profile;
-    const verifiedEmail = profile?._json?.verified_email === true;
+    const verifiedEmail =
+      profile?._json?.email_verified === true || profile?._json?.verified_email === true;
     if (!id || !verifiedEmail || !emails?.[0]?.value) {
       return done(new UnauthorizedException('Google sign-in requires a Google-verified email address.'));
     }
