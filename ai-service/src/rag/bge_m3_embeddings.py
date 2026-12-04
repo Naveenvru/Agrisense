@@ -160,6 +160,8 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
         self.dimension = BGE_M3_DIMENSION
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self._hf_model = None
+        self.backend = "deterministic_hashing_fallback"
+        self.effective_model_name = "agrisense-deterministic-hash-v1"
         self._fallback_embedder = MultilingualDeterministicDenseEmbedder(dimension=self.dimension)
 
         # Attempt lazy initialization of sentence-transformers / transformers if permitted
@@ -175,6 +177,22 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
             "model_name": self.model_name,
             "batch_size": self.batch_size,
             "dimension": self.dimension,
+            "backend": self.backend,
+            "effective_model_name": self.effective_model_name,
+        }
+
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "configured_model": self.model_name,
+            "effective_model": self.effective_model_name,
+            "backend": self.backend,
+            "dimensions": self.dimension,
+            "transformer_model_loaded": self._hf_model is not None,
+            "is_bge_m3": self._hf_model is not None,
+            "limitations": (
+                None if self._hf_model is not None
+                else "Using deterministic character/word hashing. This is not BGE-M3 and does not provide transformer-level semantic or cross-lingual retrieval."
+            ),
         }
 
     def _try_load_hf_model(self):
@@ -187,6 +205,8 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
                 device=self.device,
                 local_files_only=local_only,
             )
+            self.backend = "sentence_transformers"
+            self.effective_model_name = self.model_name
             logger.info(f"Successfully loaded {self.model_name} into memory.")
         except Exception as e:
             logger.info(
@@ -213,7 +233,8 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
                 )
                 return [e.tolist() for e in embeddings]
             except Exception as e:
-                logger.warning(f"Error in HF embedding inference: {e}. Falling back to deterministic engine.")
+                logger.exception("The configured transformer embedding model failed during inference; refusing to mix embedding spaces.")
+                raise RuntimeError("Transformer embedding inference failed; re-indexing or a consistent embedding backend is required.") from e
 
         # Deterministic Multilingual 1024-dim Dense Embedder
         embeddings_list: List[List[float]] = []
