@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 
 from api.routes import market
-from src.llm.provider import DeterministicAgronomicEngine
+from src.llm import provider
+from src.llm.provider import DeterministicAgronomicEngine, get_llm_provider
 from src.rag.bge_m3_embeddings import BgeM3EmbeddingFunction
 
 
@@ -105,3 +106,38 @@ def test_transformer_embedding_failure_does_not_mix_hashing_vectors():
         assert "refusing to mix embedding spaces" in str(error)
     else:
         raise AssertionError("Expected transformer failure to stop rather than switch vector spaces")
+
+
+
+def test_forecast_metrics_endpoint_uses_revalidated_benchmarks(tmp_path, monkeypatch):
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "forecasting_metrics_by_horizon.csv").write_text(
+        "horizon_days,model,mae,rmse,smape\\n7,Ridge,150.0,270.0,11.0\\n",
+        encoding="utf-8",
+    )
+    legacy = tmp_path / "data" / "metadata"
+    legacy.mkdir(parents=True)
+    (legacy / "model_evaluation.csv").write_text(
+        "model,val_r2\\nRidge,0.9999\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(market, "SERVICE_ROOT", tmp_path)
+
+    rows = market.get_model_metrics()
+
+    assert len(rows) == 1
+    assert rows[0]["model"] == "Ridge"
+    assert rows[0]["evaluation_scope"] == "offline_aggregate_benchmark"
+    assert rows[0]["not_a_live_prediction"] is True
+    assert "val_r2" not in rows[0]
+
+
+def test_cloud_gemini_provider_is_disabled_by_default(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-used")
+    monkeypatch.setenv("ENABLE_EXTERNAL_LLMS", "false")
+    monkeypatch.setattr(provider, "is_gemini_reachable", lambda: True)
+
+    selected = get_llm_provider(prefer_gemini=True)
+
+    assert isinstance(selected, DeterministicAgronomicEngine)
