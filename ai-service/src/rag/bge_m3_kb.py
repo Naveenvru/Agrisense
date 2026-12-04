@@ -717,18 +717,13 @@ class BgeM3AgriculturalKB:
         elif len(where_conditions) > 1:
             where_filter = {"$and": where_conditions}
 
-        try:
-            results = self.collection.query(
-                query_texts=[query_text],
-                n_results=min(n_results, 10),
-                where=where_filter,
-            )
-        except Exception as e:
-            logger.warning(f"ChromaDB query with filter failed ({e}), retrying without where filter.")
-            results = self.collection.query(
-                query_texts=[query_text],
-                n_results=min(n_results, 10),
-            )
+        # Never drop crop/category/language filters on retrieval failure; doing so
+        # can return unrelated agronomic advice as if it matched the requested crop.
+        results = self.collection.query(
+            query_texts=[query_text],
+            n_results=min(n_results, 10),
+            where=where_filter,
+        )
 
         matched_docs: List[Dict[str, Any]] = []
         space = (self.collection.metadata or {}).get("hnsw:space", "l2")
