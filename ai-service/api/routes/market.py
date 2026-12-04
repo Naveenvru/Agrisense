@@ -382,10 +382,17 @@ def batch_forecast(req: BatchForecastRequest):
 
 @router.get("/models/metrics")
 def get_model_metrics():
-    meta_path = Path("data/metadata/model_evaluation.csv")
-    if not meta_path.exists():
-        meta_path = Path(__file__).resolve().parent.parent.parent / "data" / "metadata" / "model_evaluation.csv"
-    if meta_path.exists():
-        df_eval = pd.read_csv(meta_path)
-        return df_eval.to_dict(orient="records")
-    return []
+    """Return revalidated offline benchmark metrics, never the legacy synthetic-score report."""
+    metrics_path = SERVICE_ROOT / "reports" / "forecasting_metrics_by_horizon.csv"
+    if not metrics_path.is_file():
+        return []
+    try:
+        df_eval = pd.read_csv(metrics_path)
+    except Exception:
+        logger.exception("Could not read revalidated forecasting benchmark metrics.")
+        return []
+    records = df_eval.to_dict(orient="records")
+    for record in records:
+        record["evaluation_scope"] = "offline_aggregate_benchmark"
+        record["not_a_live_prediction"] = True
+    return records
