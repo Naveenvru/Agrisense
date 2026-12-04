@@ -1,13 +1,12 @@
 """
 AgriSense AI Service — Multilingual BGE-M3 Embedding Engine
 ============================================================
-Implements 1024-dimensional multilingual dense embeddings tailored for:
-- BAAI/bge-m3 architecture specification
-- 22 scheduled Indian languages (Kannada, Hindi, Tamil, Telugu, Malayalam, Marathi, Bengali, etc.)
-- Cross-language semantic retrieval (script preservation & transliteration-aware hashing)
-- 100% offline execution with CPU memory optimization (batch_size <= 8, memory-safe)
-- Automatic fallback to deterministic multilingual subword/n-gram 1024-dim embedder
-  if sentence-transformers or huggingface weights are not yet downloaded on the host.
+Provides a ChromaDB embedding adapter with a 1024-dimensional output:
+- Uses BAAI/bge-m3 only when sentence-transformers and local model weights are available.
+- Otherwise uses a deterministic lexical hashing fallback with curated term anchors.
+- The hashing fallback is not a transformer and must not be described as BGE-M3
+  or as independently validated cross-lingual semantic retrieval.
+- Uses small batches to limit CPU/RAM consumption.
 """
 
 import hashlib
@@ -76,9 +75,9 @@ def detect_language(text: str) -> str:
 
 class MultilingualDeterministicDenseEmbedder:
     """
-    High-performance, 100% offline, deterministic multilingual 1024-dim dense embedding engine.
-    Uses multi-resolution character/word n-gram hashing across Unicode scripts.
-    Maintains semantic clustering for agronomic terms across Indian languages and English.
+    Deterministic lexical hashing baseline. It is useful for repeatable keyword/subword
+    matching, but it is not a semantic transformer and does not establish cross-lingual
+    semantic equivalence.
     """
 
     def __init__(self, dimension: int = BGE_M3_DIMENSION):
