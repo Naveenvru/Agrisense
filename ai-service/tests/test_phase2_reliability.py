@@ -1,4 +1,5 @@
-from pathlib import Path
+import json
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -64,11 +65,35 @@ def test_market_answer_does_not_substitute_another_market():
     assert "₹1,725" not in answer
 
 
-def test_market_catalogs_return_empty_when_canonical_data_is_missing(monkeypatch):
-    monkeypatch.setattr(market, "get_canonical_data", lambda: pd.DataFrame())
+def test_market_catalogs_ignore_processed_training_data_when_raw_feed_is_missing(monkeypatch):
+    monkeypatch.setattr(market, "get_market_feed_records", lambda: [])
+    monkeypatch.setattr(
+        market,
+        "get_canonical_data",
+        lambda: pd.DataFrame([{"market": "Synthetic Market", "commodity": "Tomato"}]),
+    )
 
     assert market.get_markets() == []
     assert market.get_commodities() == []
+    assert market.get_prices() == []
+
+
+def test_raw_market_feed_marks_old_observations_as_stale(monkeypatch, tmp_path):
+    feed_path = tmp_path / "karnataka_mandi_live.json"
+    old_date = (date.today() - timedelta(days=30)).strftime("%d/%m/%Y")
+    recent_date = (date.today() - timedelta(days=1)).strftime("%d/%m/%Y")
+    feed_path.write_text(json.dumps({"records": [
+        {"state": "Karnataka", "market": "Kolar APMC", "commodity": "Tomato", "arrival_date": old_date, "modal_price": 1200},
+        {"state": "Karnataka", "market": "Bengaluru APMC", "commodity": "Tomato", "arrival_date": recent_date, "modal_price": 1400},
+    ]}), encoding="utf-8")
+    monkeypatch.setattr(market, "MARKET_FEED_PATH", feed_path)
+
+    records = market.get_market_feed_records()
+
+    assert len(records) == 2
+    assert records[0]["is_stale"] is False
+    assert records[1]["is_stale"] is True
+    assert records[1]["source_provider"] == market.MARKET_DATA_SOURCE_NAME
 
 
 def test_forecasting_health_does_not_claim_models_without_registry(monkeypatch, tmp_path):
