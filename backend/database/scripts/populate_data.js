@@ -1,21 +1,25 @@
-const bcrypt = require('./node_modules/bcrypt');
-const { Client } = require('./node_modules/pg');
+const bcrypt = require('bcrypt');
+const { Client } = require('pg');
+
+const requiredEnv = ['DB_PASSWORD', 'SEED_DEMO_PASSWORD'];
+for (const key of requiredEnv) {
+  if (!process.env[key]) throw new Error(`${key} must be set before running the demo seed script.`);
+}
 
 const client = new Client({
-  host: 'localhost',
-  port: 5432,
-  user: 'postgres',
-  password: 'Naveen@7259',
-  database: 'agrisense_db'
+  host: process.env.DB_HOST || 'localhost',
+  port: Number(process.env.DB_PORT || 5432),
+  user: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME || 'agrisense_db',
 });
 
 async function populate() {
   await client.connect();
   console.log('Connected to PostgreSQL for seeding 50-60+ rich records...');
 
-  const defaultPassword = 'Password@123';
-  const passwordHash = await bcrypt.hash(defaultPassword, 10);
-  console.log('Generated bcrypt password hash for default login Password@123');
+  const passwordHash = await bcrypt.hash(process.env.SEED_DEMO_PASSWORD, 12);
+  console.log('Generated password hashes from the configured SEED_DEMO_PASSWORD.');
 
   // ==========================================
   // 1. SEED / UPSERT USERS
@@ -26,7 +30,6 @@ async function populate() {
     { name: 'Suresh Kumar (Nashik Farmer)', email: 'suresh.farmer@agrisense.io', role: 'farmer', phone: '+91 98765 22222', lang: 'hi' },
     { name: 'Ananya Deshmukh (Wholesale Buyer)', email: 'buyer@agrisense.io', role: 'buyer', phone: '+91 98765 33333', lang: 'en' },
     { name: 'Vikram Malhotra (Retail Buyer)', email: 'vikram.buyer@agrisense.io', role: 'buyer', phone: '+91 98765 44444', lang: 'en' },
-    { name: 'AgriSense Admin', email: 'admin@agrisense.io', role: 'admin', phone: '+91 98765 55555', lang: 'en' },
   ];
 
   const userIds = {};
