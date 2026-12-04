@@ -203,7 +203,7 @@ def rag_stream(req: RAGChatRequest):
 @router.post("/search")
 def rag_search(req: RAGSearchRequest):
     """
-    Performs raw semantic search on `agrisense_bge_m3_v1`.
+    Performs vector search on `agrisense_bge_m3_v1` using the active, reported embedding backend.
     """
     kb = get_kb()
     results = kb.query_knowledge(
