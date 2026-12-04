@@ -1,4 +1,4 @@
-import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
 import { UserRole } from '../../users/user.entity';
 
 export class RegisterDto {
@@ -19,9 +19,11 @@ export class RegisterDto {
   @IsOptional()
   phoneNumber?: string;
 
-  @IsEnum(UserRole, { message: 'Role must be farmer, buyer, or admin' })
+  @IsIn([UserRole.FARMER, UserRole.BUYER], {
+    message: 'Role must be farmer or buyer',
+  })
   @IsNotEmpty()
-  role: UserRole;
+  role: UserRole.FARMER | UserRole.BUYER;
 
   @IsString()
   @IsOptional()
