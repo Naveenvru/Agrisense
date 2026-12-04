@@ -25,6 +25,7 @@ Phase 2 hardens the AI/ML paths so the service does not present fabricated marke
 - Forecast model loading remains registry-gated and fails closed when no validated model registry exists.
 - Malformed registries and model-load errors now return an unavailable model state instead of an unhandled server error.
 - Forecast health reports how many validated registry entries point to artifacts that are actually present.
+- The model-metrics endpoint now serves the revalidated horizon benchmark report and labels rows as offline aggregate benchmarks, rather than exposing the legacy synthetic-score CSV as current model metrics.
 - The repository contains older artifacts under `models/forecasting/`, but the serving route expects a validated Stage 5 registry and compatible model interface under `models/stage5-v1/`. No matching registry is currently present on this branch.
 - Existing aggregate evaluation files include suspicious near-perfect historical Ridge metrics; the forensic revalidation report itself warns that the old high score arose from synthetic/interpolated regularity. Those legacy artifacts were not silently promoted into production inference.
 
