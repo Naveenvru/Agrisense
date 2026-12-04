@@ -61,7 +61,16 @@ async def lifespan(app: FastAPI):
         rag = AgriculturalRAG()
         logger.info(f"ChromaDB Vector Store loaded ({rag.collection.count()} advisories)")
         bge_kb = BgeM3AgriculturalKB()
-        logger.info(f"BGE-M3 Multilingual Vector Store loaded ({bge_kb.count()} advisories)")
+        stats = bge_kb.get_stats()
+        if stats.get("is_bge_m3"):
+            logger.info("Transformer embedding model %s loaded (%s advisories).", stats["embedding_model"], stats["document_count"])
+        else:
+            logger.warning(
+                "RAG is using %s rather than BGE-M3 (%s advisories): %s",
+                stats.get("embedding_backend"),
+                stats.get("document_count"),
+                stats.get("embedding_limitations"),
+            )
     except Exception as e:
         logger.warning(f"ChromaDB initialization notice: {e}")
 
