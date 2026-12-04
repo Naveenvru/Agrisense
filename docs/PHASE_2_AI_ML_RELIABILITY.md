@@ -73,7 +73,7 @@ For the AI service, copy `.env.example` to `.env` and set only the integrations 
 
 - `OLLAMA_BASE_URL` and `OLLAMA_MODEL` for local Ollama.
 - `GEMINI_API_KEY`, `GEMINI_MODEL`, and `ENABLE_EXTERNAL_LLMS=true` only when cloud Gemini calls are intended.
-- `ALLOW_HF_DOWNLOAD=false` keeps BGE-M3 loading local-only. If transformer weights are not already cached, the service truthfully reports the deterministic fallback.
+- `ALLOW_HF_DOWNLOAD=false` keeps BGE-M3 loading local-only. The current requirements do not install `sentence-transformers`; the real BGE-M3 backend therefore remains unavailable unless that package and the model weights are separately provisioned. Without them, the service truthfully reports the deterministic fallback.
 
 Never commit real API keys or credentials.
 
