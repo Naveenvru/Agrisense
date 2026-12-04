@@ -192,7 +192,7 @@ def rag_stream(req: RAGChatRequest):
         # generation here could diverge from the cited answer above.
         for word in full_text.split(" "):
             token_payload = {"type": "token", "token": word + " "}
-            yield f"data: {json.dumps(token_payload, ensure_ascii=False)}\\n\\n"
+            yield f"data: {json.dumps(token_payload, ensure_ascii=False)}\n\n"
 
         done_payload = {"type": "done"}
         yield f"data: {json.dumps(done_payload)}\n\n"
