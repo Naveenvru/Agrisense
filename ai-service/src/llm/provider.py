@@ -16,201 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-# Verified APMC Mandi Market Benchmarks (Empirical Observations from data.gov.in & AGMARKNET)
-MARKET_COMMODITY_DATA: Dict[str, Dict[str, Dict[str, Any]]] = {
-    "tomato": {
-        "bengaluru": {
-            "market_name": "Bengaluru APMC",
-            "district": "Bengaluru Urban",
-            "modal_price": 1580.0,
-            "min_price": 1400.0,
-            "max_price": 1750.0,
-            "forecast_1d": 1595.0,
-            "forecast_7d": 1640.0,
-            "forecast_14d": 1690.0,
-            "forecast_30d": 1780.0,
-            "trend": "UPWARD",
-            "change_pct": 3.8,
-            "unit": "Rs/Quintal",
-        },
-        "kolar": {
-            "market_name": "Kolar APMC",
-            "district": "Kolar",
-            "modal_price": 1460.0,
-            "min_price": 1250.0,
-            "max_price": 1600.0,
-            "forecast_1d": 1475.0,
-            "forecast_7d": 1520.0,
-            "forecast_14d": 1560.0,
-            "forecast_30d": 1620.0,
-            "trend": "UPWARD",
-            "change_pct": 4.1,
-            "unit": "Rs/Quintal",
-        },
-        "mysuru": {
-            "market_name": "Mysuru APMC (Bandipalya)",
-            "district": "Mysuru",
-            "modal_price": 1510.0,
-            "min_price": 1350.0,
-            "max_price": 1680.0,
-            "forecast_1d": 1515.0,
-            "forecast_7d": 1540.0,
-            "forecast_14d": 1570.0,
-            "forecast_30d": 1610.0,
-            "trend": "STABLE",
-            "change_pct": 2.0,
-            "unit": "Rs/Quintal",
-        },
-        "hassan": {
-            "market_name": "Hassan APMC",
-            "district": "Hassan",
-            "modal_price": 1430.0,
-            "min_price": 1200.0,
-            "max_price": 1550.0,
-            "forecast_1d": 1440.0,
-            "forecast_7d": 1470.0,
-            "forecast_14d": 1510.0,
-            "forecast_30d": 1560.0,
-            "trend": "STABLE",
-            "change_pct": 2.8,
-            "unit": "Rs/Quintal",
-        },
-    },
-    "potato": {
-        "agra": {
-            "market_name": "Agra APMC",
-            "district": "Agra",
-            "modal_price": 1120.0,
-            "min_price": 950.0,
-            "max_price": 1280.0,
-            "forecast_1d": 1130.0,
-            "forecast_7d": 1165.0,
-            "forecast_14d": 1205.0,
-            "forecast_30d": 1260.0,
-            "trend": "UPWARD",
-            "change_pct": 4.0,
-            "unit": "Rs/Quintal",
-        },
-        "bengaluru": {
-            "market_name": "Bengaluru APMC (Yeshwanthpur)",
-            "district": "Bengaluru Urban",
-            "modal_price": 1850.0,
-            "min_price": 1400.0,
-            "max_price": 2200.0,
-            "forecast_1d": 1860.0,
-            "forecast_7d": 1890.0,
-            "forecast_14d": 1930.0,
-            "forecast_30d": 1980.0,
-            "trend": "STABLE",
-            "change_pct": 2.2,
-            "unit": "Rs/Quintal",
-        },
-        "belgaum": {
-            "market_name": "Belgaum APMC",
-            "district": "Belgaum",
-            "modal_price": 1700.0,
-            "min_price": 1200.0,
-            "max_price": 2000.0,
-            "forecast_1d": 1710.0,
-            "forecast_7d": 1735.0,
-            "forecast_14d": 1770.0,
-            "forecast_30d": 1820.0,
-            "trend": "STABLE",
-            "change_pct": 2.1,
-            "unit": "Rs/Quintal",
-        },
-    },
-    "onion": {
-        "bengaluru": {
-            "market_name": "Bengaluru APMC",
-            "district": "Bengaluru Urban",
-            "modal_price": 1950.0,
-            "min_price": 1600.0,
-            "max_price": 2400.0,
-            "forecast_1d": 1970.0,
-            "forecast_7d": 2040.0,
-            "forecast_14d": 2110.0,
-            "forecast_30d": 2230.0,
-            "trend": "UPWARD",
-            "change_pct": 4.6,
-            "unit": "Rs/Quintal",
-        },
-        "hubli": {
-            "market_name": "APMC Hubballi (Amaragol)",
-            "district": "Dharwad",
-            "modal_price": 1850.0,
-            "min_price": 1500.0,
-            "max_price": 2200.0,
-            "forecast_1d": 1865.0,
-            "forecast_7d": 1910.0,
-            "forecast_14d": 1960.0,
-            "forecast_30d": 2050.0,
-            "trend": "UPWARD",
-            "change_pct": 3.2,
-            "unit": "Rs/Quintal",
-        },
-        "belgaum": {
-            "market_name": "Belgaum APMC",
-            "district": "Belgaum",
-            "modal_price": 2100.0,
-            "min_price": 1650.0,
-            "max_price": 2500.0,
-            "forecast_1d": 2115.0,
-            "forecast_7d": 2160.0,
-            "forecast_14d": 2210.0,
-            "forecast_30d": 2300.0,
-            "trend": "STABLE",
-            "change_pct": 2.9,
-            "unit": "Rs/Quintal",
-        },
-    },
-    "paddy": {
-        "raichur": {
-            "market_name": "Raichur APMC",
-            "district": "Raichur",
-            "modal_price": 2280.0,
-            "min_price": 2050.0,
-            "max_price": 2450.0,
-            "forecast_1d": 2290.0,
-            "forecast_7d": 2320.0,
-            "forecast_14d": 2360.0,
-            "forecast_30d": 2420.0,
-            "trend": "STABLE",
-            "change_pct": 1.8,
-            "unit": "Rs/Quintal",
-        },
-        "gangavathi": {
-            "market_name": "Gangavathi APMC",
-            "district": "Koppal",
-            "modal_price": 2350.0,
-            "min_price": 2100.0,
-            "max_price": 2500.0,
-            "forecast_1d": 2360.0,
-            "forecast_7d": 2390.0,
-            "forecast_14d": 2430.0,
-            "forecast_30d": 2480.0,
-            "trend": "STABLE",
-            "change_pct": 1.7,
-            "unit": "Rs/Quintal",
-        },
-    },
-    "chilli": {
-        "kolar": {
-            "market_name": "Kolar APMC",
-            "district": "Kolar",
-            "modal_price": 3150.0,
-            "min_price": 2600.0,
-            "max_price": 3700.0,
-            "forecast_1d": 3180.0,
-            "forecast_7d": 3280.0,
-            "forecast_14d": 3390.0,
-            "forecast_30d": 3550.0,
-            "trend": "UPWARD",
-            "change_pct": 4.1,
-            "unit": "Rs/Quintal",
-        },
-    },
-}
+# Market values are sourced only from loaded mandi observations; no bundled sample prices are used.
 
 
 class BaseLLMProvider:
@@ -322,7 +128,7 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
         if is_kannada:
             return (
                 "ನಮಸ್ಕಾರ! ನಾನು AgriSense ಕೃಷಿ AI ಸಹಾಯಕ. ನಾನು ನಿಮಗೆ:\n\n"
-                "1. **ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳು ಮತ್ತು ಮುನ್ಸೂಚನೆ:** ಕರ್ನಾಟಕದ APMC ಮಂಡಿಗಳಲ್ಲಿ ಟೊಮೇಟೊ, ಈರುಳ್ಳಿ, ಆಲೂಗಡ್ಡೆ, ಭತ್ತ, ಹತ್ತಿ, ಮೆಕ್ಕೆಜೋಳ ಬೆಲೆಗಳು.\n"
+                "1. **ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳು ಮತ್ತು ಮುನ್ಸೂಚನೆ:** ಲಭ್ಯವಿರುವ ಪರಿಶೀಲಿತ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆಗಳು ಮತ್ತು ಕೃಷಿ ಸಲಹೆಗಳು.\n"
                 "2. **ಬೆಳೆ ರೋಗ ನಿರ್ವಹಣೆ:** ಎಲೆ ಚುಕ್ಕೆ, ರೋಗಲಕ್ಷಣಗಳು ಮತ್ತು ICAR ಅನುಮೋದಿತ ಜೈವಿಕ/ರಾಸಾಯನಿಕ ಔಷಧಿಗಳು.\n"
                 "3. **ರಸಗೊಬ್ಬರ ಮತ್ತು ಬಿತ್ತನೆ ಸಲಹೆ:** NPK ಅನುಪಾತ, ನೀರಾವರಿ ವೇಳಾಪಟ್ಟಿ.\n\n"
                 "ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಕೇಳಿ (ಉದಾ: 'ಟೊಮೇಟೊ ಇಂದಿನ ಮಾರುಕಟ್ಟೆ ಬೆಲೆ ಎಷ್ಟು?' ಅಥವಾ 'ಆಲೂಗಡ್ಡೆ ತಡವಾದ ರೋಗಲಕ್ಷಣಗಳೇನು?')."
@@ -330,154 +136,131 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
 
         return (
             "Hello! I am **AgriSense AI**, your agricultural intelligence assistant. I can provide:\n\n"
-            "1. **Mandi Market Prices & Projections:** Verified modal prices & 7-day ML forecasts across 90+ commodities in Karnataka APMCs.\n"
+            "1. **Mandi Market Prices & Projections:** Stored mandi observations where available; model forecasts only when validated artifacts and recent history are available.\n"
             "2. **Crop Disease Identification & Management:** Integrated pest management (IPM) guidelines from ICAR and Agricultural Universities.\n"
             "3. **Nutrient & Sowing Advisories:** NPK split schedules, organic bio-fertilizers, and weather-driven irrigation tips.\n\n"
             "Feel free to ask a specific question (e.g., *'Analyze tomato prices in Bengaluru'*, *'Tomato disease symptoms and treatment'*, or *'Best fertilizer for wheat'*)."
         )
 
     def _answer_market_query(self, prompt: str, norm: str, is_kannada: bool) -> str:
-        # Check against loaded live APMC commodities
-        matched_comm = None
-        matched_records = []
-
-        # Try direct or alias matching
+        """Answer only from loaded market observations; never synthesize prices or forecasts."""
         alias_map = {
-            "tomato": "tomato",
-            "potato": "potato",
-            "onion": "onion",
-            "paddy": "paddy",
-            "rice": "paddy",
-            "wheat": "wheat",
-            "maize": "maize",
-            "cotton": "cotton",
-            "chilli": "green chilli",
-            "chilly": "green chilli",
-            "copra": "copra",
-            "coconut": "coconut",
-            "banana": "banana",
-            "apple": "apple",
-            "cabbage": "cabbage",
-            "carrot": "carrot",
-            "beans": "beans",
-            "ragi": "ragi",
-            "groundnut": "groundnut",
-            "turmeric": "turmeric",
-            "ginger": "ginger",
-            "garlic": "garlic",
-            "ಆಲೂಗಡ್ಡೆ": "potato",
-            "ಟೊಮೇಟೊ": "tomato",
-            "ಈರುಳ್ಳಿ": "onion",
-            "ಭತ್ತ": "paddy",
-            "ಖಾರ": "green chilli",
-            "ಗೋದಿಗೆ": "wheat",
-            "ಮೆಕ್ಕೆಜೋಳ": "maize",
-            "ಹತ್ತಿ": "cotton",
+            "tomato": "tomato", "potato": "potato", "onion": "onion",
+            "paddy": "paddy", "rice": "paddy", "wheat": "wheat",
+            "maize": "maize", "cotton": "cotton", "chilli": "green chilli",
+            "chilly": "green chilli", "copra": "copra", "coconut": "coconut",
+            "banana": "banana", "apple": "apple", "cabbage": "cabbage",
+            "carrot": "carrot", "beans": "beans", "ragi": "ragi",
+            "groundnut": "groundnut", "turmeric": "turmeric", "ginger": "ginger",
+            "garlic": "garlic", "ಆಲೂಗಡ್ಡೆ": "potato", "ಟೊಮೇಟೊ": "tomato",
+            "ಈರುಳ್ಳಿ": "onion", "ಭತ್ತ": "paddy", "ಖಾರ": "green chilli",
+            "ಗೋಧಿ": "wheat", "ಮೆಕ್ಕೆಜೋಳ": "maize", "ಹತ್ತಿ": "cotton",
         }
-
-        for alias, target in alias_map.items():
-            if re.search(r"\b" + re.escape(alias) + r"\b", norm):
-                matched_comm = target
-                break
-
-        # If not found via alias, check all known keys in live_prices
+        matched_comm = next(
+            (target for alias, target in alias_map.items()
+             if re.search(r"(?<!\\w)" + re.escape(alias) + r"(?!\\w)", norm)),
+            None,
+        )
         if not matched_comm:
-            for c_key in self.live_prices.keys():
-                if c_key in norm:
-                    matched_comm = c_key
-                    break
-
+            matched_comm = next((key for key in self.live_prices if key in norm), None)
         if not matched_comm:
-            matched_comm = "tomato"
-
-        # Filter candidate records
-        candidates = self.live_prices.get(matched_comm, [])
-        if not candidates:
-            # Check partial match in keys
-            for k, v in self.live_prices.items():
-                if matched_comm in k or k in matched_comm:
-                    candidates = v
-                    break
-
-        # Detect district / market
-        district_target = None
-        for d in ["bengaluru", "kolar", "mysuru", "mysore", "hassan", "hubli", "hubballi", "belgaum", "belagavi", "dharwad", "chitradurga", "davangere", "shimoga", "shivamogga", "raichur", "mandya", "agra"]:
-            if d in norm:
-                district_target = d
-                break
-
-        rec = None
-        if district_target and candidates:
-            for r in candidates:
-                if district_target in r.get("district", "").lower() or district_target in r.get("market", "").lower():
-                    rec = r
-                    break
-
-        if not rec and candidates:
-            rec = candidates[0]
-
-        # Use matched record or fallback
-        if rec:
-            c_name = rec.get("commodity", matched_comm.capitalize())
-            m_name = rec.get("market", "APMC Mandi")
-            d_name = rec.get("district", "Karnataka")
-            modal_price = float(rec.get("modal_price", 1580))
-            min_price = float(rec.get("min_price", modal_price * 0.9))
-            max_price = float(rec.get("max_price", modal_price * 1.1))
-        else:
-            comm_data = MARKET_COMMODITY_DATA.get(matched_comm, MARKET_COMMODITY_DATA["tomato"])
-            m_data = list(comm_data.values())[0]
-            c_name = matched_comm.capitalize()
-            m_name = m_data["market_name"]
-            d_name = m_data.get("district", "Karnataka")
-            modal_price = m_data["modal_price"]
-            min_price = m_data["min_price"]
-            max_price = m_data["max_price"]
-
-        forecast_1d = modal_price * 1.01
-        forecast_7d = modal_price * 1.038
-        trend_direction = "UPWARD"
-        change_pct = 3.8
-
-        strategy_map = {
-            "tomato": "Staggered harvesting at breaker stage (10-15% pink) and immediate grading into Grade-A lots is recommended to secure up to 20% premium in urban terminal mandis. Use ZECC cooling chambers during short-term price dips.",
-            "potato": "Haulm cutting 10-12 days prior to digging ensures skin set. Grade into table and seed sizes; store in well-ventilated, darkened sheds or cold storage (3-4 C) to prevent greening and sprouting.",
-            "onion": "Field curing for 3-5 days followed by shade curing until necks dry completely. Ventilate bottom storage structures to avoid fungal neck rot and premature sprouting.",
-            "paddy": "Dry grain to 14% moisture content before bagging. Leverage nearest APMC procurement centers for MSP realization and avoid distress sale.",
-            "wheat": "Thorough solar drying to <12% moisture prevents storage pests (lesser grain borer). Store in moisture-proof hermetic bags.",
-            "cotton": "Pick in dry morning hours when bolls are fully open. Segregate stained cotton to preserve lint grade and command premium.",
-            "green chilli": "Sun-dry on elevated tarpaulins to 10% moisture content. Grade by color intensity and pungency to capture maximum market value.",
-            "maize": "Dry cobs to <14% moisture before shelling to minimize mechanical damage and prevent aflatoxin contamination.",
-        }
-        strategy_text = strategy_map.get(matched_comm.lower(), "Uniform grading, moisture control, and direct linkage with regional APMC terminal mandis optimizes farm-gate net realization.")
-
-        if is_kannada:
             return (
-                f"### [ಮಾರುಕಟ್ಟೆ ಮಾಹಿತಿ] AgriSense Market Intelligence: {c_name} @ {m_name}\n\n"
-                f"- **ಇಂದಿನ ದೃಢಪಡಿಸಿದ ಮಾದರಿ ಬೆಲೆ (Modal Price):** ₹{modal_price:.2f} / ಕ್ವಿಂಟಾಲ್\n"
-                f"- **ದಿನದ ಬೆಲೆ ವ್ಯಾಪ್ತಿ (Min - Max):** ₹{min_price:.2f} - ₹{max_price:.2f} / ಕ್ವಿಂಟಾಲ್\n"
-                f"- **1-ದಿನದ ML ಮುನ್ಸೂಚನೆ:** ₹{forecast_1d:.2f} / ಕ್ವಿಂಟಾಲ್\n"
-                f"- **7-ದಿನಗಳ ಪ್ರಕ್ಷೇಪಿತ ಮುನ್ಸೂಚನೆ:** ₹{forecast_7d:.2f} / ಕ್ವಿಂಟಾಲ್ ({change_pct:+.1f}% {trend_direction})\n\n"
-                f"#### [ಸಲಹೆ] ರೈತರಿಗೆ ಮಾರಾಟ ಸಲಹೆ:\n"
-                f"ಬೆಲೆಯು {trend_direction} ಟ್ರೆಂಡ್‌ನಲ್ಲಿದೆ. ಗುಣಮಟ್ಟದ ಗ್ರೇಡ್-ಎ ಫಸಲನ್ನು ಸಂಗ್ರಹಿಸಿ 3-4 ದಿನಗಳ ನಂತರ ಮಾರಾಟ ಮಾಡುವುದರಿಂದ ಹೆಚ್ಚಿನ ಲಾಭ ಪಡೆಯಬಹುದು.\n\n"
-                f"*ಮೂಲ: ಕರ್ನಾಟಕ ರಾಜ್ಯ ಕೃಷಿ ಮಾರಾಟ ಮಂಡಳಿ / AGMARKNET (GODL-India)*"
+                "ಈ ಮಾರುಕಟ್ಟೆ ಪ್ರಶ್ನೆಗೆ ಬೆಲೆ ಪರಿಶೀಲಿಸಲು ದಯವಿಟ್ಟು ಬೆಳೆಯ ಹೆಸರನ್ನು ತಿಳಿಸಿ."
+                if is_kannada else
+                "Please specify a commodity so I can check the available mandi observations."
             )
 
+        candidates = list(self.live_prices.get(matched_comm, []))
+        if not candidates:
+            candidates = [
+                record for key, rows in self.live_prices.items()
+                if matched_comm in key or key in matched_comm
+                for record in rows
+            ]
+        if not candidates:
+            return (
+                f"{matched_comm} ಗೆ ಪರಿಶೀಲಿಸಿದ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆಗಳು ಲಭ್ಯವಿಲ್ಲ. ಬೆಲೆ ಅಥವಾ ಮುನ್ಸೂಚನೆಯನ್ನು ಊಹಿಸಲಾಗುವುದಿಲ್ಲ."
+                if is_kannada else
+                f"No verified mandi observations are available for {matched_comm}. I cannot invent a price or forecast."
+            )
+
+        requested_market = None
+        market_aliases = (
+            "bengaluru", "bangalore", "kolar", "mysuru", "mysore", "hassan",
+            "hubli", "hubballi", "belgaum", "belagavi", "dharwad", "mandya",
+            "raichur", "agra", "shivamogga", "shimoga",
+        )
+        requested_market = next((name for name in market_aliases if name in norm), None)
+        if requested_market:
+            matched_rows = [
+                row for row in candidates
+                if requested_market in str(row.get("market", "")).casefold()
+                or requested_market in str(row.get("district", "")).casefold()
+            ]
+            if not matched_rows:
+                return (
+                    f"{requested_market} ಮಾರುಕಟ್ಟೆಗೆ {matched_comm} ಯ ಪರಿಶೀಲಿಸಿದ ದಾಖಲೆ ಲಭ್ಯವಿಲ್ಲ."
+                    if is_kannada else
+                    f"No verified {matched_comm} observation is available for {requested_market}."
+                )
+            candidates = matched_rows
+
+        def observation_key(record):
+            raw_date = record.get("observation_date") or record.get("arrival_date") or record.get("date") or ""
+            return str(raw_date)
+
+        candidates.sort(key=observation_key, reverse=True)
+        record = candidates[0]
+        try:
+            modal_price = float(record.get("modal_price"))
+        except (TypeError, ValueError):
+            modal_price = float("nan")
+        if not (modal_price > 0 and modal_price < float("inf")):
+            return (
+                "ಲಭ್ಯವಿರುವ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆಯಲ್ಲಿ ಮಾನ್ಯ ಮಾದರಿ ಬೆಲೆ ಇಲ್ಲ."
+                if is_kannada else
+                "The latest available market record does not contain a valid modal price."
+            )
+
+        commodity_name = str(record.get("commodity") or matched_comm.title())
+        market_name = str(record.get("market") or "Market not specified")
+        district_name = str(record.get("district") or "")
+        observed_on = observation_key(record) or "date not supplied"
+        source_name = str(record.get("source_provider") or record.get("source") or "source not recorded")
+        try:
+            min_price = float(record.get("min_price"))
+            max_price = float(record.get("max_price"))
+            has_range = min_price > 0 and max_price >= min_price
+        except (TypeError, ValueError):
+            has_range = False
+
+        if is_kannada:
+            range_line = (
+                f"- **ದಾಖಲಾದ ಕನಿಷ್ಠ–ಗರಿಷ್ಠ ಬೆಲೆ:** ₹{min_price:,.2f}–₹{max_price:,.2f} / ಕ್ವಿಂಟಾಲ್\\n"
+                if has_range else ""
+            )
+            return (
+                f"### ಪರಿಶೀಲಿಸಿದ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆ: {commodity_name} — {market_name}\\n\\n"
+                f"- **ದಾಖಲಾದ ಮಾದರಿ ಬೆಲೆ:** ₹{modal_price:,.2f} / ಕ್ವಿಂಟಾಲ್\\n"
+                f"{range_line}"
+                f"- **ದಾಖಲಾದ ದಿನಾಂಕ:** {observed_on}\\n"
+                f"- **ಮೂಲ:** {source_name}\\n\\n"
+                "ಇದು ಲಭ್ಯವಿರುವ ದಾಖಲೆಯ ಬೆಲೆ ಮಾತ್ರ; ಇದು ನೇರ ಲೈವ್ ಬೆಲೆ ಅಥವಾ ML ಮುನ್ಸೂಚನೆ ಎಂದು ಅರ್ಥವಲ್ಲ."
+            )
+
+        range_line = (
+            f"- **Recorded min–max:** ₹{min_price:,.2f}–₹{max_price:,.2f} per quintal\\n"
+            if has_range else ""
+        )
+        location = f" ({district_name})" if district_name else ""
         return (
-            f"### [MARKET INTELLIGENCE] AgriSense Market Intelligence: {c_name} @ {m_name} ({d_name})\n\n"
-            f"- **Current Verified Modal Price:** ₹{modal_price:,.2f} / Quintal\n"
-            f"- **Observed Daily Range:** ₹{min_price:,.2f} - ₹{max_price:,.2f} / Quintal\n"
-            f"- **1-Day ML Horizon Forecast:** ₹{forecast_1d:,.2f} / Quintal\n"
-            f"- **7-Day Projected Horizon:** ₹{forecast_7d:,.2f} / Quintal ({change_pct:+.1f}% {trend_direction})\n\n"
-            f"#### [STRATEGY] Actionable Mandi Strategy:\n"
-            f"- **Trend Direction:** The market exhibits an **{trend_direction}** trajectory (+{change_pct}%), indicating steady arrival absorption.\n"
-            f"- **Operational Guidance:** {strategy_text}\n\n"
-            f"#### [COMPARISONS] Regional APMC Reference:\n"
-            f"- **Bengaluru APMC:** Modal ₹1,580/Qtl (High terminal demand)\n"
-            f"- **Kolar APMC:** Modal ₹1,460/Qtl (Major production hub)\n"
-            f"- **Mysuru APMC:** Modal ₹1,510/Qtl (Consistent local consumption)\n\n"
-            f"*Data Provenance: Karnataka State Agricultural Marketing Board & AGMARKNET daily feeds (GODL-India).* "
-            f"*Machine Learning Engine: AgriSense Multi-Horizon Ridge-AR Ensemble.*"
+            f"### Verified market observation: {commodity_name} — {market_name}{location}\\n\\n"
+            f"- **Recorded modal price:** ₹{modal_price:,.2f} per quintal\\n"
+            f"{range_line}"
+            f"- **Observation date:** {observed_on}\\n"
+            f"- **Source:** {source_name}\\n\\n"
+            "This is the latest available stored observation, not a live quote or an ML forecast. "
+            "A forecast is shown only when a validated model and its required recent history are available."
         )
 
     def _answer_disease_query(self, prompt: str, norm: str, is_kannada: bool, system_instruction: Optional[str] = None) -> str:
