@@ -9,6 +9,7 @@ import {
   HttpStatus,
   Res,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
@@ -68,16 +69,25 @@ export class AuthController {
       name,
       oauthUser.googleId,
     );
-    const { accessToken } = this.authService.generateToken(user);
-    
-    // Redirect to React frontend (Vite default port is 5173) with JWT token in query parameter
-    res.redirect(`${frontendUrl}/oauth-callback?token=${accessToken}`);
+    const code = this.authService.createOAuthExchangeCode(user);
+    // Only a short-lived, single-use opaque code crosses the browser redirect.
+    res.redirect(`${frontendUrl}/oauth-callback?code=${encodeURIComponent(code)}`);
   }
 
   @ApiOperation({ summary: 'Begin Google linking using a short-lived account settings ticket' })
   @Get('google/link')
   @UseGuards(GoogleLinkGuard)
   async googleLink() {}
+
+  @ApiOperation({ summary: 'Exchange a short-lived Google sign-in code for an application session' })
+  @Post('google/exchange')
+  @HttpCode(HttpStatus.OK)
+  async exchangeGoogleCode(@Body('code') code: string) {
+    if (typeof code !== 'string' || code.length < 40 || code.length > 128) {
+      throw new BadRequestException('A valid Google sign-in code is required.');
+    }
+    return this.authService.exchangeOAuthCode(code);
+  }
 
   @ApiOperation({ summary: 'Get current user profile (Protected)' })
   @ApiBearerAuth()
