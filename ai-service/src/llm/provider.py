@@ -52,7 +52,7 @@ class GeminiLLMProvider(BaseLLMProvider):
     def generate_response(self, prompt: str, system_instruction: Optional[str] = None) -> str:
         if not self._client or not is_gemini_reachable():
             raise RuntimeError("Gemini API is not configured or the Google API endpoint is unreachable.")
-        full_prompt = f"{system_instruction}\\n\\n{prompt}" if system_instruction else prompt
+        full_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
         response = self._client.models.generate_content(
             model=self.model_name,
             contents=full_prompt,
@@ -228,29 +228,29 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
 
         if is_kannada:
             range_line = (
-                f"- **ದಾಖಲಾದ ಕನಿಷ್ಠ–ಗರಿಷ್ಠ ಬೆಲೆ:** ₹{min_price:,.2f}–₹{max_price:,.2f} / ಕ್ವಿಂಟಾಲ್\\n"
+                f"- **ದಾಖಲಾದ ಕನಿಷ್ಠ–ಗರಿಷ್ಠ ಬೆಲೆ:** ₹{min_price:,.2f}–₹{max_price:,.2f} / ಕ್ವಿಂಟಾಲ್\n"
                 if has_range else ""
             )
             return (
-                f"### ಪರಿಶೀಲಿಸಿದ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆ: {commodity_name} — {market_name}\\n\\n"
-                f"- **ದಾಖಲಾದ ಮಾದರಿ ಬೆಲೆ:** ₹{modal_price:,.2f} / ಕ್ವಿಂಟಾಲ್\\n"
+                f"### ಪರಿಶೀಲಿಸಿದ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆ: {commodity_name} — {market_name}\n\n"
+                f"- **ದಾಖಲಾದ ಮಾದರಿ ಬೆಲೆ:** ₹{modal_price:,.2f} / ಕ್ವಿಂಟಾಲ್\n"
                 f"{range_line}"
-                f"- **ದಾಖಲಾದ ದಿನಾಂಕ:** {observed_on}\\n"
-                f"- **ಮೂಲ:** {source_name}\\n\\n"
+                f"- **ದಾಖಲಾದ ದಿನಾಂಕ:** {observed_on}\n"
+                f"- **ಮೂಲ:** {source_name}\n\n"
                 "ಇದು ಲಭ್ಯವಿರುವ ದಾಖಲೆಯ ಬೆಲೆ ಮಾತ್ರ; ಇದು ನೇರ ಲೈವ್ ಬೆಲೆ ಅಥವಾ ML ಮುನ್ಸೂಚನೆ ಎಂದು ಅರ್ಥವಲ್ಲ."
             )
 
         range_line = (
-            f"- **Recorded min–max:** ₹{min_price:,.2f}–₹{max_price:,.2f} per quintal\\n"
+            f"- **Recorded min–max:** ₹{min_price:,.2f}–₹{max_price:,.2f} per quintal\n"
             if has_range else ""
         )
         location = f" ({district_name})" if district_name else ""
         return (
-            f"### Verified market observation: {commodity_name} — {market_name}{location}\\n\\n"
-            f"- **Recorded modal price:** ₹{modal_price:,.2f} per quintal\\n"
+            f"### Verified market observation: {commodity_name} — {market_name}{location}\n\n"
+            f"- **Recorded modal price:** ₹{modal_price:,.2f} per quintal\n"
             f"{range_line}"
-            f"- **Observation date:** {observed_on}\\n"
-            f"- **Source:** {source_name}\\n\\n"
+            f"- **Observation date:** {observed_on}\n"
+            f"- **Source:** {source_name}\n\n"
             "This is the latest available stored observation, not a live quote or an ML forecast. "
             "A forecast is shown only when a validated model and its required recent history are available."
         )
