@@ -2,7 +2,7 @@
 AgriSense AI Service — Multilingual LangChain Agricultural RAG Agent (Phase 5)
 ==============================================================================
 Wires LangChain prompt templates, conversation context, and memory with:
-- ChromaDB collection `agrisense_bge_m3_v1` (1024-dim BGE-M3 vectors)
+- ChromaDB collection `agrisense_bge_m3_v1` (1024-dim embeddings; BGE-M3 only when local transformer weights are loaded)
 - Local LLM inference (Ollama `gemma3:4b` / OfflineAgronomicSynthesizer)
 - Multilingual prompt formatting supporting 22 Indian languages with special
   optimization for Kannada, Hindi, and English.
