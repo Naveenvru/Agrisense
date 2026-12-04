@@ -150,7 +150,7 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
         }
         matched_comm = next(
             (target for alias, target in alias_map.items()
-             if re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\\w)", norm)),
+             if re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", norm)),
             None,
         )
         if not matched_comm:
