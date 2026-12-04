@@ -35,40 +35,32 @@ def is_gemini_reachable() -> bool:
 
 
 class GeminiLLMProvider(BaseLLMProvider):
-    """Integrates Google Gemini API using environment variables with timeout safeguard."""
+    """Google Gemini provider using the current google-genai SDK."""
 
-    def __init__(self, api_key: Optional[str] = None, model_name: str = "gemini-2.0-flash"):
+    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        self.model_name = model_name
+        self.model_name = model_name or os.getenv("GEMINI_MODEL") or os.getenv("LLM_MODEL_GEMINI") or "gemini-2.5-flash"
         self._client = None
         if self.api_key and is_gemini_reachable():
             try:
-                import google.generativeai as genai
-                genai.configure(api_key=self.api_key)
-                self._client = genai.GenerativeModel(self.model_name)
-                logger.info(f"Initialized Gemini provider with {self.model_name}")
-            except Exception as e:
-                logger.warning(f"Failed to initialize Gemini: {e}")
+                from google import genai
+                self._client = genai.Client(api_key=self.api_key)
+                logger.info("Initialized Gemini provider with configured model %s", self.model_name)
+            except Exception as error:
+                logger.warning("Failed to initialize Gemini provider: %s", error)
 
     def generate_response(self, prompt: str, system_instruction: Optional[str] = None) -> str:
         if not self._client or not is_gemini_reachable():
-            raise RuntimeError("Gemini API not configured or network unreachable.")
-        import concurrent.futures
-
-        def _call():
-            full_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
-            response = self._client.generate_content(full_prompt)
-            return response.text
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(_call)
-            try:
-                return future.result(timeout=3.5)
-            except concurrent.futures.TimeoutError:
-                raise TimeoutError("Gemini API call timed out after 3.5s.")
-            except Exception as e:
-                logger.error(f"Gemini API error: {e}")
-                raise
+            raise RuntimeError("Gemini API is not configured or the Google API endpoint is unreachable.")
+        full_prompt = f"{system_instruction}\\n\\n{prompt}" if system_instruction else prompt
+        response = self._client.models.generate_content(
+            model=self.model_name,
+            contents=full_prompt,
+        )
+        generated_text = getattr(response, "text", None)
+        if not isinstance(generated_text, str) or not generated_text.strip():
+            raise RuntimeError("Gemini returned an empty or non-text response.")
+        return generated_text.strip()
 
 
 class DeterministicAgronomicEngine(BaseLLMProvider):
@@ -370,7 +362,7 @@ def get_llm_provider(prefer_gemini: bool = True) -> BaseLLMProvider:
     gemini_key = os.getenv("GEMINI_API_KEY")
     if prefer_gemini and gemini_key and is_gemini_reachable():
         try:
-            return GeminiLLMProvider(api_key=gemini_key)
+            return GeminiLLMProvider(api_key=gemini_key, model_name=os.getenv("GEMINI_MODEL") or os.getenv("LLM_MODEL_GEMINI") or "gemini-2.5-flash")
         except Exception:
             pass
     return DeterministicAgronomicEngine()
