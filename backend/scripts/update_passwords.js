@@ -1,5 +1,6 @@
 const bcrypt = require('bcrypt');
 const { Client } = require('pg');
+require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 
 async function resetSelectedPasswords() {
   const required = ['DB_PASSWORD', 'RESET_PASSWORD', 'TARGET_USER_EMAILS'];
