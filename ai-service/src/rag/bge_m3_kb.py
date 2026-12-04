@@ -626,8 +626,9 @@ class BgeM3AgriculturalKB:
             name=COLLECTION_NAME,
             embedding_function=self.embedding_fn,
             metadata={
-                "description": "AgriSense Offline Multilingual BGE-M3 Agricultural Knowledge Base",
-                "embedding_model": "BAAI/bge-m3",
+                "description": "AgriSense multilingual agricultural knowledge base",
+                "embedding_model": self.embedding_fn.effective_model_name,
+                "embedding_backend": self.embedding_fn.backend,
                 "dimension": 1024,
                 "version": "1.0",
                 "hnsw:space": "cosine",
@@ -761,11 +762,15 @@ class BgeM3AgriculturalKB:
         return self.collection.count()
 
     def get_stats(self) -> Dict[str, Any]:
+        embedding_status = self.embedding_fn.get_status()
         return {
             "collection_name": COLLECTION_NAME,
             "document_count": self.collection.count(),
             "dimension": 1024,
-            "embedding_model": "BAAI/bge-m3",
+            "embedding_model": embedding_status["effective_model"],
+            "embedding_backend": embedding_status["backend"],
+            "is_bge_m3": embedding_status["is_bge_m3"],
+            "embedding_limitations": embedding_status["limitations"],
             "categories": [
                 "Crop Knowledge",
                 "Fertilizer & Nutrient",
