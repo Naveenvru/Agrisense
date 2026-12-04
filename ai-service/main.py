@@ -14,12 +14,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 # Load the AI service's local environment before importing route modules.
 load_dotenv(Path(__file__).resolve().parent / ".env")
-
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from api.routes.disease import router as disease_router
 from api.routes.intelligence import router as intelligence_router
