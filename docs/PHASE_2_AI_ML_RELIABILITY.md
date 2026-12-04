@@ -17,7 +17,10 @@ Phase 2 hardens the AI/ML paths so the service does not present fabricated marke
 - If a requested market has no matching record, the engine no longer substitutes another market.
 - Removed generated 1-day/7-day percentage-based projections and invented trend labels from deterministic market answers.
 - Returned market answers identify the observation date and source when those fields exist.
-- The market catalog endpoints now return the canonical dataset's actual markets/commodities, or an empty list when the dataset is unavailable. They no longer inject example markets or commodities.
+- The market catalog and price endpoints now read only the raw Karnataka mandi feed; the processed canonical training dataset is no longer exposed as user-facing market observations.
+- Raw records carry source, observation date, age, and a stale/recent flag. The freshness threshold is seven days.
+- The checked-in feed contains observations dated 16 October 2026 in its visible records; as of 4 December 2026, these are stale and are explicitly flagged rather than described as live prices.
+- Missing raw feed data produces empty catalogs/prices. No example markets or commodities are injected.
 - Market service health no longer labels forecasting, disease detection, and RAG as universally operational.
 
 ## 2.2 Forecast artifact integrity
