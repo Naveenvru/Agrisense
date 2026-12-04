@@ -14,25 +14,23 @@ export function OAuthCallbackPage() {
   useEffect(() => {
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(location.search);
-      const token = params.get('token');
+      const code = params.get('code');
+      // Remove the one-time code from browser history before exchanging it.
+      window.history.replaceState({}, document.title, window.location.pathname);
 
-      if (token) {
+      if (code) {
         try {
-          // Temporarily set token so apiClient interceptor sends Authorization header
-          localStorage.setItem('token', token);
-          const response = await apiClient.get('/auth/profile');
-
-          login(token, response.data);
+          const response = await apiClient.post('/auth/google/exchange', { code });
+          login(response.data.accessToken, response.data.user);
           toast.success('Successfully logged in with Google!');
           navigate(ROUTES.DASHBOARD);
         } catch (error) {
-          console.error('Failed to authenticate with OAuth token', error);
-          localStorage.removeItem('token');
+          console.error('Failed to authenticate with Google OAuth code', error);
           toast.error('Google authentication failed. Please try again.');
           navigate(ROUTES.LOGIN);
         }
       } else {
-        toast.error('Authentication failed. No token received.');
+        toast.error('Authentication failed. No sign-in code received.');
         navigate(ROUTES.LOGIN);
       }
     };
