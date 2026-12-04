@@ -643,9 +643,8 @@ class BgeM3AgriculturalKB:
         current_model = self.embedding_fn.effective_model_name
         current_backend = self.embedding_fn.backend
         if document_count > 0 and (
-            (stored_model and stored_model != current_model)
-            or (stored_backend and stored_backend != current_backend)
-            or not stored_model
+            stored_model != current_model
+            or stored_backend != current_backend
         ):
             raise RuntimeError(
                 "Persisted ChromaDB vectors were created with an unknown or different embedding backend. "
