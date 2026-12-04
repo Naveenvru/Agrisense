@@ -42,6 +42,7 @@ Phase 2 hardens the AI/ML paths so the service does not present fabricated marke
 - ChromaDB metadata records the actual backend for newly created collections.
 - A persisted collection without explicit matching model and backend metadata, or with incompatible metadata, now fails closed and requires a consistent re-index before retrieval.
 - Crop/category/language filters are no longer silently dropped if a filtered ChromaDB query fails.
+- The multilingual RAG chain now requires a minimum retrieval relevance score before it generates an agronomic answer; matching a keyword in the question alone no longer makes an unrelated document count as relevant.
 - RAG health and model endpoints report the actual embedder. RAG health is degraded when the transformer model is not active.
 - Language endpoints list the 11 configured language codes and explicitly state that configuration is not independent quality evaluation.
 
