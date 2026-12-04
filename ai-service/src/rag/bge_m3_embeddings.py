@@ -144,8 +144,9 @@ class MultilingualDeterministicDenseEmbedder:
 
 class BgeM3EmbeddingFunction(EmbeddingFunction):
     """
-    ChromaDB compatible embedding function implementing BAAI/bge-m3 dense 1024-dim vectors.
-    Operates 100% offline. Auto-detects available device (CPU/GPU) with strict batch limits.
+    ChromaDB adapter that uses BAAI/bge-m3 only when its transformer weights
+    are loaded. Otherwise it explicitly uses deterministic lexical hashing, which
+    is not BGE-M3 and does not provide transformer-level semantic retrieval.
     """
 
     def __init__(
@@ -233,7 +234,7 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
                 return [e.tolist() for e in embeddings]
             except Exception as e:
                 logger.exception("The configured transformer embedding model failed during inference; refusing to mix embedding spaces.")
-                raise RuntimeError("Transformer embedding inference failed; re-indexing or a consistent embedding backend is required.") from e
+                raise RuntimeError("Transformer embedding inference failed; refusing to mix embedding spaces. Re-index with one consistent embedding backend.") from e
 
         # Deterministic Multilingual 1024-dim Dense Embedder
         embeddings_list: List[List[float]] = []
