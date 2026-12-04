@@ -164,9 +164,9 @@ def rag_stream(req: RAGChatRequest):
     Streams the grounded response token-by-token using Server-Sent Events (SSE).
     """
     chain = get_chain()
-    engine = get_engine()
 
-    # Leverage unified chain intent classification and response synthesis
+    # Use the exact grounded response produced by the unified chain. Do not call
+    # Ollama a second time with an ungrounded prompt while streaming.
     result = chain.run(
         question=req.message,
         crop_filter=req.crop_filter,
@@ -188,19 +188,11 @@ def rag_stream(req: RAGChatRequest):
         }
         yield f"data: {json.dumps(meta_payload, ensure_ascii=False)}\n\n"
 
-        # Check if Ollama is available for real streaming on agronomic queries
-        if result.get("intent") == "agricultural_intelligence" and engine.is_ollama_ready():
-            for token in engine.client.stream_generate(
-                prompt=f"System: Respond in {lang}.\nQuestion: {req.message}"
-            ):
-                token_payload = {"type": "token", "token": token}
-                yield f"data: {json.dumps(token_payload, ensure_ascii=False)}\n\n"
-        else:
-            # Stream formatted response words
-            words = full_text.split(" ")
-            for w in words:
-                token_payload = {"type": "token", "token": w + " "}
-                yield f"data: {json.dumps(token_payload, ensure_ascii=False)}\n\n"
+        # Stream the already-grounded response. A second unconstrained Ollama
+        # generation here could diverge from the cited answer above.
+        for word in full_text.split(" "):
+            token_payload = {"type": "token", "token": word + " "}
+            yield f"data: {json.dumps(token_payload, ensure_ascii=False)}\\n\\n"
 
         done_payload = {"type": "done"}
         yield f"data: {json.dumps(done_payload)}\n\n"
@@ -249,31 +241,49 @@ def rag_ingest_text(req: IngestTextRequest, _auth: None = Depends(require_ingest
 
 @router.get("/health")
 def rag_health():
-    """
-    Returns the comprehensive health and hardware status of the offline RAG system.
-    """
-    kb = get_kb()
+    """Return runtime-derived vector-store, embedder, and local-LLM health."""
+    try:
+        kb = get_kb()
+        kb_stats = kb.get_stats()
+        document_count = kb_stats["document_count"]
+        vector_status = "ready" if document_count > 0 else "empty"
+        embedding_status = {
+            "backend": kb_stats["embedding_backend"],
+            "model": kb_stats["embedding_model"],
+            "is_bge_m3": kb_stats["is_bge_m3"],
+            "dimensions": kb_stats["dimension"],
+            "limitations": kb_stats["embedding_limitations"],
+        }
+    except Exception as error:
+        logger.exception("RAG knowledge base health check failed")
+        vector_status = "unavailable"
+        document_count = 0
+        embedding_status = {"status": "unavailable", "reason": type(error).__name__}
+
     engine = get_engine()
     ollama_health = engine.client.check_health()
-
+    ollama_ready = bool(ollama_health.get("online") and ollama_health.get("target_model_available"))
     import psutil  # type: ignore
     vm = psutil.virtual_memory()
+    overall = "healthy" if vector_status == "ready" else "degraded"
 
     return {
-        "status": "healthy",
+        "status": overall,
         "offline_mode": os.getenv("OFFLINE_MODE", "true").lower() == "true",
         "vector_database": {
             "type": "ChromaDB",
             "collection": "agrisense_bge_m3_v1",
-            "document_count": kb.count(),
+            "status": vector_status,
+            "document_count": document_count,
             "dimension": 1024,
-            "embedding_model": "BAAI/bge-m3",
+            "embedding": embedding_status,
         },
         "llm_engine": {
-            "active_mode": "ollama" if ollama_health.get("online") else "offline_synthesizer",
-            "ollama_connected": ollama_health.get("online", False),
-            "target_model": ollama_health.get("target_model", "gemma3:4b"),
-            "target_model_available": ollama_health.get("target_model_available", False),
+            "active_mode": "ollama" if ollama_ready else "deterministic_retrieval_synthesizer",
+            "engine_type": "local_llm" if ollama_ready else "rule_based_synthesizer",
+            "ollama_daemon_online": bool(ollama_health.get("online")),
+            "ollama_model_available": bool(ollama_health.get("target_model_available")),
+            "target_model": ollama_health.get("target_model", engine.model_name),
         },
         "system_resources": {
             "total_ram_gb": round(vm.total / (1024**3), 2),
@@ -286,25 +296,24 @@ def rag_health():
 
 @router.get("/models")
 def rag_models():
-    """
-    Returns information regarding the embedding model and LLM inference engine.
-    """
+    """Describe configured models separately from models actually loaded."""
+    kb = get_kb()
+    embedding_status = kb.embedding_fn.get_status()
     engine = get_engine()
     ollama_health = engine.client.check_health()
+    ollama_ready = bool(ollama_health.get("online") and ollama_health.get("target_model_available"))
 
     return {
         "embedding_model": {
-            "name": "BAAI/bge-m3",
-            "dimensions": 1024,
-            "type": "Multilingual Dense Embedding",
-            "supported_scripts": "Devanagari, Kannada, Tamil, Telugu, Malayalam, Bengali, Latin",
-            "quantization": "FP32 / INT8",
+            **embedding_status,
+            "dimensions": kb.embedding_fn.dimension,
         },
         "llm_model": {
-            "primary": "gemma3:4b",
-            "architecture": "Gemma 3 4B Instruct Quantized Q4",
-            "engine": "Ollama / Offline Agronomic Synthesizer",
-            "status": "connected" if ollama_health.get("online") else "offline_fallback_active",
+            "configured": engine.model_name,
+            "engine": "Ollama" if ollama_ready else "deterministic local rule-based synthesizer",
+            "daemon_online": bool(ollama_health.get("online")),
+            "model_loaded": bool(ollama_health.get("target_model_available")),
+            "status": "ready" if ollama_ready else "fallback_active",
         },
     }
 
