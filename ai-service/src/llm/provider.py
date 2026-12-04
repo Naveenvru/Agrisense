@@ -4,9 +4,10 @@ AgriSense AI Service — Multi-Provider LLM & NLP Deterministic Engine (Stage 12
 Enterprise provider abstraction for agricultural language assistance:
 - Google Gemini API provider (optional cloud LLM presentation layer)
 - OpenAI API provider (optional cloud provider)
-- Fallback Deterministic Agronomic NLP Engine: 100% offline, rule-governed synthesis of verified
-  empirical APMC mandi observations, trained ML price forecasts, and retrieved ChromaDB agronomic documents.
-  Never hallucinates numbers. Completely bilingual (English and Kannada).
+- Deterministic rule-based response engine for local/offline operation.
+- Market values are read only from loaded mandi observations; no bundled sample prices or
+  generated market forecasts are used. Other agronomic responses use preconfigured guidance
+  templates and should be checked against current local extension advice.
 """
 
 import logging
@@ -65,9 +66,8 @@ class GeminiLLMProvider(BaseLLMProvider):
 
 class DeterministicAgronomicEngine(BaseLLMProvider):
     """
-    100% deterministic, offline NLP presentation layer.
-    Assembles real forecasts, disease evaluations, authentic APMC observations, and verified ICAR recommendations
-    without relying on external LLM APIs. Never hallucinates or fabricates.
+    Deterministic offline response layer. Market answers use loaded observations only;
+    non-market answers use fixed guidance templates and are not a live model or live-source check.
     """
 
     def __init__(self):
@@ -363,10 +363,13 @@ def get_llm_provider(prefer_gemini: bool = True) -> BaseLLMProvider:
     gemini_key = os.getenv("GEMINI_API_KEY")
     if prefer_gemini and external_enabled and gemini_key and is_gemini_reachable():
         try:
-            return GeminiLLMProvider(
+            candidate = GeminiLLMProvider(
                 api_key=gemini_key,
                 model_name=os.getenv("GEMINI_MODEL") or os.getenv("LLM_MODEL_GEMINI") or "gemini-2.5-flash",
             )
+            if candidate._client is not None:
+                return candidate
+            logger.warning("Gemini SDK/client is unavailable; using deterministic local provider.")
         except Exception as error:
             logger.warning("Gemini initialization failed; using deterministic local provider: %s", error)
     return DeterministicAgronomicEngine()
