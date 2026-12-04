@@ -1,7 +1,7 @@
 import { registerAs } from '@nestjs/config';
 
 const jwtSecret = process.env.JWT_SECRET?.trim();
-if (!jwtSecret || jwtSecret.length < 32 || /^(your_secret|change_me|replace_me)/i.test(jwtSecret)) {
+if (!jwtSecret || jwtSecret.length < 32 || /^(your_secret|change_me|replace_me|replace[_-]?with)/i.test(jwtSecret)) {
   throw new Error('JWT_SECRET is required and must be at least 32 characters of unpredictable random data.');
 }
 
