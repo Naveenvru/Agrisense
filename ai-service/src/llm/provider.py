@@ -258,6 +258,7 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
                 f"- **ದಾಖಲಾದ ಮಾದರಿ ಬೆಲೆ:** ₹{modal_price:,.2f} / ಕ್ವಿಂಟಾಲ್\n"
                 f"{range_line}"
                 f"- **ದಾಖಲಾದ ದಿನಾಂಕ:** {observed_on}\n"
+                f"- **ದತ್ತಾಂಶದ ತಾಜಾತನ:** {freshness_note}\n"
                 f"- **ಮೂಲ:** {source_name}\n\n"
                 "ಇದು ಲಭ್ಯವಿರುವ ದಾಖಲೆಯ ಬೆಲೆ ಮಾತ್ರ; ಇದು ನೇರ ಲೈವ್ ಬೆಲೆ ಅಥವಾ ML ಮುನ್ಸೂಚನೆ ಎಂದು ಅರ್ಥವಲ್ಲ."
             )
@@ -272,6 +273,7 @@ class DeterministicAgronomicEngine(BaseLLMProvider):
             f"- **Recorded modal price:** ₹{modal_price:,.2f} per quintal\n"
             f"{range_line}"
             f"- **Observation date:** {observed_on}\n"
+            f"- **Data freshness:** {freshness_note}\n"
             f"- **Source:** {source_name}\n\n"
             "This is the latest available stored observation, not a live quote or an ML forecast. "
             "A forecast is shown only when a validated model and its required recent history are available."
