@@ -182,17 +182,24 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
         }
 
     def get_status(self) -> Dict[str, Any]:
+        is_bge_m3 = (
+            self._hf_model is not None
+            and self.effective_model_name.casefold() == "baai/bge-m3"
+        )
+        if is_bge_m3:
+            limitations = None
+        elif self._hf_model is not None:
+            limitations = "A transformer is loaded, but it is not the configured BAAI/bge-m3 model."
+        else:
+            limitations = "Using deterministic character/word hashing. This is not BGE-M3 and does not provide transformer-level semantic or cross-lingual retrieval."
         return {
             "configured_model": self.model_name,
             "effective_model": self.effective_model_name,
             "backend": self.backend,
             "dimensions": self.dimension,
             "transformer_model_loaded": self._hf_model is not None,
-            "is_bge_m3": self._hf_model is not None,
-            "limitations": (
-                None if self._hf_model is not None
-                else "Using deterministic character/word hashing. This is not BGE-M3 and does not provide transformer-level semantic or cross-lingual retrieval."
-            ),
+            "is_bge_m3": is_bge_m3,
+            "limitations": limitations,
         }
 
     def _try_load_hf_model(self):
