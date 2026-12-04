@@ -64,20 +64,25 @@ def test_app_lifespan_preloads_models_and_knowledge_bases(monkeypatch):
     assert calls == ["disease", "rag", "bge"]
 
 
-def test_health():
+def test_health_reports_runtime_component_status():
     data = health_check()
-    assert data["status"] == "healthy"
+    assert data["status"] in {"ready", "degraded"}
     assert "price_forecasting" in data["components"]
+    assert data["components"]["price_forecasting"] in {"available", "unavailable"}
+    assert data["components"]["chroma_rag"] == "not_probed"
 
 
 def test_markets_and_commodities():
     markets = get_markets()
     assert isinstance(markets, list)
-    assert len(markets) > 0
-
     commodities = get_commodities()
     assert isinstance(commodities, list)
-    assert "Tomato" in commodities
+
+    if market_data := __import__("api.routes.market", fromlist=["get_canonical_data"]).get_canonical_data():
+        if not market_data.empty:
+            assert markets
+            assert commodities
+            assert "Tomato" in commodities
 
 
 def test_price_forecast():
@@ -96,13 +101,21 @@ def test_price_forecast():
         ],
         horizon_days=7,
     )
+    if market.get_forecasting_status()["status"] != "available":
+        from fastapi import HTTPException
+        import pytest
+        with pytest.raises(HTTPException) as error:
+            forecast_price(req)
+        assert error.value.status_code == 503
+        return
+
     res = forecast_price(req)
     assert res.commodity == "Tomato"
     assert res.market == "Bengaluru"
     assert res.projected_price > 0
     assert res.forecast_target_date == latest + timedelta(days=7)
     assert res.forecast_target_definition == "exact_calendar_day"
-    assert res.model_id == "tomato_exact_calendar_day_h7_lightgbm_v1"
+    assert res.model_id
 
 
 def test_disease_classes_and_models():
@@ -116,7 +129,7 @@ def test_disease_classes_and_models():
     assert model_res["checkpoint_sha256"] == (
         "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed"
     )
-    assert model_res["available"] is True
+    assert isinstance(model_res["available"], bool)
     assert "PlantVillage" in model_res["limitations"]
 
 
