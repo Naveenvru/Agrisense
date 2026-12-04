@@ -630,10 +630,29 @@ class BgeM3AgriculturalKB:
                 "embedding_model": self.embedding_fn.effective_model_name,
                 "embedding_backend": self.embedding_fn.backend,
                 "dimension": 1024,
-                "version": "1.0",
+                "version": "1.1",
                 "hnsw:space": "cosine",
             },
         )
+
+        # Never query a persisted vector collection with a different embedder.
+        stored_metadata = self.collection.metadata or {}
+        stored_model = stored_metadata.get("embedding_model")
+        stored_backend = stored_metadata.get("embedding_backend")
+        document_count = self.collection.count()
+        current_model = self.embedding_fn.effective_model_name
+        current_backend = self.embedding_fn.backend
+        if document_count > 0 and (
+            (stored_model and stored_model != current_model)
+            or (stored_backend and stored_backend != current_backend)
+            or not stored_model
+        ):
+            raise RuntimeError(
+                "Persisted ChromaDB vectors were created with an unknown or different embedding backend. "
+                f"Stored model/backend={stored_model!r}/{stored_backend!r}; "
+                f"current model/backend={current_model!r}/{current_backend!r}. "
+                "Back up and re-index this collection with one consistent embedding backend before querying."
+            )
 
         # Seed or sync documents if count is below authentic doc count
         if self.collection.count() < len(AUTHENTIC_AGRONOMIC_DOCUMENTS):
