@@ -53,6 +53,7 @@ CANONICAL_DF: Optional[pd.DataFrame] = None
 
 
 def get_canonical_data() -> pd.DataFrame:
+    """Load offline training data only; this processed dataset is not served as live mandi data."""
     global CANONICAL_DF
     if CANONICAL_DF is None:
         p_path = Path("data/processed/canonical_market_prices.parquet")
