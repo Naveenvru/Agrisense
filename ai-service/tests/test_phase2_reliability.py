@@ -113,13 +113,13 @@ def test_forecast_metrics_endpoint_uses_revalidated_benchmarks(tmp_path, monkeyp
     reports = tmp_path / "reports"
     reports.mkdir()
     (reports / "forecasting_metrics_by_horizon.csv").write_text(
-        "horizon_days,model,mae,rmse,smape\\n7,Ridge,150.0,270.0,11.0\\n",
+        "horizon_days,model,mae,rmse,smape\n7,Ridge,150.0,270.0,11.0\n",
         encoding="utf-8",
     )
     legacy = tmp_path / "data" / "metadata"
     legacy.mkdir(parents=True)
     (legacy / "model_evaluation.csv").write_text(
-        "model,val_r2\\nRidge,0.9999\\n",
+        "model,val_r2\nRidge,0.9999\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(market, "SERVICE_ROOT", tmp_path)
