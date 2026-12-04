@@ -15,6 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT_DIR))
 
 import main
+from api.routes import market
 from main import root
 from api.routes.market import (
     health_check,
@@ -78,11 +79,11 @@ def test_markets_and_commodities():
     commodities = get_commodities()
     assert isinstance(commodities, list)
 
-    if market_data := __import__("api.routes.market", fromlist=["get_canonical_data"]).get_canonical_data():
-        if not market_data.empty:
-            assert markets
-            assert commodities
-            assert "Tomato" in commodities
+    market_data = market.get_canonical_data()
+    if not market_data.empty:
+        assert markets
+        assert commodities
+        assert "Tomato" in commodities
 
 
 def test_price_forecast():
