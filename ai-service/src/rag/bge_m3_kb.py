@@ -1,7 +1,7 @@
 """
-AgriSense AI Service — BGE-M3 Multilingual Knowledge Base (Collection: agrisense_bge_m3_v1)
+AgriSense AI Service — Multilingual Vector Knowledge Base (Collection: agrisense_bge_m3_v1)
 ============================================================================================
-ChromaDB persistent collection utilizing 1024-dimensional multilingual embeddings.
+ChromaDB persistent collection using the configured 1024-dimensional embedding adapter.
 Covers 8 core agronomic categories:
 1. Crop Knowledge (Arecanut, Coconut, Paddy, Ragi, Coffee, Pepper, Sugarcane)
 2. Fertilizer & Nutrient Management (NPK ratios, micronutrients, biofertilizers)
@@ -611,7 +611,7 @@ AUTHENTIC_AGRONOMIC_DOCUMENTS: List[Dict[str, Any]] = [
 class BgeM3AgriculturalKB:
     """
     ChromaDB Persistent Knowledge Base for Collection: agrisense_bge_m3_v1.
-    Uses 1024-dimensional BgeM3EmbeddingFunction.
+    Uses the embedding adapter; the active backend is exposed by get_stats().
     """
 
     def __init__(self, persist_dir: Optional[Path] = None):
