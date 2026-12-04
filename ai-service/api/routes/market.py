@@ -82,17 +82,24 @@ def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str,
         if not MODEL_REGISTRY_PATH.is_file():
             logger.error("Market forecast model registry is missing: %s", MODEL_REGISTRY_PATH)
             return None
-        with MODEL_REGISTRY_PATH.open("r", encoding="utf-8") as registry_file:
-            loaded_registry = json.load(registry_file)
+        try:
+            with MODEL_REGISTRY_PATH.open("r", encoding="utf-8") as registry_file:
+                loaded_registry = json.load(registry_file)
+        except (OSError, json.JSONDecodeError) as error:
+            logger.error("Market forecast model registry could not be read: %s", error)
+            MODEL_REGISTRY = []
+            return None
         if not isinstance(loaded_registry, list):
             logger.error("Market forecast model registry must contain a list of model entries.")
+            MODEL_REGISTRY = []
             return None
         MODEL_REGISTRY = loaded_registry
 
     candidates = [
         item
         for item in MODEL_REGISTRY
-        if item.get("commodity", "").strip().lower() == normalized_commodity
+        if isinstance(item, dict)
+        and str(item.get("commodity", "")).strip().lower() == normalized_commodity
         and item.get("target_definition") == "exact_calendar_day"
         and item.get("horizon_days") == horizon_days
         and item.get("model_family") == "lightgbm"
@@ -112,7 +119,11 @@ def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str,
         logger.error("Registered market forecast artifact is missing: %s", model_path)
         return None
 
-    model = joblib.load(model_path)
+    try:
+        model = joblib.load(model_path)
+    except Exception:
+        logger.exception("Validated market forecast artifact could not be loaded: %s", model_path)
+        return None
     if not callable(getattr(model, "predict", None)) or not callable(getattr(model, "num_feature", None)):
         logger.error("Registered market forecast artifact has an incompatible model interface: %s", model_path)
         return None
@@ -209,7 +220,7 @@ def get_forecasting_status() -> Dict[str, Any]:
     for item in registry:
         if not isinstance(item, dict) or item.get("status") != "VALIDATED":
             continue
-        artifact = str(item.get("artifact_path") or "").replace("\\\\", "/").rsplit("/", 1)[-1]
+        artifact = str(item.get("artifact_path") or "").replace("\\", "/").rsplit("/", 1)[-1]
         if artifact and (MODEL_DIRECTORY / artifact).is_file():
             available += 1
     return {
