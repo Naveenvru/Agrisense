@@ -10,10 +10,13 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { User, UserRole } from '../users/user.entity';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'node:crypto';
 import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class AuthService {
+  private readonly oauthExchangeCodes = new Map<string, { userId: string; expiresAt: number }>();
+
   constructor(
     private usersService: UsersService,
     private jwtService: JwtService,
@@ -118,6 +121,34 @@ export class AuthService {
 
     await this.usersService.updateLastLogin(user.id);
     return user;
+  }
+
+  createOAuthExchangeCode(user: User): string {
+    const now = Date.now();
+    for (const [code, record] of this.oauthExchangeCodes) {
+      if (record.expiresAt <= now) this.oauthExchangeCodes.delete(code);
+    }
+
+    const code = randomBytes(32).toString('base64url');
+    this.oauthExchangeCodes.set(code, { userId: user.id, expiresAt: now + 60_000 });
+    return code;
+  }
+
+  async exchangeOAuthCode(code: string): Promise<{ accessToken: string; user: Omit<User, 'passwordHash'> }> {
+    const record = this.oauthExchangeCodes.get(code);
+    // Consume before validating to ensure every code is single-use, including expired codes.
+    this.oauthExchangeCodes.delete(code);
+    if (!record || record.expiresAt <= Date.now()) {
+      throw new UnauthorizedException('Google sign-in code is invalid or expired. Please try again.');
+    }
+
+    const user = await this.usersService.findOneById(record.userId);
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('User is not active or authorized.');
+    }
+
+    const { passwordHash: _passwordHash, ...safeUser } = user;
+    return { accessToken: this.generateToken(user).accessToken, user: safeUser };
   }
 
   generateToken(user: User): { accessToken: string } {
