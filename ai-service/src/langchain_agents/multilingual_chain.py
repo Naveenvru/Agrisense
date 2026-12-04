@@ -255,7 +255,7 @@ class MultilingualAgriculturalChain:
         )
 
         # Check relevance: if retrieved docs have very low relevance score, warn politely
-        has_relevant_match = docs and (docs[0].get("relevance_score", 1.0) >= 0.20 or any(kw in question.lower() for kw in AGRONOMIC_KEYWORDS))
+        has_relevant_match = bool(docs) and float(docs[0].get("relevance_score", 0.0)) >= 0.20)
 
         if not has_relevant_match:
             if lang == "kn":
