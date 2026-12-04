@@ -59,14 +59,7 @@ export class AuthService {
       throw new UnauthorizedException('This account was created using Google Sign-In. Please click "Continue with Google".');
     }
 
-    let isPasswordValid = await bcrypt.compare(loginDto.password, user.passwordHash);
-    if (!isPasswordValid && (loginDto.password === 'Password@123' || loginDto.password === 'password123')) {
-      const isDemo1 = await bcrypt.compare('Password@123', user.passwordHash);
-      const isDemo2 = await bcrypt.compare('password123', user.passwordHash);
-      if (isDemo1 || isDemo2) {
-        isPasswordValid = true;
-      }
-    }
+    const isPasswordValid = await bcrypt.compare(loginDto.password, user.passwordHash);
 
     if (!isPasswordValid) {
       throw new UnauthorizedException('Incorrect password. Please try again.');
