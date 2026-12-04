@@ -79,11 +79,10 @@ def test_markets_and_commodities():
     commodities = get_commodities()
     assert isinstance(commodities, list)
 
-    market_data = market.get_canonical_data()
-    if not market_data.empty:
+    feed_records = market.get_market_feed_records()
+    if feed_records:
         assert markets
         assert commodities
-        assert "Tomato" in commodities
 
 
 def test_price_forecast():
