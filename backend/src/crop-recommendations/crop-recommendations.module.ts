@@ -26,10 +26,14 @@ import { AgronomicScoringEngine } from './engines/agronomic-scoring.engine';
 import { CropRecommendationFeedback } from './entities/crop-recommendation-feedback.entity';
 import { CropRecommendationItem } from './entities/crop-recommendation-item.entity';
 import { CropRecommendationRun } from './entities/crop-recommendation-run.entity';
+import { DistrictCropHistoryPrior } from './entities/district-crop-history-prior.entity';
+import { DistrictCropHistoryAdapter } from './adapters/district-crop-history.adapter';
+import { AgronomicRuleEvaluator } from './engines/agronomic-rule-evaluator';
 import {
   CLIMATE_NORMALS_PROVIDER,
   CROP_HISTORY_PROVIDER,
   CROP_PROFILE_PROVIDER,
+  DISTRICT_CROP_HISTORY_PROVIDER,
   MARKET_EVIDENCE_PROVIDER,
   ML_MARKET_SIGNAL_PROVIDER,
   PARCEL_CONTEXT_PROVIDER,
@@ -46,6 +50,7 @@ import { EvidenceQualityValidator } from './validators/evidence-quality.validato
       CropRecommendationRun,
       CropRecommendationItem,
       CropRecommendationFeedback,
+      DistrictCropHistoryPrior,
     ]),
     LandParcelsModule,
     GeoBoundaryModule,
@@ -60,6 +65,7 @@ import { EvidenceQualityValidator } from './validators/evidence-quality.validato
   controllers: [CropRecommendationsController],
   providers: [
     EvidenceQualityValidator,
+    AgronomicRuleEvaluator,
     AgronomicEligibilityEngine,
     AgronomicScoringEngine,
     MarketOpportunityService,
@@ -73,6 +79,7 @@ import { EvidenceQualityValidator } from './validators/evidence-quality.validato
     WeatherEvidenceAdapter,
     MarketEvidenceAdapter,
     MlMarketSignalAdapter,
+    DistrictCropHistoryAdapter,
     { provide: PARCEL_CONTEXT_PROVIDER, useExisting: ParcelContextAdapter },
     { provide: CROP_PROFILE_PROVIDER, useExisting: CropProfileAdapter },
     { provide: CROP_HISTORY_PROVIDER, useExisting: CropHistoryAdapter },
@@ -81,6 +88,7 @@ import { EvidenceQualityValidator } from './validators/evidence-quality.validato
     { provide: WEATHER_EVIDENCE_PROVIDER, useExisting: WeatherEvidenceAdapter },
     { provide: MARKET_EVIDENCE_PROVIDER, useExisting: MarketEvidenceAdapter },
     { provide: ML_MARKET_SIGNAL_PROVIDER, useExisting: MlMarketSignalAdapter },
+    { provide: DISTRICT_CROP_HISTORY_PROVIDER, useExisting: DistrictCropHistoryAdapter },
   ],
   exports: [CropRecommendationOrchestrator],
 })

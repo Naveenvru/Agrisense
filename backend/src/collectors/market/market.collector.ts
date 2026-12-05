@@ -16,6 +16,7 @@ import { DataGovAgmarknetDataSource } from './data-gov-agmarknet.data-source';
 import { DataLakeService } from '../../storage/datalake/datalake.service';
 import { STORAGE_CONSTANTS } from '../../storage/common/storage.constants';
 import type { MarketFetchParams } from '../../market/interfaces/market.interface';
+import type { StorageResult } from '../../storage/common/storage.types';
 
 /**
  * MarketCollector — Phase 9 (activated)
@@ -47,6 +48,7 @@ export class MarketCollector implements ICollector {
   private failureCount = 0;
   private lastSuccessAt?: Date;
   private lastFailureAt?: Date;
+  private lastStorageResult?: StorageResult;
 
   constructor(
     private readonly mockDataSource: MockMarketDataSource,
@@ -173,6 +175,7 @@ export class MarketCollector implements ICollector {
 
     if (result.status !== COLLECTOR_CONSTANTS.STATUS.SUCCESS) {
       this.logger.warn(`Skipping store — collection status=${result.status}`);
+      this.lastStorageResult = undefined;
       return;
     }
 
@@ -180,14 +183,21 @@ export class MarketCollector implements ICollector {
       STORAGE_CONSTANTS.DOMAINS.MARKET,
       result,
     );
+    this.lastStorageResult = storageResult;
 
     if (storageResult.success) {
       this.logger.log(
-        `Raw dataset stored | file=${storageResult.location?.filename} size=${storageResult.metadata?.size ?? 0}B`,
+        `Raw dataset stored | file=${storageResult.location?.filename} size=${storageResult.metadata?.size ?? 0}B checksum=${storageResult.metadata?.checksum?.substring(0, 12) ?? 'n/a'}`,
       );
     } else {
-      this.logger.error(`Raw dataset store failed | ${storageResult.errorMessage}`);
+      const msg = storageResult.errorMessage || 'Unknown Data Lake storage failure';
+      this.logger.error(`Raw dataset store failed | ${msg}`);
+      throw new Error(`DataLake store failed: ${msg}`);
     }
+  }
+
+  getLastStorageResult(): StorageResult | undefined {
+    return this.lastStorageResult;
   }
 
   // ---------------------------------------------------------------------------

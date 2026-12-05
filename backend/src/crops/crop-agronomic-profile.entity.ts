@@ -120,6 +120,21 @@ export class CropAgronomicProfile {
   @Column({ name: 'provenance_source', type: 'varchar', length: 255 })
   provenanceSource: string;
 
+  @Column({ name: 'source_review_date', type: 'date', nullable: true })
+  sourceReviewDate?: string | null;
+
+  @Column({ name: 'organic_carbon_min_g_kg', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  organicCarbonMinGKg?: number | null;
+
+  @Column({ name: 'organic_carbon_opt_g_kg', type: 'numeric', precision: 5, scale: 2, nullable: true })
+  organicCarbonOptGKg?: number | null;
+
+  @Column({ name: 'nitrogen_min_kg_ha', type: 'numeric', precision: 6, scale: 2, nullable: true })
+  nitrogenMinKgHa?: number | null;
+
+  @Column({ name: 'geographic_applicability', type: 'varchar', length: 255, nullable: true })
+  geographicApplicability?: string | null;
+
   @Column({ name: 'profile_version', type: 'varchar', length: 64, default: 'v1.0-draft' })
   profileVersion: string;
 

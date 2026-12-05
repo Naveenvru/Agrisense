@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Crop } from '../../crops/crop.entity';
 import { CropAgronomicProfile } from '../../crops/crop-agronomic-profile.entity';
 import {
@@ -8,20 +8,27 @@ import {
 import {
   AgronomicScoredCandidate,
   DEFAULT_AGRONOMIC_WEIGHTS,
+  DistrictHistoryPriorAssessment,
   EligibilityEvaluation,
   MarketAssessmentResult,
   ScoringWeightsConfig,
   ValidatedEvidenceBundle,
 } from '../interfaces/crop-recommendation.types';
+import { AgronomicRuleEvaluator } from './agronomic-rule-evaluator';
 
-export const AGRONOMIC_ENGINE_VERSION = '2.0.0-deterministic';
+export const AGRONOMIC_ENGINE_VERSION = '2.1.0-deterministic';
 
 @Injectable()
 export class AgronomicScoringEngine {
+  private readonly ruleEvaluator: AgronomicRuleEvaluator;
+
   constructor(
     @Inject(SOIL_EVIDENCE_PROVIDER)
     private readonly soilEvidenceProvider: ISoilEvidenceProvider,
-  ) {}
+    @Optional() ruleEvaluator?: AgronomicRuleEvaluator,
+  ) {
+    this.ruleEvaluator = ruleEvaluator ?? new AgronomicRuleEvaluator();
+  }
 
   scoreCandidate(params: {
     crop: Crop;
@@ -32,6 +39,7 @@ export class AgronomicScoringEngine {
     irrigationType: string | null;
     evidence: ValidatedEvidenceBundle;
     marketAssessment: MarketAssessmentResult;
+    districtHistoryPrior?: DistrictHistoryPriorAssessment;
     weights?: ScoringWeightsConfig;
   }): AgronomicScoredCandidate {
     const {
@@ -43,12 +51,24 @@ export class AgronomicScoringEngine {
       irrigationType,
       evidence,
       marketAssessment,
+      districtHistoryPrior,
       weights = DEFAULT_AGRONOMIC_WEIGHTS,
     } = params;
 
     const reasons = [...eligibilityEval.reasons];
     const risks = [...eligibilityEval.risks];
     const missingEvidence = [...eligibilityEval.missingEvidence];
+
+    const ruleSummary = this.ruleEvaluator.evaluateRules({
+      crop,
+      profile,
+      season,
+      sowingMonth,
+      irrigationType,
+      evidence,
+      eligibilityEval,
+      districtHistoryPrior,
+    });
 
     if (
       !profile ||
@@ -69,6 +89,7 @@ export class AgronomicScoringEngine {
         agronomicRank: null,
         eligibility: eligibilityEval.eligibility,
         agronomicSuitabilityScore: null,
+        scoreType: 'deterministic_rule_suitability_score',
         agronomicCompletenessPct: 0,
         agronomicFactorScores: {
           soil: null,
@@ -81,6 +102,12 @@ export class AgronomicScoringEngine {
         reasons,
         risks,
         missingEvidence,
+        ...ruleSummary,
+        districtHistoryPrior,
+        rankingExplanation:
+          eligibilityEval.eligibility === 'ineligible'
+            ? `Excluded by documented hard agronomic constraints (${ruleSummary.unsuitableFactors.join(', ') || 'hard gate'}).`
+            : `Not ranked due to insufficient or unverified evidence.`,
       };
     }
 
@@ -130,6 +157,7 @@ export class AgronomicScoringEngine {
         agronomicRank: null,
         eligibility: 'insufficient-evidence',
         agronomicSuitabilityScore: null,
+        scoreType: 'deterministic_rule_suitability_score',
         agronomicCompletenessPct,
         agronomicFactorScores: {
           soil: soilScore,
@@ -142,6 +170,9 @@ export class AgronomicScoringEngine {
         reasons,
         risks,
         missingEvidence: [...new Set([...missingEvidence, 'Agronomic evidence completeness is below 50%.'])],
+        ...ruleSummary,
+        districtHistoryPrior,
+        rankingExplanation: 'Not ranked: agronomic evidence completeness is below 50%.',
       };
     }
 
@@ -168,6 +199,7 @@ export class AgronomicScoringEngine {
       agronomicRank: null,
       eligibility: finalEligibility,
       agronomicSuitabilityScore: normalizedScore,
+      scoreType: 'deterministic_rule_suitability_score',
       agronomicCompletenessPct,
       agronomicFactorScores: {
         soil: soilScore,
@@ -180,6 +212,9 @@ export class AgronomicScoringEngine {
       reasons: [...new Set(reasons)],
       risks: [...new Set(risks)],
       missingEvidence: [...new Set(missingEvidence)],
+      ...ruleSummary,
+      districtHistoryPrior,
+      rankingExplanation: `Deterministic score ${normalizedScore}/100 (${finalEligibility}, completeness ${agronomicCompletenessPct}%); matched [${ruleSummary.matchedFactors.join(', ') || 'none'}].`,
     };
   }
 
@@ -207,6 +242,11 @@ export class AgronomicScoringEngine {
       const soilB = b.agronomicFactorScores.soil ?? -1;
       if (soilB !== soilA) return soilB - soilA;
 
+      // Secondary tie-breaker ONLY: verified historical district crop area share
+      const priorA = a.districtHistoryPrior?.available ? (a.districtHistoryPrior.historicalAreaSharePct ?? 0) : 0;
+      const priorB = b.districtHistoryPrior?.available ? (b.districtHistoryPrior.historicalAreaSharePct ?? 0) : 0;
+      if (priorB !== priorA) return priorB - priorA;
+
       return a.cropName.localeCompare(b.cropName);
     });
 
@@ -216,7 +256,15 @@ export class AgronomicScoringEngine {
         (candidate.eligibility === 'eligible' || candidate.eligibility === 'conditional') &&
         candidate.agronomicSuitabilityScore !== null
       ) {
-        return { ...candidate, agronomicRank: rank++ };
+        const assignedRank = rank++;
+        return {
+          ...candidate,
+          agronomicRank: assignedRank,
+          rankingExplanation:
+            assignedRank === 1
+              ? `Ranked #1 (${candidate.agronomicSuitabilityScore}/100, ${candidate.eligibility}) with ${candidate.agronomicCompletenessPct}% evidence completeness; matched [${candidate.matchedFactors?.join(', ') || 'core rules'}].`
+              : `Ranked #${assignedRank} (${candidate.agronomicSuitabilityScore}/100, ${candidate.eligibility}).`,
+        };
       }
       return { ...candidate, agronomicRank: null };
     });

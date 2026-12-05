@@ -226,8 +226,12 @@ def test_fastapi_rag_endpoints():
     )
     assert ingest_data["success"] is True
 
-    # 8. DELETE /api/rag/conversations/{id}
-    del_data = rag_delete_conversation("test_conv_999")
+    # 8. DELETE /api/rag/conversations/{id} (enforces caller identity)
+    del_data = rag_delete_conversation(
+        "test_conv_999",
+        x_agrisense_user_id="test-user",
+        x_agrisense_user_role="farmer",
+    )
     assert del_data["success"] is True
 
     print("  -> Passed: All 8 FastAPI RAG endpoints passed verification.")

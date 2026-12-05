@@ -1,7 +1,10 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -9,19 +12,47 @@ import { Crop } from '../crops/crop.entity';
 import { SoilGridsClient } from './soilgrids.client';
 import { DetailedSoilGridsProfile, SoilGridsProfile } from './soilgrids.types';
 import { CropSoilRule, SoilSuitabilityEngine } from './soil-suitability.engine';
+import { SoilHealthCardFallbackProvider } from './soil-provider.abstraction';
 
 @Injectable()
 export class SoilIntelligenceService {
+  private readonly logger = new Logger(SoilIntelligenceService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly soilGridsClient: SoilGridsClient,
     private readonly suitabilityEngine: SoilSuitabilityEngine,
     @InjectRepository(Crop)
     private readonly cropsRepository: Repository<Crop>,
+    @Optional() private readonly fallbackProvider?: SoilHealthCardFallbackProvider,
   ) {}
 
-  async getDetailedParcelSoil(latitude: number, longitude: number): Promise<DetailedSoilGridsProfile> {
-    return this.soilGridsClient.getDetailedProfile(latitude, longitude);
+  async getDetailedParcelSoil(
+    latitude: number,
+    longitude: number,
+    parcelId?: string,
+  ): Promise<DetailedSoilGridsProfile> {
+    try {
+      return await this.soilGridsClient.getDetailedProfile(latitude, longitude);
+    } catch (error: unknown) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      if (this.fallbackProvider) {
+        const fallback = await this.fallbackProvider.fetchSoilProfile({
+          parcelId,
+          latitude,
+          longitude,
+        });
+        if (fallback) {
+          this.logger.warn(
+            `SoilGrids unavailable (${(error as Error)?.message}); using verified fallback source=${fallback.source}.`,
+          );
+          return fallback;
+        }
+      }
+      throw error;
+    }
   }
 
   scoreWithRule(rule: CropSoilRule, soil: SoilGridsProfile) {
@@ -49,23 +80,70 @@ export class SoilIntelligenceService {
     const crop = await this.cropsRepository.findOne({ where: { id: cropId } });
     if (!crop) throw new NotFoundException('Crop not found in master catalog.');
 
-    const latitude = Number(rows[0].latitude);
-    const longitude = Number(rows[0].longitude);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    if (rows[0].latitude === null || rows[0].longitude === null) {
       throw new BadRequestException('This parcel has no GPS location or boundary centroid.');
     }
 
-    const soilProfile = await this.soilGridsClient.getProfile(latitude, longitude);
+    const latitude = Number(rows[0].latitude);
+    const longitude = Number(rows[0].longitude);
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180 ||
+      (latitude === 0 && longitude === 0)
+    ) {
+      throw new BadRequestException('Parcel coordinates are invalid for soil intelligence lookup.');
+    }
+
+    let soilProfile: SoilGridsProfile | null = null;
+    let soilSource = 'ISRIC SoilGrids v2.0';
+    let measurementType: 'modeled_spatial_estimate' | 'laboratory_measurement' = 'modeled_spatial_estimate';
+    let depth = '0-5cm';
+    let retrievedAt = new Date().toISOString();
+    let providerNote = '250 m spatial model estimate from SoilGrids; not a laboratory soil measurement.';
+
+    try {
+      soilProfile = await this.soilGridsClient.getProfile(latitude, longitude);
+    } catch (primaryError: any) {
+      if (this.fallbackProvider) {
+        const fallback = await this.fallbackProvider.fetchSoilProfile({
+          parcelId,
+          latitude,
+          longitude,
+        });
+        if (fallback) {
+          soilProfile = fallback.topsoil;
+          soilSource = fallback.source;
+          measurementType = 'laboratory_measurement';
+          depth = fallback.depthsReturned[0] || '0-15cm';
+          retrievedAt = fallback.retrievedAt;
+          providerNote = fallback.providerNote || 'Verified Soil Health Card / laboratory record.';
+        }
+      }
+      if (!soilProfile) {
+        throw primaryError instanceof BadRequestException || primaryError instanceof ServiceUnavailableException
+          ? primaryError
+          : new ServiceUnavailableException(
+              `Soil intelligence is unavailable: ${primaryError?.message || 'provider unreachable'} and no verified Soil Health Card record exists.`,
+            );
+      }
+    }
+
     const suitability = this.suitabilityEngine.assess(crop.cropName, soilProfile);
     return {
       parcelId,
       crop: { id: crop.id, name: crop.cropName },
       soil: {
-        source: 'SoilGrids v2.0',
-        depth: '0-5cm',
+        source: soilSource,
+        measurementType,
+        depth,
+        providerNote,
         locationAccuracy: rows[0].locationAccuracy,
         reportedSoilType: rows[0].soilType ?? null,
-        retrievedAt: new Date(),
+        retrievedAt,
         properties: soilProfile,
       },
       suitability,

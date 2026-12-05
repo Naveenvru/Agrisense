@@ -18,6 +18,9 @@ export class WeatherForecast implements IWeatherForecast {
   @Prop()
   fetchedAt?: Date;
 
+  @Prop()
+  timezoneOffsetSeconds?: number;
+
   @Prop({ required: true, index: true })
   forecastDate: Date;
 
@@ -50,6 +53,10 @@ export class WeatherForecast implements IWeatherForecast {
 
   @Prop({ required: true })
   source: string;
+
+  @Prop()
+  sourceUrl?: string;
 }
 
 export const WeatherForecastSchema = SchemaFactory.createForClass(WeatherForecast);
+WeatherForecastSchema.index({ locationId: 1, source: 1, forecastDate: 1 });

@@ -20,6 +20,8 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { MarketService } from './market.service';
 import { AiMlServiceClient } from '../ai/ai-ml-service.client';
 import { CollectMarketDto } from './dto/collect-market.dto';
@@ -64,6 +66,8 @@ export class MarketController {
   // POST /market/collect
   // -------------------------------------------------------------------------
 
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Post('collect')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

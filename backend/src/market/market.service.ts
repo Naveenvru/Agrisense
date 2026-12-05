@@ -64,6 +64,7 @@ export class MarketService implements OnApplicationBootstrap {
   private initFallbackDataset() {
     try {
       const records: IMarketPrice[] = [];
+      const blockedFiles = this.loadQuarantinedFilenames();
       const directories = [
         path.resolve(process.cwd(), 'ai-service/data/raw/prices'),
         path.resolve(process.cwd(), '../ai-service/data/raw/prices'),
@@ -71,12 +72,16 @@ export class MarketService implements OnApplicationBootstrap {
       const directory = directories.find((candidate) => fs.existsSync(candidate));
       if (directory) {
         for (const filename of fs.readdirSync(directory).filter((name) => name.endsWith('.json'))) {
+          if (blockedFiles.has(filename.toLowerCase())) {
+            this.logger.warn(`Skipping quarantined market dataset file: ${filename}`);
+            continue;
+          }
           const dataset = JSON.parse(fs.readFileSync(path.join(directory, filename), 'utf8'));
           const items = Array.isArray(dataset.records)
             ? dataset.records
             : Object.values(dataset).flatMap((value) => Array.isArray(value) ? value : []);
           for (const item of items) {
-            const price = this.mapRawToPrice(item);
+            const price = this.mapRawToPrice(item, filename);
             if (price) records.push(price);
           }
         }
@@ -89,32 +94,78 @@ export class MarketService implements OnApplicationBootstrap {
     }
   }
 
-  private mapRawToPrice(item: any): IMarketPrice | null {
-    if (!item.commodity || !item.market || item.modal_price === undefined || !item.state || !item.district) return null;
-    let date = new Date();
-    if (item.arrival_date) {
-      const parts = String(item.arrival_date).split('/');
-      if (parts.length === 3) {
-        date = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
-      } else {
-        date = new Date(item.arrival_date);
+  private loadQuarantinedFilenames(): Set<string> {
+    const blocked = new Set<string>([
+      'canonical_market_prices.csv',
+      'canonical_market_prices.parquet',
+      'agrisense_cleaned_dataset.csv',
+      'pricedataset.csv',
+    ]);
+    try {
+      const registryCandidates = [
+        path.resolve(process.cwd(), 'ai-service/data/quarantine/registry.json'),
+        path.resolve(process.cwd(), '../ai-service/data/quarantine/registry.json'),
+      ];
+      const registryPath = registryCandidates.find((c) => fs.existsSync(c));
+      if (registryPath) {
+        const raw = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+        for (const entry of raw?.records ?? []) {
+          if (entry?.severity === 'hard_block' && entry?.relative_path) {
+            blocked.add(path.basename(String(entry.relative_path)).toLowerCase());
+          }
+        }
       }
+    } catch (err: any) {
+      this.logger.warn(`Could not inspect quarantine registry: ${err.message}`);
     }
+    return blocked;
+  }
+
+  private mapRawToPrice(item: any, sourceFile?: string): IMarketPrice | null {
+    if (!item.commodity || !item.market || item.modal_price === undefined || !item.state || !item.district) return null;
+    if (!item.arrival_date) return null;
+
+    let date: Date;
+    const parts = String(item.arrival_date).split('/');
+    if (parts.length === 3) {
+      date = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+    } else {
+      date = new Date(item.arrival_date);
+    }
+    if (isNaN(date.getTime())) return null;
+
+    const modalPrice = Number(item.modal_price);
+    const minPrice = Number(item.min_price ?? item.modal_price);
+    const maxPrice = Number(item.max_price ?? item.modal_price);
+    if (
+      !Number.isFinite(modalPrice) ||
+      !Number.isFinite(minPrice) ||
+      !Number.isFinite(maxPrice) ||
+      modalPrice <= 0 ||
+      minPrice < 0 ||
+      maxPrice <= 0 ||
+      minPrice > modalPrice ||
+      modalPrice > maxPrice
+    ) {
+      return null;
+    }
+
+    const ageDays = Math.floor((Date.now() - date.getTime()) / (1000 * 60 * 60 * 24));
     return {
-      source: item.source || 'AGMARKNET',
+      source: item.source || (sourceFile ? `historical_snapshot:${sourceFile}` : 'AGMARKNET'),
       state: item.state,
       district: item.district,
       market: item.market,
       commodity: item.commodity,
       variety: item.variety || 'Standard',
       grade: item.grade || 'Local',
-      date: isNaN(date.getTime()) ? new Date() : date,
-      minPrice: Number(item.min_price || item.modal_price),
-      maxPrice: Number(item.max_price || item.modal_price),
-      modalPrice: Number(item.modal_price),
-      unit: 'Quintal',
+      date,
+      minPrice,
+      maxPrice,
+      modalPrice,
+      unit: item.unit || 'Quintal',
       normalizedAt: new Date(),
-      qualityScore: 100,
+      qualityScore: ageDays > 14 ? 75 : 95,
     };
   }
 
@@ -193,7 +244,7 @@ export class MarketService implements OnApplicationBootstrap {
     collectionResult: { status: string; recordsCollected: number; durationMs: number };
     qualityResult: Pick<MarketValidationResult, 'totalInput' | 'totalValid' | 'totalRejected' | 'totalDuplicates'>;
     stored: { prices: number; arrivals: number };
-    dataLake: { stored: boolean; filename?: string };
+    dataLake: { stored: boolean; filename?: string; checksum?: string; errorMessage?: string };
   }> {
     this.logger.log(`Collection started | params=${JSON.stringify(params)}`);
 
@@ -218,17 +269,38 @@ export class MarketService implements OnApplicationBootstrap {
 
     const rawRecords = (collectionResult.rawData as IMarketRawRecord[]) ?? [];
 
-    // Step 2 — Store to Data Lake
-    await this.collector.store(collectionResult);
-    const dataLakeStored = collectionResult.status === COLLECTOR_CONSTANTS.STATUS.SUCCESS;
-    this.logger.log(`Raw dataset stored in Data Lake | count=${rawRecords.length}`);
+    // Step 2 — Store to Data Lake (propagate storage failure visibly instead of hiding it)
+    let dataLake: { stored: boolean; filename?: string; checksum?: string; errorMessage?: string } = {
+      stored: false,
+    };
+    if (collectionResult.status === COLLECTOR_CONSTANTS.STATUS.SUCCESS) {
+      try {
+        await this.collector.store(collectionResult);
+        const lastStore =
+          typeof (this.collector as any).getLastStorageResult === 'function'
+            ? (this.collector as any).getLastStorageResult()
+            : undefined;
+        dataLake = {
+          stored: true,
+          filename: lastStore?.location?.filename,
+          checksum: lastStore?.metadata?.checksum,
+        };
+        this.logger.log(`Raw dataset stored in Data Lake | count=${rawRecords.length}`);
+      } catch (storeErr: any) {
+        dataLake = {
+          stored: false,
+          errorMessage: storeErr?.message || 'Data Lake persistence failed',
+        };
+        this.logger.error(`Raw dataset store FAILED | ${dataLake.errorMessage}`);
+      }
+    }
 
     if (!rawRecords.length) {
       return {
         collectionResult: { status: collectionResult.status, recordsCollected: 0, durationMs: collectionResult.durationMs },
         qualityResult: { totalInput: 0, totalValid: 0, totalRejected: 0, totalDuplicates: 0 },
         stored: { prices: 0, arrivals: 0 },
-        dataLake: { stored: false },
+        dataLake,
       };
     }
 
@@ -273,7 +345,7 @@ export class MarketService implements OnApplicationBootstrap {
         totalDuplicates: qualityResult.totalDuplicates,
       },
       stored: { prices: storedPrices, arrivals: storedArrivals },
-      dataLake: { stored: dataLakeStored },
+      dataLake,
     };
   }
 

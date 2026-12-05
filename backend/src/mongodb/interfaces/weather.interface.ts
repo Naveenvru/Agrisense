@@ -16,6 +16,7 @@ export interface IWeatherHistory {
   weatherDescription?: string;
   weatherIcon?: string;
   visibility?: number;
+  timezoneOffsetSeconds?: number;
   source: string;
   sourceUrl?: string;
   fetchedAt?: Date;
@@ -26,6 +27,9 @@ export interface IWeatherHistory {
 export interface IWeatherForecast {
   locationId: string;
   forecastDate: Date;
+  forecastIssuedAt?: Date;
+  fetchedAt?: Date;
+  timezoneOffsetSeconds?: number;
   temperature: number;
   feelsLike?: number;
   humidity: number;
@@ -36,6 +40,7 @@ export interface IWeatherForecast {
   weatherDescription?: string;
   weatherIcon?: string;
   source: string;
+  sourceUrl?: string;
   createdAt?: Date;
   updatedAt?: Date;
 }

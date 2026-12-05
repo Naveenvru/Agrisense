@@ -54,6 +54,12 @@ export class CropRecommendationRun {
   @Column({ name: 'explanation_payload', type: 'jsonb', nullable: true })
   explanationPayload: Record<string, unknown> | null;
 
+  @Column({ type: 'boolean', default: false })
+  abstained?: boolean;
+
+  @Column({ name: 'missing_inputs', type: 'jsonb', default: () => "'[]'::jsonb" })
+  missingInputs?: string[];
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

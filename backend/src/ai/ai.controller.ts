@@ -3,6 +3,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { UserSettings } from '../settings/user-settings.entity';
 import { AiGatewayService } from './ai-gateway.service';
 import { AiChatDto } from './dto/chat.dto';
@@ -85,6 +87,8 @@ export class AiController {
     return { success: true, data };
   }
 
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Post('rag/ingest')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Ingest agronomic text documents into agrisense_bge_m3_v1 collection' })
@@ -113,7 +117,7 @@ export class AiController {
 
   @Delete('rag/conversations/:id')
   @ApiOperation({ summary: 'Clear conversation memory session' })
-  async deleteRagConversation(@Param('id') id: string) {
-    return this.aiMlClient.deleteRagConversation(id);
+  async deleteRagConversation(@Param('id') id: string, @Req() req: any) {
+    return this.aiMlClient.deleteRagConversation(id, req.user.id, req.user.role);
   }
 }

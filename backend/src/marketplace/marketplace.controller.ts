@@ -13,12 +13,15 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { MarketplaceService } from './marketplace.service';
 import {
   AddCartItemDto,
   AdjustInventoryDto,
   AttachImageDto,
   CheckoutDto,
+  ConfirmCodPaymentDto,
   CreateListingDto,
   CreatePaymentDto,
   CreateReviewDto,
@@ -132,12 +135,21 @@ export class MarketplaceController {
   ) {
     return this.service.createPayment(req.user.id, id, dto);
   }
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Patch('orders/:id/payment') verifyPayment(
     @Req() req: MarketplaceRequest,
     @Param('id') id: string,
     @Body() dto: VerifyPaymentDto,
   ) {
     return this.service.verifyPayment(req.user.id, id, dto);
+  }
+  @Post('orders/:id/payment/confirm-cod') confirmCodPayment(
+    @Req() req: MarketplaceRequest,
+    @Param('id') id: string,
+    @Body() dto: ConfirmCodPaymentDto,
+  ) {
+    return this.service.confirmCodPayment(req.user.id, id, dto);
   }
   @Post('orders/:id/reviews') createReview(
     @Req() req: MarketplaceRequest,
@@ -172,9 +184,13 @@ export class MarketplaceController {
   ) {
     return this.service.updateDelivery(req.user.id, id, dto);
   }
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Get('admin/orders') adminOrders(@Req() req: MarketplaceRequest) {
     return this.service.adminOrders(req.user.id);
   }
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Patch('admin/listings/:id/status') moderateListing(
     @Req() req: MarketplaceRequest,
     @Param('id') id: string,
@@ -182,6 +198,8 @@ export class MarketplaceController {
   ) {
     return this.service.moderateListing(req.user.id, id, dto);
   }
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Patch('admin/reviews/:id/status') moderateReview(
     @Req() req: MarketplaceRequest,
     @Param('id') id: string,

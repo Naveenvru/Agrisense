@@ -142,4 +142,86 @@ describe('WeatherService regional cache', () => {
 
     await expect(service.getRegionalCurrent('region-x')).rejects.toThrow('provider unavailable');
   });
+
+  describe('forecast caching & history transparency', () => {
+    const setupParcelService = (mongoOverrides: Record<string, any>, apiOverrides: Record<string, any> = {}) => {
+      const dataSource: any = {
+        query: jest.fn()
+          .mockResolvedValueOnce([{ id: 'fp-1' }])
+          .mockResolvedValueOnce([{ id: '1', farmerProfileId: 'fp-1', latitude: '12.9700', longitude: '77.5900' }]),
+      };
+      return new WeatherService(
+        dataSource,
+        mongoOverrides as any,
+        apiOverrides as any,
+        new AcquisitionLockService(),
+      );
+    };
+
+    it('uses idempotent batch upsert and refreshes when any slot in cached batch is expired', async () => {
+      const future = new Date(Date.now() + 6 * 60 * 60 * 1000);
+      const staleFetched = new Date(Date.now() - 4 * 60 * 60 * 1000);
+      const freshFetched = new Date();
+
+      const freshFromApi = [
+        {
+          locationId: '12.9700_77.5900',
+          forecastDate: future,
+          temperature: 29,
+          humidity: 55,
+          rainProbability: 40,
+          rainfall: 2.5,
+          windSpeed: 3.1,
+          weatherCondition: 'Rain',
+          source: 'openweather',
+        },
+      ];
+
+      const mongo: any = {
+        getForecast: jest.fn().mockResolvedValue([
+          { ...freshFromApi[0], fetchedAt: freshFetched, createdAt: freshFetched },
+          { ...freshFromApi[0], forecastDate: new Date(future.getTime() + 10800000), fetchedAt: staleFetched, createdAt: staleFetched },
+        ]),
+        saveForecastBatch: jest.fn().mockResolvedValue(undefined),
+      };
+      const api: any = { fetchForecast: jest.fn().mockResolvedValue(freshFromApi) };
+
+      const service = setupParcelService(mongo, api);
+      const res = await service.getForecast('1', 'user-1');
+
+      expect(api.fetchForecast).toHaveBeenCalledTimes(1);
+      expect(mongo.saveForecastBatch).toHaveBeenCalledTimes(1);
+      expect(res.source).toBe('openweather');
+      expect(res.forecasts).toHaveLength(1);
+    });
+
+    it('deduplicates repeated cached forecast slots so rainfall is never double-counted', async () => {
+      const future = new Date(Date.now() + 6 * 60 * 60 * 1000);
+      const recent = new Date(Date.now() - 15 * 60 * 1000);
+      const mongo: any = {
+        getForecast: jest.fn().mockResolvedValue([
+          { locationId: '12.9700_77.5900', forecastDate: future, temperature: 25, humidity: 60, rainProbability: 80, rainfall: 5, windSpeed: 2, weatherCondition: 'Rain', source: 'openweather', fetchedAt: recent },
+          { locationId: '12.9700_77.5900', forecastDate: future, temperature: 26, humidity: 60, rainProbability: 80, rainfall: 5, windSpeed: 2, weatherCondition: 'Rain', source: 'openweather', fetchedAt: new Date(recent.getTime() + 1000) },
+        ]),
+      };
+      const service = setupParcelService(mongo, { fetchForecast: jest.fn() });
+      const res = await service.getForecast('1', 'user-1');
+
+      expect(res.source).toBe('cache');
+      expect(res.forecasts).toHaveLength(1);
+      expect(res.forecasts[0].temperature).toBe(26);
+    });
+
+    it('marks weather history explicitly as application-collected observations rather than official climatology', async () => {
+      const mongo: any = {
+        getWeatherHistory: jest.fn().mockResolvedValue([]),
+      };
+      const service = setupParcelService(mongo);
+      const history = await service.getWeatherHistory('1', 'user-1');
+
+      expect(history.historySourceType).toBe('application_collected_observations');
+      expect(history.historicalLimitation).toContain('collected and stored by AgriSense');
+      expect(history.history).toEqual([]);
+    });
+  });
 });

@@ -1,6 +1,15 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { BaseHttpClient } from '../integrations/common/base-http.client';
 import { CacheService } from '../integrations/common/cache.service';
+import { INTEGRATION_CONSTANTS } from '../integrations/common/integration.constants';
+import { ProviderHttpError } from '../integrations/common/provider-http.error';
 import {
   DetailedSoilGridsProfile,
   SoilGridsLayer,
@@ -8,10 +17,11 @@ import {
   SoilGridsResponse,
 } from './soilgrids.types';
 
-const SOILGRIDS_BASE_URL = 'https://rest.isric.org/soilgrids/v2.0';
+const DEFAULT_SOILGRIDS_BASE_URL = 'https://rest.isric.org/soilgrids/v2.0';
 const SOILGRIDS_DEPTH = '0-5cm';
 const SOILGRIDS_SUBSOIL_DEPTH = '15-30cm';
 const SOILGRIDS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_MIN_INTERVAL_MS = 12_000; // ISRIC fair use: max 5 req/min
 const SOILGRIDS_PROPERTIES = [
   'phh2o',
   'sand',
@@ -24,17 +34,44 @@ const SOILGRIDS_PROPERTIES = [
 
 @Injectable()
 export class SoilGridsClient {
+  private readonly logger = new Logger(SoilGridsClient.name);
+  private readonly baseUrl: string;
+  private readonly minIntervalMs: number;
+  private lastRequestAtMs = 0;
+  private rateLimitCooldownUntilMs = 0;
+
   constructor(
     private readonly httpClient: BaseHttpClient,
     private readonly cache: CacheService,
-  ) {}
+    @Optional() private readonly configService?: ConfigService,
+  ) {
+    const rawBase =
+      this.configService?.get<string>('SOILGRIDS_BASE_URL') ??
+      process.env.SOILGRIDS_BASE_URL ??
+      DEFAULT_SOILGRIDS_BASE_URL;
+    this.baseUrl = this.validateBaseUrl(rawBase.replace(/\/+$/, ''));
+
+    const rawInterval = Number(
+      this.configService?.get<string>('SOILGRIDS_MIN_INTERVAL_MS') ??
+        process.env.SOILGRIDS_MIN_INTERVAL_MS ??
+        DEFAULT_MIN_INTERVAL_MS,
+    );
+    this.minIntervalMs =
+      Number.isFinite(rawInterval) && rawInterval >= 0
+        ? rawInterval
+        : DEFAULT_MIN_INTERVAL_MS;
+  }
 
   async getProfile(latitude: number, longitude: number): Promise<SoilGridsProfile> {
+    this.validateCoordinates(latitude, longitude);
+
     const cacheKey = `soilgrids:v2:${latitude.toFixed(4)}:${longitude.toFixed(4)}`;
     const cached = this.cache.get<SoilGridsProfile>(cacheKey);
     if (cached) return cached;
 
-    const url = new URL(`${SOILGRIDS_BASE_URL}/properties/query`);
+    this.enforceThrottleOrCooldown();
+
+    const url = new URL(`${this.baseUrl}/properties/query`);
     url.searchParams.set('lat', String(latitude));
     url.searchParams.set('lon', String(longitude));
     url.searchParams.set('depth', SOILGRIDS_DEPTH);
@@ -43,20 +80,22 @@ export class SoilGridsClient {
       url.searchParams.append('property', property);
     }
 
-    const response = await this.httpClient.get<SoilGridsResponse>(url.toString(), {
-      timeoutMs: 15_000,
-    });
+    const response = await this.performGet(url.toString(), 'get_profile');
     const profile = this.mapProfile(response.data);
     this.cache.set(cacheKey, profile, { ttlMs: SOILGRIDS_CACHE_TTL_MS });
     return profile;
   }
 
   async getDetailedProfile(latitude: number, longitude: number): Promise<DetailedSoilGridsProfile> {
+    this.validateCoordinates(latitude, longitude);
+
     const cacheKey = `soilgrids:v2:detailed:${latitude.toFixed(4)}:${longitude.toFixed(4)}`;
     const cached = this.cache.get<DetailedSoilGridsProfile>(cacheKey);
     if (cached) return cached;
 
-    const url = new URL(`${SOILGRIDS_BASE_URL}/properties/query`);
+    this.enforceThrottleOrCooldown();
+
+    const url = new URL(`${this.baseUrl}/properties/query`);
     url.searchParams.set('lat', String(latitude));
     url.searchParams.set('lon', String(longitude));
     url.searchParams.append('depth', SOILGRIDS_DEPTH);
@@ -68,12 +107,16 @@ export class SoilGridsClient {
       url.searchParams.append('property', property);
     }
 
-    const response = await this.httpClient.get<SoilGridsResponse>(url.toString(), {
-      timeoutMs: 15_000,
-    });
+    const response = await this.performGet(url.toString(), 'get_detailed_profile');
     const layers = response?.data?.properties?.layers;
     if (!Array.isArray(layers)) {
-      throw new ServiceUnavailableException('SoilGrids returned an invalid detailed soil profile.');
+      throw new ProviderHttpError({
+        provider: INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS,
+        operation: 'get_detailed_profile',
+        failureCategory: 'invalid_response',
+        retryable: false,
+        message: 'SoilGrids returned an invalid detailed soil profile.',
+      });
     }
 
     const topsoil = this.mapDepthProfile(layers, SOILGRIDS_DEPTH);
@@ -96,16 +139,125 @@ export class SoilGridsClient {
       },
       spatialResolutionMeters: 250,
       source: 'ISRIC SoilGrids v2.0',
+      measurementType: 'modeled_spatial_estimate',
+      providerNote:
+        'ISRIC SoilGrids v2.0 returns 250 m spatial model predictions (subject to ISRIC availability), not laboratory soil measurements.',
       retrievedAt: new Date().toISOString(),
     };
     this.cache.set(cacheKey, detailed, { ttlMs: SOILGRIDS_CACHE_TTL_MS });
     return detailed;
   }
 
+  private async performGet(url: string, operation: string) {
+    this.lastRequestAtMs = Date.now();
+    try {
+      return await this.httpClient.get<SoilGridsResponse>(url, {
+        timeoutMs: 15_000,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ProviderHttpError && error.statusCode === 429) {
+        const cooldownMs = error.retryAfterMs && error.retryAfterMs > 0
+          ? error.retryAfterMs
+          : 60_000;
+        this.rateLimitCooldownUntilMs = Date.now() + cooldownMs;
+        this.logger.warn(
+          `SoilGrids rate-limited (${operation}); pausing requests for ${cooldownMs}ms.`,
+        );
+      }
+      if (
+        error instanceof ProviderHttpError &&
+        error.providerMessage &&
+        /paused|maintenance|unavailable|beta/i.test(error.providerMessage)
+      ) {
+        throw new ProviderHttpError({
+          provider: INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS,
+          operation,
+          failureCategory: error.failureCategory,
+          statusCode: error.statusCode,
+          durationMs: error.durationMs,
+          retryable: false,
+          providerMessage: error.providerMessage,
+          message: `ISRIC SoilGrids service is currently unavailable or paused: ${error.providerMessage}`,
+        });
+      }
+      throw error;
+    }
+  }
+
+  private validateCoordinates(latitude: number, longitude: number): void {
+    if (
+      latitude === null ||
+      longitude === null ||
+      typeof latitude !== 'number' ||
+      typeof longitude !== 'number' ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180 ||
+      (latitude === 0 && longitude === 0)
+    ) {
+      throw new BadRequestException(
+        `Invalid parcel coordinates for SoilGrids lookup (lat=${latitude}, lon=${longitude}).`,
+      );
+    }
+  }
+
+  private enforceThrottleOrCooldown(): void {
+    const now = Date.now();
+    if (now < this.rateLimitCooldownUntilMs) {
+      const waitSec = Math.ceil((this.rateLimitCooldownUntilMs - now) / 1000);
+      throw new ProviderHttpError({
+        provider: INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS,
+        operation: 'rate_limit_guard',
+        failureCategory: 'rate_limited',
+        statusCode: 429,
+        retryable: false,
+        retryAfterMs: this.rateLimitCooldownUntilMs - now,
+        message: `SoilGrids is in rate-limit cooldown (${waitSec}s remaining).`,
+      });
+    }
+    if (
+      this.minIntervalMs > 0 &&
+      this.lastRequestAtMs > 0 &&
+      now - this.lastRequestAtMs < this.minIntervalMs
+    ) {
+      const waitMs = this.minIntervalMs - (now - this.lastRequestAtMs);
+      throw new ProviderHttpError({
+        provider: INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS,
+        operation: 'throttle_guard',
+        failureCategory: 'rate_limited',
+        statusCode: 429,
+        retryable: false,
+        retryAfterMs: waitMs,
+        message: `SoilGrids request throttled to respect ISRIC fair-use limits; retry in ${Math.ceil(waitMs / 1000)}s.`,
+      });
+    }
+  }
+
+  private validateBaseUrl(url: string): string {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Invalid protocol');
+      }
+      return url;
+    } catch {
+      throw new ServiceUnavailableException(`SOILGRIDS_BASE_URL is invalid: "${url}".`);
+    }
+  }
+
   private mapProfile(response: SoilGridsResponse): SoilGridsProfile {
     const layers = response?.properties?.layers;
     if (!Array.isArray(layers)) {
-      throw new ServiceUnavailableException('SoilGrids returned an invalid soil profile.');
+      throw new ProviderHttpError({
+        provider: INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS,
+        operation: 'get_profile',
+        failureCategory: 'invalid_response',
+        retryable: false,
+        message: 'SoilGrids returned an invalid soil profile.',
+      });
     }
     return this.mapDepthProfile(layers, SOILGRIDS_DEPTH);
   }

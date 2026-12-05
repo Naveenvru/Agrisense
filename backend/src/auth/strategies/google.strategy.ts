@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, VerifyCallback } from 'passport-google-oauth20';
 import { ConfigService } from '@nestjs/config';
@@ -20,10 +20,26 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
     profile: any,
     done: VerifyCallback,
   ): Promise<any> {
-    const { id, name, emails, photos } = profile;
+    const { id, name, emails, photos } = profile || {};
+    const primaryEmail = emails?.[0];
+    const email = primaryEmail?.value ? String(primaryEmail.value).trim() : '';
+    const rawVerified =
+      primaryEmail?.verified ??
+      profile?._json?.email_verified ??
+      profile?.email_verified;
+    const emailVerified = rawVerified === true || rawVerified === 'true';
+
+    if (!email || !emailVerified) {
+      return done(
+        new UnauthorizedException('Google account email is not verified.'),
+        false,
+      );
+    }
+
     const user = {
       googleId: id,
-      email: emails && emails[0] ? emails[0].value : '',
+      email,
+      emailVerified: true,
       firstName: name ? name.givenName || '' : '',
       lastName: name ? name.familyName || '' : '',
       displayName: profile.displayName || `${name?.givenName || ''} ${name?.familyName || ''}`.trim(),

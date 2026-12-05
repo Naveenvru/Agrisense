@@ -33,6 +33,18 @@ export class CropRecommendationFeedback {
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 
+  @Column({ name: 'actual_crop_planted', type: 'varchar', length: 160, nullable: true })
+  actualCropPlanted: string | null;
+
+  @Column({ name: 'sowing_date', type: 'date', nullable: true })
+  sowingDate: string | null;
+
+  @Column({ name: 'harvest_outcome_summary', type: 'varchar', length: 255, nullable: true })
+  harvestOutcomeSummary: string | null;
+
+  @Column({ name: 'is_ground_truth_verified', type: 'boolean', default: false })
+  isGroundTruthVerified: boolean;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

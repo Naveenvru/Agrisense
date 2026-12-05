@@ -35,4 +35,26 @@ describe('DecisionCenterService', () => {
     expect(result.stages[0].status).toBe('unsupported');
     expect(result.answer).toContain('This Decision Center analyzes agricultural queries');
   });
+
+  it('returns insufficient_evidence instead of synthetic prices when database has no records', async () => {
+    const market = { getPricesForUser: jest.fn().mockResolvedValue([]) };
+    const traceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value) };
+    const service = new DecisionCenterService(traceRepo as any, market as any);
+    const result: any = await service.analyze('5', 'Analyze tomato prices in Mysuru over the last 30 days');
+    expect(result.status).toBe('insufficient_evidence');
+    expect(result.comparisons[0].recordCount).toBe(0);
+    expect(result.evidence[0].records).toHaveLength(0);
+  });
+
+  it('rejects records from unrelated districts when querying a specific city', async () => {
+    const unrelated = [
+      { commodity: 'Tomato', market: 'Kolar APMC', district: 'Kolar', state: 'Karnataka', date: new Date('2026-10-01'), minPrice: 1200, modalPrice: 1400, maxPrice: 1600, unit: 'Rs/Quintal', source: 'agmarknet' },
+    ];
+    const market = { getPricesForUser: jest.fn().mockResolvedValue(unrelated) };
+    const traceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value) };
+    const service = new DecisionCenterService(traceRepo as any, market as any);
+    const result: any = await service.analyze('5', 'Analyze tomato prices in Mysuru over the last 30 days');
+    expect(result.status).toBe('insufficient_evidence');
+    expect(result.evidence[0].records).toHaveLength(0);
+  });
 });

@@ -31,6 +31,22 @@ export class EvidenceQualityValidator {
       params.labCard?.organicCarbonPct != null && Number.isFinite(Number(params.labCard.organicCarbonPct))
         ? Number((Number(params.labCard.organicCarbonPct) * 10).toFixed(2))
         : null;
+    const labNutrients = params.labCard
+      ? {
+          nitrogenKgHa:
+            params.labCard.nitrogenKgHa != null && Number.isFinite(Number(params.labCard.nitrogenKgHa))
+              ? Number(params.labCard.nitrogenKgHa)
+              : null,
+          phosphorusKgHa:
+            params.labCard.phosphorusKgHa != null && Number.isFinite(Number(params.labCard.phosphorusKgHa))
+              ? Number(params.labCard.phosphorusKgHa)
+              : null,
+          potassiumKgHa:
+            params.labCard.potassiumKgHa != null && Number.isFinite(Number(params.labCard.potassiumKgHa))
+              ? Number(params.labCard.potassiumKgHa)
+              : null,
+        }
+      : undefined;
 
     const baseTopsoil: SoilGridsProfile | null = params.modeled?.topsoil ?? null;
     const effectiveProfile: SoilGridsProfile | null = baseTopsoil || labPh !== null
@@ -117,9 +133,12 @@ export class EvidenceQualityValidator {
       data: {
         modeled: params.modeled,
         effectiveProfile,
-        labOverrideUsed: labPh !== null || labOrganicCarbonGPerKg !== null,
+        labOverrideUsed: labPh !== null || labOrganicCarbonGPerKg !== null || Boolean(
+          labNutrients && (labNutrients.nitrogenKgHa !== null || labNutrients.phosphorusKgHa !== null || labNutrients.potassiumKgHa !== null),
+        ),
         labName: params.labCard?.labName ?? null,
         parcelReportedSoilType: params.parcelSoilType ?? null,
+        labNutrients,
       },
     };
   }

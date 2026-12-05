@@ -10,11 +10,14 @@ Production FastAPI microservice integrating:
 """
 
 import logging
+import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from api.routes.disease import router as disease_router
 from api.routes.intelligence import router as intelligence_router
@@ -72,6 +75,45 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+
+PUBLIC_PROBE_PATHS = {
+    "/",
+    "/health",
+    "/api/rag/health",
+    "/api/rag/models",
+    "/api/rag/languages",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+}
+
+
+@app.middleware("http")
+async def verify_service_to_service_token(request: Request, call_next):
+    """
+    Fail closed on all operational AI endpoints unless an authenticated caller
+    presents the shared X-AgriSense-Service-Token header matching AI_SERVICE_AUTH_TOKEN.
+    """
+    if request.method == "OPTIONS" or (
+        request.method in ("GET", "HEAD") and request.url.path in PUBLIC_PROBE_PATHS
+    ):
+        return await call_next(request)
+
+    expected_token = os.getenv("AI_SERVICE_AUTH_TOKEN", "").strip()
+    if not expected_token:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "AI service authentication token is not configured."},
+        )
+
+    provided_token = request.headers.get("X-AgriSense-Service-Token", "").strip()
+    if not provided_token or not secrets.compare_digest(provided_token, expected_token):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Unauthorized AI service request."},
+        )
+
+    return await call_next(request)
 
 # CORS Middleware
 app.add_middleware(

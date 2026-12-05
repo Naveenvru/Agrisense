@@ -126,19 +126,20 @@ export class WeatherService {
 
     // 1. Check MongoDB cache for forecasts from now onwards
     const now = new Date();
-    const cachedForecasts = await this.weatherMongoService.getForecast(locationId, now);
+    const cachedForecasts = this.dedupeForecastSlots(
+      await this.weatherMongoService.getForecast(locationId, now),
+    );
 
-    if (
-      cachedForecasts.length > 0
-      && this.isForecastCacheValid((cachedForecasts[0] as any)['createdAt'] ?? now, FORECAST_TTL_HOURS)
-    ) {
+    if (this.isForecastBatchFresh(cachedForecasts, FORECAST_TTL_HOURS, now)) {
       this.logger.log(`Cache HIT for forecast | locationId=${locationId}`);
+      const batchFetchedAt = this.resolveForecastBatchFetchedAt(cachedForecasts);
       return {
         locationId,
         parcelId,
         latitude,
         longitude,
         source: 'cache',
+        fetchedAt: batchFetchedAt,
         forecasts: cachedForecasts.map((f) => ({
           forecastDate: f.forecastDate,
           temperature: f.temperature,
@@ -154,16 +155,35 @@ export class WeatherService {
       };
     }
 
-    // 2. Cache MISS — fetch from OpenWeather
+    // 2. Cache MISS — fetch from OpenWeather under per-location lock and idempotently upsert slots
     this.logger.log(`Cache MISS for forecast | locationId=${locationId}. Calling OpenWeather API...`);
-    const forecastData = await this.weatherApiService.fetchForecast(latitude, longitude);
+    const forecastData = await this.acquisitionLock.run(`weather:${locationId}:forecast`, async () => {
+      const refreshedCheck = this.dedupeForecastSlots(
+        await this.weatherMongoService.getForecast(locationId, now),
+      );
+      if (this.isForecastBatchFresh(refreshedCheck, FORECAST_TTL_HOURS, now)) {
+        return refreshedCheck;
+      }
 
-    // 3. Store each forecast item in MongoDB
-    for (const item of forecastData) {
-      await this.weatherMongoService.saveForecast({ ...item, locationId });
-    }
+      const fresh = await this.weatherApiService.fetchForecast(latitude, longitude);
+      const fetchedAt = new Date();
+      const stamped = fresh.map((item) => ({
+        ...item,
+        locationId,
+        fetchedAt: item.fetchedAt ?? fetchedAt,
+      }));
+      if (typeof this.weatherMongoService.saveForecastBatch === 'function') {
+        await this.weatherMongoService.saveForecastBatch(stamped);
+      } else {
+        for (const item of stamped) {
+          await this.weatherMongoService.saveForecast(item);
+        }
+      }
+      return stamped;
+    });
 
-    this.logger.log(`Saved ${forecastData.length} forecast records to MongoDB | locationId=${locationId}`);
+    const normalizedSlots = this.dedupeForecastSlots(forecastData);
+    this.logger.log(`Stored ${normalizedSlots.length} forecast slots in MongoDB | locationId=${locationId}`);
 
     return {
       locationId,
@@ -171,7 +191,8 @@ export class WeatherService {
       latitude,
       longitude,
       source: 'openweather',
-      forecasts: forecastData.map((f) => ({
+      fetchedAt: this.resolveForecastBatchFetchedAt(normalizedSlots),
+      forecasts: normalizedSlots.map((f) => ({
         forecastDate: f.forecastDate,
         temperature: f.temperature,
         feelsLike: f.feelsLike ?? f.temperature,
@@ -210,6 +231,9 @@ export class WeatherService {
       parcelId,
       startDate: start,
       endDate: end,
+      historySourceType: 'application_collected_observations',
+      historicalLimitation:
+        'Contains weather observations previously collected and stored by AgriSense; does not provide an external official historical climate archive.',
       history: history.map((h) => ({
         timestamp: h.timestamp,
         temperature: h.temperature,
@@ -218,6 +242,8 @@ export class WeatherService {
         windSpeed: h.windSpeed,
         pressure: h.pressure,
         weatherCondition: h.weatherCondition,
+        weatherType: (h as any).weatherType ?? 'current',
+        fetchedAt: (h as any).fetchedAt,
       })),
     };
   }
@@ -364,8 +390,55 @@ export class WeatherService {
     return new Date() < expiresAt;
   }
 
-  private isForecastCacheValid(createdAt: Date, ttlHours: number): boolean {
-    const expiresAt = new Date(createdAt.getTime() + ttlHours * 60 * 60 * 1000);
-    return new Date() < expiresAt;
+  private dedupeForecastSlots<T extends { forecastDate: Date; fetchedAt?: Date; createdAt?: Date; updatedAt?: Date }>(
+    forecasts: T[],
+  ): T[] {
+    const bySlot = new Map<number, T>();
+    for (const item of forecasts) {
+      const slotMs = new Date(item.forecastDate).getTime();
+      if (!Number.isFinite(slotMs)) continue;
+      const existing = bySlot.get(slotMs);
+      const itemTime = new Date(item.fetchedAt ?? item.updatedAt ?? item.createdAt ?? 0).getTime();
+      const existingTime = existing
+        ? new Date(existing.fetchedAt ?? existing.updatedAt ?? existing.createdAt ?? 0).getTime()
+        : -1;
+      if (!existing || itemTime >= existingTime) {
+        bySlot.set(slotMs, item);
+      }
+    }
+    return [...bySlot.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, value]) => value);
+  }
+
+  private resolveForecastBatchFetchedAt(
+    forecasts: Array<{ fetchedAt?: Date; createdAt?: Date }>,
+  ): Date | undefined {
+    const times = forecasts
+      .map((item) => item.fetchedAt ?? item.createdAt)
+      .filter((d): d is Date => d instanceof Date && !Number.isNaN(d.getTime()))
+      .map((d) => d.getTime());
+    if (!times.length) return undefined;
+    return new Date(Math.min(...times));
+  }
+
+  private isForecastBatchFresh(
+    forecasts: Array<{ fetchedAt?: Date; createdAt?: Date; source?: string }>,
+    ttlHours: number,
+    now: Date,
+  ): boolean {
+    if (!forecasts.length) return false;
+    const ttlMs = ttlHours * 60 * 60 * 1000;
+    for (const item of forecasts) {
+      if (item.source && item.source !== 'openweather') return false;
+      const retrievedAt = item.fetchedAt ?? item.createdAt;
+      if (!(retrievedAt instanceof Date) || Number.isNaN(retrievedAt.getTime())) {
+        return false;
+      }
+      if (now.getTime() - retrievedAt.getTime() >= ttlMs) {
+        return false;
+      }
+    }
+    return true;
   }
 }

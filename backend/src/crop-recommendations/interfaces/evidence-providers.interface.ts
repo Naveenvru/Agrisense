@@ -4,6 +4,7 @@ import { DetailedSoilGridsProfile, SoilGridsProfile } from '../../soil-intellige
 import { CropSoilRule } from '../../soil-intelligence/soil-suitability.engine';
 import { ClimateNormalsEvidence } from '../../weather/climate-normals.service';
 import {
+  DistrictHistoryPriorAssessment,
   MarketPriceObservationSummary,
   RotationHistoryRecord,
   ShortTermMlPriceSignal,
@@ -19,6 +20,16 @@ export const WEATHER_EVIDENCE_PROVIDER = Symbol('WEATHER_EVIDENCE_PROVIDER');
 export const MARKET_EVIDENCE_PROVIDER = Symbol('MARKET_EVIDENCE_PROVIDER');
 export const ML_MARKET_SIGNAL_PROVIDER = Symbol('ML_MARKET_SIGNAL_PROVIDER');
 export const AGRONOMIC_EXPLANATION_PROVIDER = Symbol('AGRONOMIC_EXPLANATION_PROVIDER');
+export const DISTRICT_CROP_HISTORY_PROVIDER = Symbol('DISTRICT_CROP_HISTORY_PROVIDER');
+
+export interface IDistrictCropHistoryProvider {
+  findDistrictHistoryPrior(
+    stateName: string | null | undefined,
+    districtName: string | null | undefined,
+    season: 'Kharif' | 'Rabi' | 'Summer' | 'Year-round',
+    cropName: string,
+  ): Promise<DistrictHistoryPriorAssessment>;
+}
 
 export interface ParcelOwnershipContext {
   parcelId: string;

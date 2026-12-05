@@ -1,14 +1,16 @@
-import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BaseHttpClient } from '../../integrations/common/base-http.client';
 import { CacheService } from '../../integrations/common/cache.service';
 import { INTEGRATION_CONSTANTS } from '../../integrations/common/integration.constants';
+import { ProviderHttpError } from '../../integrations/common/provider-http.error';
 import { IMarketRawRecord, MarketFetchParams } from '../../market/interfaces/market.interface';
 import { IMarketDataSource } from './market-data-source.interface';
 
 const AGMARKNET_RESOURCE_ID = '9ef84268-d588-465a-a308-a864a43d0070';
 const DEFAULT_BASE_URL = 'https://api.data.gov.in/resource';
 const MAX_PAGE_SIZE = 1000;
+const MAX_PAGES = 10;
 
 interface DataGovRecord {
   state?: string;
@@ -21,6 +23,8 @@ interface DataGovRecord {
   min_price?: string | number | null;
   max_price?: string | number | null;
   modal_price?: string | number | null;
+  unit?: string | null;
+  price_unit?: string | null;
   arrival_qty?: string | number | null;
   arrival_quantity?: string | number | null;
 }
@@ -29,10 +33,32 @@ interface DataGovResponse {
   records?: DataGovRecord[];
   count?: number;
   total?: number;
+  status?: string;
+  message?: string;
+}
+
+export interface AgmarknetDiagnosticStep {
+  step: string;
+  ok: boolean;
+  statusCode?: number;
+  failureCategory?: string;
+  recordCount?: number;
+  sanitizedQuery: Record<string, string | number>;
+  message: string;
+}
+
+export interface AgmarknetDiagnosticsReport {
+  provider: string;
+  endpoint: string;
+  checkedAt: string;
+  baselineOk: boolean;
+  failingFilters: string[];
+  steps: AgmarknetDiagnosticStep[];
 }
 
 @Injectable()
 export class DataGovAgmarknetDataSource implements IMarketDataSource {
+  private readonly logger = new Logger(DataGovAgmarknetDataSource.name);
   readonly sourceName = INTEGRATION_CONSTANTS.PROVIDERS.DATA_GOV_IN_AGMARKNET;
   private readonly baseUrl: string;
   private readonly resourceId: string;
@@ -43,45 +69,147 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
     private readonly cache: CacheService,
     @Optional() private readonly configService?: ConfigService,
   ) {
-    this.baseUrl = this.getConfig('DATA_GOV_IN_BASE_URL') || DEFAULT_BASE_URL;
-    this.resourceId = this.getConfig('DATA_GOV_IN_AGMARKNET_RESOURCE_ID') || AGMARKNET_RESOURCE_ID;
-    this.apiKey = this.getConfig('DATA_GOV_IN_API_KEY') || '';
+    this.baseUrl = (this.getConfig('DATA_GOV_IN_BASE_URL') || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    this.resourceId = (this.getConfig('DATA_GOV_IN_AGMARKNET_RESOURCE_ID') || AGMARKNET_RESOURCE_ID).trim();
+    this.apiKey = (this.getConfig('DATA_GOV_IN_API_KEY') || '').trim();
   }
 
   async fetchPrices(params: MarketFetchParams): Promise<IMarketRawRecord[]> {
-    if (!this.apiKey || this.apiKey === 'your_data_gov_in_api_key_here') {
-      throw new ServiceUnavailableException('DATA_GOV_IN_API_KEY is not configured.');
-    }
+    this.requireApiKey();
+    const endpoint = this.buildEndpoint();
 
-    const query: Record<string, string | number> = {
+    const targetLimit = Math.min(Math.max(params.limit ?? 200, 1), MAX_PAGE_SIZE * MAX_PAGES);
+    const pageSize = Math.min(targetLimit, MAX_PAGE_SIZE);
+
+    const baseQuery: Record<string, string | number> = {
       'api-key': this.apiKey,
       format: 'json',
-      limit: Math.min(Math.max(params.limit ?? 200, 1), MAX_PAGE_SIZE),
+      limit: pageSize,
       offset: 0,
     };
-    if (params.state) query['filters[state]'] = params.state;
-    if (params.district) query['filters[district]'] = params.district;
-    if (params.market) query['filters[market]'] = params.market;
-    if (params.commodity) query['filters[commodity]'] = params.commodity;
-    if (params.date) query['filters[arrival_date]'] = this.formatProviderDate(params.date);
+    if (params.state) baseQuery['filters[state]'] = params.state;
+    if (params.district) baseQuery['filters[district]'] = params.district;
+    if (params.market) baseQuery['filters[market]'] = params.market;
+    if (params.commodity) baseQuery['filters[commodity]'] = params.commodity;
+    if (params.date) baseQuery['filters[arrival_date]'] = this.formatProviderDate(params.date);
 
-    const cacheKey = `data-gov-in:agmarknet:${JSON.stringify({ ...query, 'api-key': undefined })}`;
+    const cacheKey = `data-gov-in:agmarknet:${JSON.stringify({ ...baseQuery, limit: targetLimit, 'api-key': undefined })}`;
     const cached = this.cache.get<IMarketRawRecord[]>(cacheKey);
     if (cached) return cached;
 
-    const endpoint = `${this.baseUrl.replace(/\/$/, '')}/${this.resourceId}`;
-    const { data } = await this.http.get<DataGovResponse>(endpoint, { params: query });
-    if (!Array.isArray(data?.records)) {
-      throw new ServiceUnavailableException('data.gov.in Agmarknet response did not contain a records array.');
+    const fetchedAt = new Date();
+    const collected: IMarketRawRecord[] = [];
+    const seen = new Set<string>();
+    let offset = 0;
+
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const remaining = targetLimit - collected.length;
+      if (remaining <= 0) break;
+
+      const pageQuery: Record<string, string | number> = {
+        ...baseQuery,
+        limit: Math.min(pageSize, remaining),
+        offset,
+      };
+
+      const { data } = await this.http.get<DataGovResponse>(endpoint, { params: pageQuery });
+      if (!Array.isArray(data?.records)) {
+        throw new ProviderHttpError({
+          provider: this.sourceName,
+          operation: 'fetch_prices',
+          failureCategory: 'invalid_response',
+          retryable: false,
+          message: 'data.gov.in Agmarknet response did not contain a records array.',
+        });
+      }
+
+      if (data.records.length === 0) break;
+
+      for (const row of data.records) {
+        const mapped = this.mapRecord(row, fetchedAt, endpoint);
+        if (!mapped) continue;
+        const dedupKey = `${mapped.state}|${mapped.district}|${mapped.market}|${mapped.commodity}|${mapped.variety ?? ''}|${mapped.grade ?? ''}|${mapped.date.toISOString().slice(0, 10)}`;
+        if (!seen.has(dedupKey)) {
+          seen.add(dedupKey);
+          collected.push(mapped);
+        }
+      }
+
+      const totalAvailable = typeof data.total === 'number' ? data.total : undefined;
+      offset += data.records.length;
+
+      if (
+        data.records.length < Number(pageQuery.limit) ||
+        (totalAvailable !== undefined && offset >= totalAvailable) ||
+        targetLimit <= MAX_PAGE_SIZE
+      ) {
+        break;
+      }
     }
 
-    const fetchedAt = new Date();
-    const sourceUrl = endpoint;
-    const records = data.records
-      .map((row) => this.mapRecord(row, fetchedAt, sourceUrl))
-      .filter((record): record is IMarketRawRecord => record !== null);
-    this.cache.set(cacheKey, records, { ttlMs: 30 * 60 * 1000 });
-    return records;
+    this.cache.set(cacheKey, collected, { ttlMs: 30 * 60 * 1000 });
+    return collected.slice(0, targetLimit);
+  }
+
+  /**
+   * Safe diagnostic probe isolating which query parameter triggers HTTP 400 or provider errors.
+   * Step 1 calls minimal endpoint (api-key, format=json, limit=1); then tests each filter individually.
+   */
+  async diagnoseRequest(params: MarketFetchParams): Promise<AgmarknetDiagnosticsReport> {
+    this.requireApiKey();
+    const endpoint = this.buildEndpoint();
+    const steps: AgmarknetDiagnosticStep[] = [];
+    const failingFilters: string[] = [];
+
+    const baselineParams: Record<string, string | number> = {
+      'api-key': this.apiKey,
+      format: 'json',
+      limit: 1,
+      offset: 0,
+    };
+
+    const baselineStep = await this.probeQuery('baseline', endpoint, baselineParams);
+    steps.push(baselineStep);
+
+    if (!baselineStep.ok) {
+      return {
+        provider: this.sourceName,
+        endpoint,
+        checkedAt: new Date().toISOString(),
+        baselineOk: false,
+        failingFilters,
+        steps,
+      };
+    }
+
+    const filterCandidates: Array<[string, string | undefined]> = [
+      ['filters[state]', params.state],
+      ['filters[district]', params.district],
+      ['filters[market]', params.market],
+      ['filters[commodity]', params.commodity],
+      ['filters[arrival_date]', params.date ? this.formatProviderDate(params.date) : undefined],
+    ];
+
+    for (const [filterKey, filterValue] of filterCandidates) {
+      if (!filterValue) continue;
+      const step = await this.probeQuery(filterKey, endpoint, {
+        ...baselineParams,
+        [filterKey]: filterValue,
+      });
+      steps.push(step);
+      if (!step.ok) {
+        failingFilters.push(filterKey);
+      }
+    }
+
+    return {
+      provider: this.sourceName,
+      endpoint,
+      checkedAt: new Date().toISOString(),
+      baselineOk: true,
+      failingFilters,
+      steps,
+    };
   }
 
   async isAvailable(): Promise<boolean> {
@@ -90,6 +218,45 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  private async probeQuery(
+    stepName: string,
+    endpoint: string,
+    params: Record<string, string | number>,
+  ): Promise<AgmarknetDiagnosticStep> {
+    const sanitizedQuery = { ...params, 'api-key': '[REDACTED]' };
+    try {
+      const response = await this.http.get<DataGovResponse>(endpoint, { params });
+      const count = Array.isArray(response?.data?.records)
+        ? response.data.records.length
+        : 0;
+      return {
+        step: stepName,
+        ok: Array.isArray(response?.data?.records),
+        statusCode: response?.status ?? 200,
+        recordCount: count,
+        sanitizedQuery,
+        message: `Succeeded (${count} records returned).`,
+      };
+    } catch (error: any) {
+      if (error instanceof ProviderHttpError) {
+        return {
+          step: stepName,
+          ok: false,
+          statusCode: error.statusCode,
+          failureCategory: error.failureCategory,
+          sanitizedQuery,
+          message: error.providerMessage || error.message,
+        };
+      }
+      return {
+        step: stepName,
+        ok: false,
+        sanitizedQuery,
+        message: error?.message || 'Unknown error during probe',
+      };
     }
   }
 
@@ -103,13 +270,24 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
     const maxPrice = this.toNumber(row.max_price);
     const modalPrice = this.toNumber(row.modal_price);
     if (
-      !row.state || !row.district || !row.market || !row.commodity || !date ||
-      minPrice === null || maxPrice === null || modalPrice === null
+      !row.state ||
+      !row.district ||
+      !row.market ||
+      !row.commodity ||
+      !date ||
+      minPrice === null ||
+      maxPrice === null ||
+      modalPrice === null ||
+      minPrice < 0 ||
+      maxPrice < 0 ||
+      modalPrice < 0 ||
+      minPrice > maxPrice
     ) {
       return null;
     }
 
     const arrivalQty = this.toNumber(row.arrival_qty ?? row.arrival_quantity);
+    const rawUnit = (row.unit ?? row.price_unit ?? '').toString().trim();
     return {
       state: row.state,
       district: row.district,
@@ -121,8 +299,8 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
       minPrice,
       maxPrice,
       modalPrice,
-      ...(arrivalQty === null ? {} : { arrivalQty }),
-      unit: 'Quintal',
+      ...(arrivalQty === null || arrivalQty < 0 ? {} : { arrivalQty }),
+      unit: rawUnit || 'Quintal',
       source: this.sourceName,
       sourceUrl,
       rawPayload: JSON.stringify(row),
@@ -130,6 +308,24 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
       collectedAt: fetchedAt,
       batchId: `data-gov-in-${fetchedAt.toISOString()}`,
     };
+  }
+
+  private requireApiKey(): void {
+    if (!this.apiKey || this.apiKey === 'your_data_gov_in_api_key_here') {
+      throw new ServiceUnavailableException('DATA_GOV_IN_API_KEY is not configured.');
+    }
+  }
+
+  private buildEndpoint(): string {
+    try {
+      const parsed = new URL(`${this.baseUrl}/${this.resourceId}`);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Invalid protocol');
+      }
+      return parsed.toString();
+    } catch {
+      throw new ServiceUnavailableException('Invalid DATA_GOV_IN_BASE_URL or resource ID.');
+    }
   }
 
   private toNumber(value: string | number | null | undefined): number | null {

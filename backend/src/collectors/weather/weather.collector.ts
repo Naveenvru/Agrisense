@@ -1,6 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { IWeatherHistory, IWeatherForecast } from '../../mongodb/interfaces/weather.interface';
 import { OpenWeatherClient } from '../../integrations/weather/openweather.client';
+import { DataLakeService } from '../../storage/datalake/datalake.service';
+import { STORAGE_CONSTANTS } from '../../storage/common/storage.constants';
 import { CollectorLogger } from '../common/collector-logger.service';
 import { ICollector } from '../common/collector.interface';
 import {
@@ -49,6 +51,7 @@ export class WeatherCollector implements ICollector {
   constructor(
     private readonly openWeatherClient: OpenWeatherClient,
     private readonly collectorLogger: CollectorLogger,
+    @Optional() private readonly dataLakeService?: DataLakeService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -157,9 +160,20 @@ export class WeatherCollector implements ICollector {
     this.collectorLogger.logStore(
       result.provider,
       result.operation,
-      'data-lake/raw/weather (Phase 8.7)',
+      'storage/raw/weather/',
     );
-    // Phase 8.7: await this.dataLakeService.writeRaw('weather', result);
+    if (!this.dataLakeService || result.status !== COLLECTOR_CONSTANTS.STATUS.SUCCESS) {
+      return;
+    }
+    const storageResult = await this.dataLakeService.writeRaw(
+      STORAGE_CONSTANTS.DOMAINS.WEATHER,
+      result,
+    );
+    if (!storageResult.success) {
+      const msg = storageResult.errorMessage || 'Unknown weather Data Lake error';
+      this.logger.error(`Weather raw dataset store failed | ${msg}`);
+      throw new Error(`Weather DataLake store failed: ${msg}`);
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -32,9 +32,9 @@ export class MarketNormalizationService {
   // HashMaps — O(1) normalization lookups
   // ---------------------------------------------------------------------------
 
-  /** Commodity name normalization map */
+  /** Commodity name normalization map (preserves distinct identities e.g. Paddy vs Rice) */
   private readonly commodityMap = new Map<string, string>([
-    ['paddy', 'Rice'],
+    ['paddy', 'Paddy'],
     ['rice', 'Rice'],
     ['chawal', 'Rice'],
     ['wheat', 'Wheat'],
@@ -119,10 +119,25 @@ export class MarketNormalizationService {
     );
 
     for (const raw of sorted) {
+      if (
+        !Number.isFinite(Number(raw.minPrice)) ||
+        !Number.isFinite(Number(raw.maxPrice)) ||
+        !Number.isFinite(Number(raw.modalPrice)) ||
+        Number(raw.minPrice) < 0 ||
+        Number(raw.maxPrice) < 0 ||
+        Number(raw.modalPrice) < 0 ||
+        Number(raw.minPrice) > Number(raw.maxPrice)
+      ) {
+        this.logger.warn(
+          `Skipping invalid market price record for ${raw.commodity} @ ${raw.market}: negative or disordered price`,
+        );
+        continue;
+      }
+
       const price = this.normalizeToPrice(raw, now);
       if (price) prices.push(price);
 
-      if (raw.arrivalQty !== undefined && raw.arrivalQty !== null) {
+      if (raw.arrivalQty !== undefined && raw.arrivalQty !== null && Number(raw.arrivalQty) >= 0) {
         arrivals.push(this.normalizeToArrival(raw));
       }
     }
@@ -178,11 +193,13 @@ export class MarketNormalizationService {
 
   /**
    * Normalize a unit string using the HashMap.
-   * Defaults to 'Quintal' if unrecognized.
+   * Preserves original unit string when unrecognized instead of assuming Quintal.
    */
   normalizeUnit(raw: string): string {
-    const key = raw.toLowerCase().trim();
-    return this.unitMap.get(key) ?? 'Quintal';
+    const trimmed = (raw ?? '').trim();
+    if (!trimmed) return 'Unknown';
+    const key = trimmed.toLowerCase();
+    return this.unitMap.get(key) ?? trimmed;
   }
 
   /**
@@ -194,11 +211,14 @@ export class MarketNormalizationService {
   }
 
   /**
-   * Normalize a price value — ensure it is a non-negative number.
+   * Normalize a validated non-negative price value; rejects negative or NaN values.
    */
   normalizePrice(raw: number): number {
     const val = Number(raw);
-    return isNaN(val) || val < 0 ? 0 : Math.round(val * 100) / 100;
+    if (!Number.isFinite(val) || val < 0) {
+      throw new RangeError(`Invalid market price (${raw}): negative or non-finite values are rejected.`);
+    }
+    return Math.round(val * 100) / 100;
   }
 
   // ---------------------------------------------------------------------------

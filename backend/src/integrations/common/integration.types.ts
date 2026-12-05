@@ -8,6 +8,21 @@
 /** Standard HTTP methods supported by BaseHttpClient */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
+/** Failure classification across external provider calls */
+export type FailureCategory =
+  | 'configuration_error'
+  | 'auth_error'
+  | 'client_error'
+  | 'not_found'
+  | 'rate_limited'
+  | 'server_error'
+  | 'timeout'
+  | 'dns_failure'
+  | 'connection_failure'
+  | 'malformed_json'
+  | 'invalid_response'
+  | 'network_error';
+
 /** Configuration for a single HTTP request */
 export interface HttpRequestConfig {
   /** Full URL to call */
@@ -22,6 +37,10 @@ export interface HttpRequestConfig {
   body?: unknown;
   /** Per-request timeout override in milliseconds */
   timeoutMs?: number;
+  /** Optional provider identifier for structured logging and error context */
+  provider?: string;
+  /** Optional operation identifier for structured logging and error context */
+  operation?: string;
 }
 
 /** Standardised response returned by BaseHttpClient */
@@ -38,10 +57,12 @@ export interface HttpResponse<T = unknown> {
 
 /** Retry configuration for RetryService */
 export interface RetryConfig {
-  /** Maximum number of retry attempts (default: 3) */
+  /** Maximum number of attempts including the initial try (default: 3) */
   maxRetries?: number;
   /** Base delay in milliseconds — doubled with each attempt (default: 1000) */
   baseDelayMs?: number;
+  /** Maximum delay cap in milliseconds (default: 15000) */
+  maxDelayMs?: number;
   /** HTTP status codes that trigger a retry */
   retryableStatusCodes?: number[];
 }

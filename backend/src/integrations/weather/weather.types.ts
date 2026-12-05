@@ -45,6 +45,7 @@ export interface OWCurrentWeatherResponse {
   rain?: OWRain;
   clouds: { all: number };
   dt: number;
+  timezone?: number;
   sys: { country: string; sunrise: number; sunset: number };
   name: string;
 }
@@ -66,6 +67,7 @@ export interface OWForecastResponse {
   city: {
     name: string;
     country: string;
+    timezone?: number;
     coord: { lat: number; lon: number };
   };
 }

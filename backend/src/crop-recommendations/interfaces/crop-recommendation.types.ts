@@ -43,6 +43,9 @@ export interface SoilHealthCardInput {
   soilType?: string;
   labName?: string;
   sampledAt?: string;
+  nitrogenKgHa?: number;
+  phosphorusKgHa?: number;
+  potassiumKgHa?: number;
 }
 
 export interface SoilEvidenceData {
@@ -51,6 +54,11 @@ export interface SoilEvidenceData {
   labOverrideUsed: boolean;
   labName: string | null;
   parcelReportedSoilType: string | null;
+  labNutrients?: {
+    nitrogenKgHa: number | null;
+    phosphorusKgHa: number | null;
+    potassiumKgHa: number | null;
+  };
 }
 
 export interface ShortTermWeatherData {
@@ -170,6 +178,47 @@ export interface MarketAssessmentResult {
   disclaimer: string;
 }
 
+export type RuleEvaluationOutcome =
+  | 'matched'
+  | 'partially_suitable'
+  | 'unsuitable'
+  | 'not_evaluated';
+
+export interface AgronomicRuleEvaluation {
+  ruleId: string;
+  cropId: string;
+  parameter: string;
+  requirement: {
+    min?: number | string | null;
+    max?: number | string | null;
+    categorical?: string[] | string | null;
+  };
+  unit: string;
+  applicableSeason: string;
+  geographicApplicability: string;
+  sourceReference: string;
+  sourceVersionOrReviewDate: string;
+  evaluationOutcome: RuleEvaluationOutcome;
+  observedValue?: string | number | null;
+  explanation: string;
+  confidenceOrLimitations: string;
+  requiresAgronomistReview: boolean;
+}
+
+export interface DistrictHistoryPriorAssessment {
+  available: boolean;
+  stateName: string | null;
+  districtName: string | null;
+  season: string;
+  historicalAreaSharePct: number | null;
+  meanYieldTPerHa: number | null;
+  yieldVolatilityCv: number | null;
+  yearsObserved: number;
+  sourceDataset: string | null;
+  licenseName: string | null;
+  priorNote: string;
+}
+
 export interface AgronomicScoredCandidate {
   cropId: string;
   cropName: string;
@@ -184,6 +233,7 @@ export interface AgronomicScoredCandidate {
   agronomicRank: number | null;
   eligibility: EligibilityStatus;
   agronomicSuitabilityScore: number | null;
+  scoreType?: 'deterministic_rule_suitability_score';
   agronomicCompletenessPct: number;
   agronomicFactorScores: {
     soil: number | null;
@@ -196,4 +246,14 @@ export interface AgronomicScoredCandidate {
   reasons: string[];
   risks: string[];
   missingEvidence: string[];
+  matchedFactors?: string[];
+  partiallySuitableFactors?: string[];
+  unsuitableFactors?: string[];
+  notEvaluatedFactors?: string[];
+  factorSources?: Record<string, string>;
+  ruleEvaluations?: AgronomicRuleEvaluation[];
+  recommendedSowingWindow?: string | null;
+  waterAndIrrigationRequirements?: string;
+  rankingExplanation?: string;
+  districtHistoryPrior?: DistrictHistoryPriorAssessment;
 }

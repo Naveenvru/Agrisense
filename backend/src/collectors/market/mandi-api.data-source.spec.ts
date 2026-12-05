@@ -1,5 +1,6 @@
 import { CacheService } from '../../integrations/common/cache.service';
 import { BaseHttpClient } from '../../integrations/common/base-http.client';
+import { ProviderHttpError } from '../../integrations/common/provider-http.error';
 import { MandiApiDataSource } from './mandi-api.data-source';
 import { MarketNormalizationService } from '../../market/normalization/market-normalization.service';
 
@@ -30,6 +31,7 @@ describe('MandiApiDataSource', () => {
       state: 'Karnataka', district: 'Hassan', market: 'Hassan', commodity: 'Onion',
       variety: 'Local', minPrice: 1200, maxPrice: 1800, modalPrice: 1500,
       source: 'mandi_api',
+      sourceUrl: 'https://mandi-api.onrender.com/v1/prices',
     });
     expect(records[0].providerFetchedAt?.toISOString()).toBe('2026-10-30T18:00:00.000Z');
     expect(records[0].arrivalQty).toBeUndefined();
@@ -47,5 +49,36 @@ describe('MandiApiDataSource', () => {
       'https://mandi-api.onrender.com/v1/prices/history',
       { params: { state: 'Karnataka', commodity: 'Onion', market: 'Hassan', from: '2026-10-30', to: '2026-10-30' } },
     );
+  });
+
+  it('propagates provider unavailability without substituting mock records and filters invalid prices', async () => {
+    const httpDown = {
+      get: jest.fn().mockRejectedValue(
+        new ProviderHttpError({
+          provider: 'mandi_api',
+          operation: 'fetch_prices',
+          failureCategory: 'server_error',
+          statusCode: 503,
+          retryable: true,
+          message: 'Service temporarily paused',
+        }),
+      ),
+    } as unknown as BaseHttpClient;
+    const sourceDown = new MandiApiDataSource(httpDown, new CacheService());
+
+    await expect(sourceDown.fetchPrices({ state: 'Karnataka' })).rejects.toBeInstanceOf(ProviderHttpError);
+
+    const httpBadRow = {
+      get: jest.fn().mockResolvedValue({
+        data: {
+          success: true,
+          data: [
+            { state: 'Karnataka', district: 'Hassan', market: 'Hassan', commodity: 'Onion', arrival_date: '2026-10-30', min_price: -5, max_price: 100, modal_price: 50 },
+          ],
+        },
+      }),
+    } as unknown as BaseHttpClient;
+    const sourceBadRow = new MandiApiDataSource(httpBadRow, new CacheService());
+    await expect(sourceBadRow.fetchPrices({ state: 'Karnataka' })).resolves.toEqual([]);
   });
 });

@@ -1,6 +1,8 @@
 import { Controller, Get, Post, Param, Query, UseGuards, Req, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { SupplyIntelligenceService } from './supply-intelligence.service';
 import { AnalyticsQueryDto, RegionalQueryDto, SupplyActionQueryDto } from './dto/supply-query.dto';
 
@@ -81,6 +83,8 @@ export class SupplyIntelligenceController {
     return { message: `Bulk supply recalculation complete: ${result.assessed} assessed, ${result.failed} failed`, ...result };
   }
 
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Post('recalculate-all')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Trigger bulk supply assessment for all active crops' })

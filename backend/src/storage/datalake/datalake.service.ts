@@ -13,9 +13,12 @@ import {
   DataLakeReadResult,
   DataLakeListEntry,
   DataLakeArchiveResult,
+  DataLakeManifest,
   FORMAT_MIME,
   FORMAT_EXT,
 } from './datalake.types';
+import * as crypto from 'crypto';
+import * as path from 'path';
 
 /**
  * DataLakeService — Phase 8.8 (Data Lake Engine)
@@ -88,8 +91,9 @@ export class DataLakeService {
     const format: DataLakeFormat = options?.format ?? 'json';
     const filename =
       options?.filename ?? this.generateFilename(domain, format);
+    const subPath = options?.subPath;
 
-    const location: StorageLocation = { tier, domain, filename };
+    const location: StorageLocation = { tier, domain, subPath, filename };
 
     const saveOpts = {
       mimeType: FORMAT_MIME[format],
@@ -104,10 +108,72 @@ export class DataLakeService {
 
     const result = await this.storageService.save(location, content, saveOpts);
 
-    if (result.success && result.metadata) {
-      this.indexPut(tier, domain, filename, result.metadata);
+    if (!result.success) {
+      this.logger.error(
+        `FILE STORE FAILED | tier=${tier} domain=${domain} subPath=${subPath ?? ''} file=${filename} | ${result.errorMessage}`,
+      );
+      return result;
+    }
+
+    if (options?.writeManifest) {
+      const checksumSha256 =
+        result.metadata?.checksum ??
+        crypto
+          .createHash('sha256')
+          .update(Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8'))
+          .digest('hex');
+      const manifest: DataLakeManifest = {
+        filename,
+        tier,
+        domain,
+        subPath,
+        source: options?.source ?? 'unknown',
+        format,
+        sizeBytes:
+          result.metadata?.size ??
+          (Buffer.isBuffer(content)
+            ? content.length
+            : Buffer.byteLength(content, 'utf8')),
+        checksumSha256,
+        createdAtUtc: new Date().toISOString(),
+        tags: options?.tags,
+      };
+      const manifestLocation: StorageLocation = {
+        tier,
+        domain,
+        subPath,
+        filename: `${filename}.manifest.json`,
+      };
+      const manifestResult = await this.storageService.save(
+        manifestLocation,
+        JSON.stringify(manifest, null, 2),
+        {
+          overwrite: true,
+          mimeType: 'application/json',
+          tags: {
+            ...(options?.tags ?? {}),
+            manifestFor: filename,
+          },
+        },
+      );
+      if (!manifestResult.success) {
+        this.logger.error(
+          `MANIFEST STORE FAILED | tier=${tier} domain=${domain} file=${filename}.manifest.json | ${manifestResult.errorMessage}`,
+        );
+        return {
+          success: false,
+          location,
+          metadata: result.metadata,
+          durationMs: (result.durationMs ?? 0) + (manifestResult.durationMs ?? 0),
+          errorMessage: `Primary object stored but manifest persistence failed: ${manifestResult.errorMessage}`,
+        };
+      }
+    }
+
+    if (result.metadata) {
+      this.indexPut(tier, domain, filename, result.metadata, subPath);
       this.logger.log(
-        `FILE STORED | tier=${tier} domain=${domain} file=${filename} size=${result.metadata.size}B checksum=${result.metadata.checksum.substring(0, 12)}...`,
+        `FILE STORED | tier=${tier} domain=${domain} subPath=${subPath ?? ''} file=${filename} size=${result.metadata.size}B checksum=${result.metadata.checksum.substring(0, 12)}...`,
       );
     }
 
@@ -133,8 +199,9 @@ export class DataLakeService {
     tier: StorageTier,
     domain: StorageDomain,
     filename: string,
+    subPath?: string,
   ): Promise<DataLakeReadResult | null> {
-    const location: StorageLocation = { tier, domain, filename };
+    const location: StorageLocation = { tier, domain, subPath, filename };
     const result = await this.storageService.read(location, { encoding: 'utf8' });
 
     if (!result.success || result.data === undefined) {
@@ -145,7 +212,7 @@ export class DataLakeService {
     }
 
     // Prefer the HashMap entry; fall back to metadata from the provider
-    const indexedMeta = this.indexGet(tier, domain, filename);
+    const indexedMeta = this.indexGet(tier, domain, filename, subPath);
     const metadata = indexedMeta ?? result.metadata;
 
     if (!metadata) {
@@ -156,7 +223,7 @@ export class DataLakeService {
     }
 
     // Update index with freshest metadata
-    this.indexPut(tier, domain, filename, metadata);
+    this.indexPut(tier, domain, filename, metadata, subPath);
 
     const ext = filename.split('.').pop() ?? 'json';
     const format = this.extToFormat(ext);
@@ -169,6 +236,60 @@ export class DataLakeService {
       content: result.data as string,
       metadata,
       format,
+    };
+  }
+
+  /**
+   * Verify SHA-256 integrity of a stored Data Lake artifact against its recorded
+   * checksum or companion manifest.
+   */
+  async verifyChecksum(
+    tier: StorageTier,
+    domain: StorageDomain,
+    filename: string,
+    expectedChecksum?: string,
+    subPath?: string,
+  ): Promise<{ valid: boolean; actualChecksum?: string; expectedChecksum?: string; errorMessage?: string }> {
+    const readResult = await this.read(tier, domain, filename, subPath);
+    if (!readResult) {
+      return {
+        valid: false,
+        errorMessage: `File not found in Data Lake: ${tier}/${domain}/${subPath ? `${subPath}/` : ''}${filename}`,
+      };
+    }
+
+    const actualChecksum = crypto
+      .createHash('sha256')
+      .update(Buffer.from(readResult.content, 'utf8'))
+      .digest('hex');
+
+    let targetExpected = expectedChecksum;
+    if (!targetExpected) {
+      const manifestRead = await this.read(tier, domain, `${filename}.manifest.json`, subPath);
+      if (manifestRead) {
+        try {
+          const parsed = JSON.parse(manifestRead.content) as Partial<DataLakeManifest>;
+          targetExpected = parsed.checksumSha256;
+        } catch {
+          return {
+            valid: false,
+            actualChecksum,
+            errorMessage: 'Corrupted sidecar manifest JSON',
+          };
+        }
+      } else {
+        targetExpected = readResult.metadata.checksum;
+      }
+    }
+
+    return {
+      valid: Boolean(targetExpected) && actualChecksum === targetExpected,
+      actualChecksum,
+      expectedChecksum: targetExpected,
+      errorMessage:
+        targetExpected && actualChecksum !== targetExpected
+          ? `Checksum mismatch: expected ${targetExpected}, got ${actualChecksum}`
+          : undefined,
     };
   }
 
@@ -388,6 +509,15 @@ export class DataLakeService {
     result: CollectionResult,
   ): Promise<StorageResult> {
     const filename = this.generateFilenameFromCollection(domain, result);
+    const collectedAt =
+      result.collectedAt instanceof Date
+        ? result.collectedAt
+        : new Date(result.collectedAt);
+    const datePartition = collectedAt.toISOString().slice(0, 10);
+    const safeProvider = (result.provider || 'unknown')
+      .replace(/[^a-z0-9_-]/gi, '_')
+      .toLowerCase();
+    const subPath = path.posix.join(safeProvider, datePartition);
     const content = JSON.stringify(result, null, 2);
 
     const storageResult = await this.save(
@@ -398,11 +528,14 @@ export class DataLakeService {
         format: 'json',
         source: result.provider,
         filename,
+        subPath,
+        writeManifest: true,
         tags: {
           provider: result.provider,
-          operation: result.operation,
-          status: result.status,
-          collectedAt: result.collectedAt.toISOString(),
+          operation: String(result.operation),
+          status: String(result.status),
+          collectedAt: collectedAt.toISOString(),
+          partitionDate: datePartition,
         },
       },
     );
@@ -422,10 +555,12 @@ export class DataLakeService {
   async readRaw(
     domain: StorageDomain,
     filename: string,
+    subPath?: string,
   ): Promise<StorageResult> {
     const location: StorageLocation = {
       tier: STORAGE_CONSTANTS.TIERS.RAW as StorageTier,
       domain,
+      subPath,
       filename,
     };
 
@@ -494,8 +629,11 @@ export class DataLakeService {
     tier: string,
     domain: string,
     filename: string,
+    subPath?: string,
   ): string {
-    return `${tier}/${domain}/${filename}`;
+    return subPath
+      ? `${tier}/${domain}/${subPath}/${filename}`
+      : `${tier}/${domain}/${filename}`;
   }
 
   private indexPut(
@@ -503,24 +641,34 @@ export class DataLakeService {
     domain: string,
     filename: string,
     metadata: StorageMetadata,
+    subPath?: string,
   ): void {
-    this.metadataIndex.set(this.indexKey(tier, domain, filename), metadata);
+    this.metadataIndex.set(
+      this.indexKey(tier, domain, filename, subPath),
+      metadata,
+    );
   }
 
   private indexGet(
     tier: string,
     domain: string,
     filename: string,
+    subPath?: string,
   ): StorageMetadata | undefined {
-    return this.metadataIndex.get(this.indexKey(tier, domain, filename));
+    return this.metadataIndex.get(
+      this.indexKey(tier, domain, filename, subPath),
+    );
   }
 
   private indexEvict(
     tier: string,
     domain: string,
     filename: string,
+    subPath?: string,
   ): void {
-    this.metadataIndex.delete(this.indexKey(tier, domain, filename));
+    this.metadataIndex.delete(
+      this.indexKey(tier, domain, filename, subPath),
+    );
   }
 
   // ---------------------------------------------------------------------------

@@ -15,10 +15,11 @@ Production FastAPI endpoints providing:
 import json
 import logging
 import os
+import secrets
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -38,8 +39,29 @@ _chain_instance: Optional[MultilingualAgriculturalChain] = None
 _ingest_pipeline: Optional[DocumentIngestionPipeline] = None
 _inference_engine: Optional[LocalRAGInferenceEngine] = None
 
-# In-memory conversation state for session resets
+# In-memory conversation state and owner mapping for session resets
 _active_conversations: Dict[str, List[Dict[str, Any]]] = {}
+_conversation_owners: Dict[str, str] = {}
+
+
+def require_service_token(
+    x_agrisense_service_token: Optional[str] = Header(
+        default=None, alias="X-AgriSense-Service-Token"
+    ),
+) -> str:
+    expected = os.getenv("AI_SERVICE_AUTH_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service authentication token is not configured.",
+        )
+    provided = (x_agrisense_service_token or "").strip()
+    if not provided or not secrets.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized AI service request.",
+        )
+    return provided
 
 
 def get_kb() -> BgeM3AgriculturalKB:
@@ -106,11 +128,25 @@ class IngestTextRequest(BaseModel):
 # --- Endpoints ---
 
 @router.post("/chat")
-def rag_chat(req: RAGChatRequest):
+def rag_chat(
+    req: RAGChatRequest,
+    x_agrisense_user_id: Optional[str] = Header(default=None, alias="X-AgriSense-User-Id"),
+    x_agrisense_user_role: Optional[str] = Header(default=None, alias="X-AgriSense-User-Role"),
+):
     """
     Primary offline multilingual conversational RAG endpoint.
     Retrieves verified knowledge from `agrisense_bge_m3_v1` and synthesizes an actionable response.
     """
+    caller_id = (x_agrisense_user_id if isinstance(x_agrisense_user_id, str) else "").strip()
+    caller_role = (x_agrisense_user_role if isinstance(x_agrisense_user_role, str) else "").strip().lower()
+    if req.conversation_id and caller_id:
+        existing_owner = _conversation_owners.get(req.conversation_id)
+        if existing_owner and existing_owner != caller_id and caller_role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not own this conversation.",
+            )
+
     chain = get_chain()
 
     # Format history
@@ -130,6 +166,8 @@ def rag_chat(req: RAGChatRequest):
 
     # Store in memory session if conversation_id provided
     if req.conversation_id:
+        if caller_id and req.conversation_id not in _conversation_owners:
+            _conversation_owners[req.conversation_id] = caller_id
         if req.conversation_id not in _active_conversations:
             _active_conversations[req.conversation_id] = []
         _active_conversations[req.conversation_id].append({"role": "user", "content": req.message})
@@ -220,7 +258,7 @@ def rag_search(req: RAGSearchRequest):
     }
 
 
-@router.post("/ingest")
+@router.post("/ingest", dependencies=[Depends(require_service_token)])
 def rag_ingest_text(req: IngestTextRequest):
     """
     Ingests text documents directly into ChromaDB.
@@ -320,10 +358,35 @@ def rag_languages():
 
 
 @router.delete("/conversations/{conversation_id}")
-def rag_delete_conversation(conversation_id: str):
+def rag_delete_conversation(
+    conversation_id: str,
+    x_agrisense_user_id: Optional[str] = Header(default=None, alias="X-AgriSense-User-Id"),
+    x_agrisense_user_role: Optional[str] = Header(default=None, alias="X-AgriSense-User-Role"),
+):
     """
-    Clears in-memory session history for a conversation.
+    Clears in-memory session history for a conversation owned by the caller (or admin).
     """
+    caller_id = (x_agrisense_user_id if isinstance(x_agrisense_user_id, str) else "").strip()
+    caller_role = (x_agrisense_user_role if isinstance(x_agrisense_user_role, str) else "").strip().lower()
+    if not caller_id and caller_role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Caller user identity is required to delete a conversation.",
+        )
+
+    owner = _conversation_owners.get(conversation_id)
+    if not owner and conversation_id.startswith("user:"):
+        parts = conversation_id.split(":", 2)
+        if len(parts) >= 2 and parts[1]:
+            owner = parts[1]
+
+    if owner and owner != caller_id and caller_role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to delete another user's conversation.",
+        )
+
+    _conversation_owners.pop(conversation_id, None)
     if conversation_id in _active_conversations:
         del _active_conversations[conversation_id]
         return {"success": True, "message": f"Conversation {conversation_id} cleared."}

@@ -14,6 +14,11 @@ export interface SoilGridsUncertainty {
   clayIqrWidth: number | null;
 }
 
+export type SoilMeasurementType =
+  | 'modeled_spatial_estimate'
+  | 'laboratory_measurement'
+  | 'unavailable';
+
 export interface DetailedSoilGridsProfile {
   topsoil: SoilGridsProfile;
   subsoil: SoilGridsProfile | null;
@@ -22,6 +27,8 @@ export interface DetailedSoilGridsProfile {
   uncertainty: SoilGridsUncertainty;
   spatialResolutionMeters: number;
   source: string;
+  measurementType?: SoilMeasurementType;
+  providerNote?: string;
   retrievedAt: string;
 }
 

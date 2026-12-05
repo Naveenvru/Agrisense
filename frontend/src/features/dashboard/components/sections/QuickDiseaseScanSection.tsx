@@ -46,8 +46,8 @@ export function QuickDiseaseScanSection() {
             </span>
 
             <div className="space-y-1">
-              <span className="text-3xl font-heading font-bold text-white drop-shadow">98.2%</span>
-              <span className="text-xs text-gray-300 block">Verified diagnostic precision against ICAR pathology reference guides</span>
+              <span className="text-xl font-heading font-bold text-white drop-shadow">PlantVillage 38-Class Model</span>
+              <span className="text-xs text-gray-300 block">Computer-vision leaf screening aid; confirm treatment with local extension guidance</span>
             </div>
           </div>
         </div>
@@ -95,7 +95,7 @@ export function QuickDiseaseScanSection() {
 
           <div className="flex items-center justify-between pt-1">
             <span className="text-xs text-text-secondary">
-              14 staple Indian crops calibrated
+              Supports 38 trained leaf symptom classes
             </span>
             <button
               type="button"

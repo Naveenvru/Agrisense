@@ -5,6 +5,7 @@ import {
   EligibilityEvaluation,
   ValidatedEvidenceBundle,
 } from '../interfaces/crop-recommendation.types';
+import { isProvenanceSourceVerified } from './agronomic-rule-evaluator';
 
 @Injectable()
 export class AgronomicEligibilityEngine {
@@ -32,6 +33,25 @@ export class AgronomicEligibilityEngine {
           compatibility: 'unknown',
           gapSeasonsObserved: null,
           notes: 'No agronomic profile available to evaluate rotation compatibility.',
+        },
+      };
+    }
+
+    if (!isProvenanceSourceVerified(profile.provenanceSource)) {
+      return {
+        eligibility: 'insufficient-evidence',
+        reasons: [],
+        risks: [
+          `Agronomic rule source for ${cropName} (${profile.profileVersion}) is missing or unverified.`,
+        ],
+        missingEvidence: [
+          `Verified agronomic rule provenance source unavailable for ${cropName}; requires agronomist review before use.`,
+        ],
+        rotationAssessment: {
+          previousCrop: null,
+          compatibility: 'unknown',
+          gapSeasonsObserved: null,
+          notes: 'Agronomic rule source unverified.',
         },
       };
     }

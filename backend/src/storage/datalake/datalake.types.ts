@@ -47,6 +47,34 @@ export interface DataLakeSaveOptions {
    * When omitted, a timestamp-based name is generated.
    */
   filename?: string;
+
+  /**
+   * Optional organized sub-path inside tier/domain (e.g. "agmarknet/2026-12-05").
+   */
+  subPath?: string;
+
+  /**
+   * Persist a companion `<filename>.manifest.json` sidecar containing
+   * SHA-256 checksum, size, source, and timestamps.
+   * @default false (enabled automatically by writeRaw())
+   */
+  writeManifest?: boolean;
+}
+
+/**
+ * Companion provenance manifest persisted alongside stored Data Lake objects.
+ */
+export interface DataLakeManifest {
+  filename: string;
+  tier: string;
+  domain: string;
+  subPath?: string;
+  source: string;
+  format: DataLakeFormat;
+  sizeBytes: number;
+  checksumSha256: string;
+  createdAtUtc: string;
+  tags?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------

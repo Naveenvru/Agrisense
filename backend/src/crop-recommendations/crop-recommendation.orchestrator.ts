@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -37,9 +38,11 @@ import {
   CLIMATE_NORMALS_PROVIDER,
   CROP_HISTORY_PROVIDER,
   CROP_PROFILE_PROVIDER,
+  DISTRICT_CROP_HISTORY_PROVIDER,
   IAgroClimaticNormalsProvider,
   ICropHistoryProvider,
   ICropProfileProvider,
+  IDistrictCropHistoryProvider,
   IParcelContextProvider,
   ISoilEvidenceProvider,
   IWeatherEvidenceProvider,
@@ -63,6 +66,13 @@ export interface RecommendationRunResponse {
   season: 'Kharif' | 'Rabi' | 'Summer' | 'Year-round';
   sowingMonth: number | null;
   status: RecommendationRunStatus;
+  recommendationStatus: 'available' | 'partial_available' | 'abstained' | 'no_eligible_crops';
+  abstained: boolean;
+  missingInputs: string[];
+  reason: string | null;
+  requiredFarmerActions: string[];
+  topRankExplanation: string | null;
+  scoringDisclaimer: string;
   engineVersion: string;
   scoringWeights: typeof DEFAULT_AGRONOMIC_WEIGHTS;
   createdAt: string;
@@ -107,13 +117,15 @@ export class CropRecommendationOrchestrator {
     private readonly scoringEngine: AgronomicScoringEngine,
     private readonly marketOpportunityService: MarketOpportunityService,
     private readonly explanationService: RecommendationExplanationService,
+    @Optional()
+    @Inject(DISTRICT_CROP_HISTORY_PROVIDER)
+    private readonly districtHistoryProvider?: IDistrictCropHistoryProvider,
   ) {}
 
   async analyzeParcel(
     userId: string,
     dto: AnalyzeCropRecommendationDto,
   ): Promise<RecommendationRunResponse> {
-    const season = dto.season ?? 'Kharif';
     const sowingMonth = dto.sowingMonth ?? null;
     const language = dto.language ?? 'en';
     const includeMarketSignals = dto.includeMarketSignals ?? true;
@@ -122,22 +134,34 @@ export class CropRecommendationOrchestrator {
     const parcel = await this.parcelProvider.getOwnedParcelContext(dto.parcelId, userId);
     const effectiveIrrigation = dto.irrigationTypeOverride ?? parcel.irrigationType;
 
+    const seasonMissing = !dto.season;
+    const season: 'Kharif' | 'Rabi' | 'Summer' | 'Year-round' = dto.season ?? 'Kharif';
+
+    const hasValidCoordinates =
+      parcel.latitude !== null &&
+      parcel.longitude !== null &&
+      Number.isFinite(parcel.latitude) &&
+      Number.isFinite(parcel.longitude) &&
+      parcel.latitude >= -90 &&
+      parcel.latitude <= 90 &&
+      parcel.longitude >= -180 &&
+      parcel.longitude <= 180;
+
     // 2. Gather multi-domain evidence in parallel (gracefully isolated error handling per domain)
     let modeledSoil: DetailedSoilGridsProfile | null = null;
     let soilError: string | null = null;
-    const soilPromise =
-      parcel.latitude !== null && parcel.longitude !== null
-        ? this.soilProvider
-            .getDetailedParcelSoil(parcel.latitude, parcel.longitude)
-            .then((res) => {
-              modeledSoil = res;
-            })
-            .catch((err: any) => {
-              soilError = err?.message || 'SoilGrids service request failed.';
-            })
-        : Promise.resolve().then(() => {
-            soilError = 'Parcel GPS coordinates are missing.';
-          });
+    const soilPromise = hasValidCoordinates
+      ? this.soilProvider
+          .getDetailedParcelSoil(parcel.latitude as number, parcel.longitude as number)
+          .then((res) => {
+            modeledSoil = res;
+          })
+          .catch((err: any) => {
+            soilError = err?.message || 'SoilGrids service request failed.';
+          })
+      : Promise.resolve().then(() => {
+          soilError = 'Parcel GPS coordinates are missing or out of valid WGS84 bounds.';
+        });
 
     let climateNormals: ClimateNormalsEvidence | null = null;
     let normalsError: string | null = null;
@@ -214,7 +238,7 @@ export class CropRecommendationOrchestrator {
       rotation: this.evidenceValidator.validateRotationHistory(rotationHistory),
     };
 
-    // 4. Evaluate Eligibility + Market Assessment (non-compensatory) + Deterministic Scoring
+    // 4. Evaluate Eligibility + District History Prior + Market Assessment + Deterministic Scoring
     const candidates: AgronomicScoredCandidate[] = [];
 
     for (const entry of catalogWithProfiles) {
@@ -228,6 +252,15 @@ export class CropRecommendationOrchestrator {
         irrigationType: effectiveIrrigation,
         evidence: validatedBundle,
       });
+
+      const districtHistoryPrior = this.districtHistoryProvider
+        ? await this.districtHistoryProvider.findDistrictHistoryPrior(
+            parcel.state,
+            parcel.district,
+            season,
+            entry.crop.cropName,
+          )
+        : undefined;
 
       const marketAssessment: MarketAssessmentResult = includeMarketSignals
         ? await this.marketOpportunityService.assessCandidateMarket({
@@ -261,6 +294,7 @@ export class CropRecommendationOrchestrator {
         irrigationType: effectiveIrrigation,
         evidence: validatedBundle,
         marketAssessment,
+        districtHistoryPrior,
         weights: DEFAULT_AGRONOMIC_WEIGHTS,
       });
 
@@ -269,18 +303,48 @@ export class CropRecommendationOrchestrator {
 
     // 5. Strict Agronomic Ranking (marketAssessment cannot alter rank)
     const rankedCandidates = this.scoringEngine.rankCandidates(candidates);
-    const eligibleOrConditional = rankedCandidates.filter(
+    let eligibleOrConditional = rankedCandidates.filter(
       (c) =>
         (c.eligibility === 'eligible' || c.eligibility === 'conditional') &&
         c.agronomicRank !== null,
     );
-    const ineligibleOrInsufficient = rankedCandidates
+    let ineligibleOrInsufficient = rankedCandidates
       .filter((c) => c.agronomicRank === null)
       .sort((a, b) => a.cropName.localeCompare(b.cropName));
 
-    // 6. Compute Run Status & Run-level Limitations
-    const limitations = this.collectRunLimitations(validatedBundle, eligibleOrConditional);
-    const status = this.determineRunStatus(validatedBundle, eligibleOrConditional);
+    // 6. Mandatory Missing Inputs & Abstention Evaluation
+    const abstention = this.evaluateAbstentionAndStatus({
+      seasonMissing,
+      hasValidCoordinates,
+      irrigationMissing: !(effectiveIrrigation || '').trim(),
+      evidence: validatedBundle,
+      ranked: eligibleOrConditional,
+    });
+
+    if (abstention.abstained) {
+      ineligibleOrInsufficient = [
+        ...eligibleOrConditional.map((c) => ({
+          ...c,
+          agronomicRank: null,
+          rankingExplanation: `Withheld: ${abstention.reason}`,
+        })),
+        ...ineligibleOrInsufficient,
+      ];
+      eligibleOrConditional = [];
+    }
+
+    const limitations = Array.from(
+      new Set([
+        ...this.collectRunLimitations(validatedBundle, eligibleOrConditional),
+        ...(abstention.reason ? [abstention.reason] : []),
+      ]),
+    );
+    const status = abstention.status;
+    const topRankExplanation = abstention.abstained
+      ? null
+      : eligibleOrConditional[0]?.rankingExplanation ?? null;
+    const scoringDisclaimer =
+      'Suitability scores are deterministic rule-based agronomic evaluations (0-100), not trained ML probabilities.';
 
     // 7. Layer 4 Read-Only Explanation (cannot mutate eligibility, rank, or scores)
     const explanation = await this.explanationService.generateExplanation({
@@ -312,16 +376,23 @@ export class CropRecommendationOrchestrator {
       season,
       sowingMonth,
       status,
+      abstained: abstention.abstained,
+      missingInputs: abstention.missingInputs,
       engineVersion: AGRONOMIC_ENGINE_VERSION,
       scoringWeightsSnapshot: DEFAULT_AGRONOMIC_WEIGHTS as unknown as Record<string, unknown>,
       inputParametersSnapshot: {
         parcelId: dto.parcelId,
-        season,
+        season: dto.season ?? null,
+        seasonMissing,
         sowingMonth,
         irrigationTypeOverride: dto.irrigationTypeOverride ?? null,
         language,
         includeMarketSignals,
         soilHealthCardProvided: Boolean(dto.soilHealthCard),
+        abstained: abstention.abstained,
+        missingInputs: abstention.missingInputs,
+        reason: abstention.reason,
+        requiredFarmerActions: abstention.requiredFarmerActions,
       },
       evidenceQualitySnapshot: evidenceQualityMeta as unknown as Record<string, unknown>,
       evidenceBundleSnapshot: validatedBundle as unknown as Record<string, unknown>,
@@ -362,6 +433,13 @@ export class CropRecommendationOrchestrator {
       season,
       sowingMonth,
       status,
+      recommendationStatus: abstention.recommendationStatus,
+      abstained: abstention.abstained,
+      missingInputs: abstention.missingInputs,
+      reason: abstention.reason,
+      requiredFarmerActions: abstention.requiredFarmerActions,
+      topRankExplanation,
+      scoringDisclaimer,
       engineVersion: AGRONOMIC_ENGINE_VERSION,
       scoringWeights: DEFAULT_AGRONOMIC_WEIGHTS,
       createdAt: savedRun.createdAt ? savedRun.createdAt.toISOString() : new Date().toISOString(),
@@ -420,6 +498,16 @@ export class CropRecommendationOrchestrator {
     );
 
     const bundle = run.evidenceBundleSnapshot as unknown as ValidatedEvidenceBundle;
+    const snapParams = (run.inputParametersSnapshot ?? {}) as Record<string, any>;
+    const abstained = Boolean(run.abstained ?? snapParams.abstained ?? (run.status === 'insufficient-evidence' || run.status === 'no-eligible-crops'));
+    const recommendationStatus: RecommendationRunResponse['recommendationStatus'] =
+      run.status === 'no-eligible-crops'
+        ? 'abstained'
+        : abstained
+          ? 'abstained'
+          : run.status === 'partial-evidence'
+            ? 'partial_available'
+            : 'available';
 
     return {
       runId: run.id,
@@ -430,6 +518,20 @@ export class CropRecommendationOrchestrator {
       season: run.season,
       sowingMonth: run.sowingMonth,
       status: run.status,
+      recommendationStatus,
+      abstained,
+      missingInputs: Array.isArray(run.missingInputs)
+        ? run.missingInputs
+        : Array.isArray(snapParams.missingInputs)
+          ? snapParams.missingInputs
+          : [],
+      reason: snapParams.reason ?? null,
+      requiredFarmerActions: Array.isArray(snapParams.requiredFarmerActions)
+        ? snapParams.requiredFarmerActions
+        : [],
+      topRankExplanation: null,
+      scoringDisclaimer:
+        'Suitability scores are deterministic rule-based agronomic evaluations (0-100), not trained ML probabilities.',
       engineVersion: run.engineVersion,
       scoringWeights: run.scoringWeightsSnapshot as unknown as typeof DEFAULT_AGRONOMIC_WEIGHTS,
       createdAt: run.createdAt.toISOString(),
@@ -527,9 +629,110 @@ export class CropRecommendationOrchestrator {
       decisionStatus: dto.decisionStatus,
       reasonCode: dto.decisionReason ?? null,
       notes: dto.farmerNotes ?? null,
+      actualCropPlanted: dto.actualCropPlanted ?? null,
+      sowingDate: dto.sowingDate ?? null,
+      harvestOutcomeSummary: dto.harvestOutcomeSummary ?? null,
+      isGroundTruthVerified: false,
     });
 
     return this.feedbackRepo.save(feedback);
+  }
+
+  private evaluateAbstentionAndStatus(params: {
+    seasonMissing: boolean;
+    hasValidCoordinates: boolean;
+    irrigationMissing: boolean;
+    evidence: ValidatedEvidenceBundle;
+    ranked: AgronomicScoredCandidate[];
+  }): {
+    abstained: boolean;
+    recommendationStatus: RecommendationRunResponse['recommendationStatus'];
+    status: RecommendationRunStatus;
+    missingInputs: string[];
+    reason: string | null;
+    requiredFarmerActions: string[];
+  } {
+    const missingInputs: string[] = [];
+    const actions: string[] = [];
+
+    if (params.seasonMissing) {
+      missingInputs.push('season');
+      actions.push('Specify target agricultural season (Kharif, Rabi, Summer, or Year-round).');
+    }
+    if (!params.hasValidCoordinates) {
+      missingInputs.push('parcel_coordinates');
+      actions.push('Add valid parcel GPS coordinates (latitude/longitude) before running recommendations.');
+    }
+    if (params.evidence.soil.freshnessStatus === 'missing') {
+      missingInputs.push('soil_profile');
+      actions.push('Provide Soil Health Card lab measurements or ensure parcel coordinates can query SoilGrids.');
+    }
+    if (params.irrigationMissing) {
+      missingInputs.push('irrigation_type');
+      actions.push('Specify parcel irrigation availability (e.g. Rainfed, Canal, Borewell, Drip, Sprinkler).');
+    }
+    if (params.evidence.agroClimate.freshnessStatus === 'missing') {
+      missingInputs.push('historical_district_climate_normals');
+      actions.push('Verify parcel district/state or await verified district seasonal climate normals ingestion.');
+    }
+
+    const criticalAbstain =
+      params.seasonMissing ||
+      !params.hasValidCoordinates ||
+      params.evidence.soil.freshnessStatus === 'missing' ||
+      params.irrigationMissing;
+
+    if (criticalAbstain) {
+      return {
+        abstained: true,
+        recommendationStatus: 'abstained',
+        status: 'insufficient-evidence',
+        missingInputs,
+        reason: `Recommendation abstained due to missing mandatory inputs: ${missingInputs.join(', ')}.`,
+        requiredFarmerActions: actions,
+      };
+    }
+
+    if (params.ranked.length === 0) {
+      return {
+        abstained: true,
+        recommendationStatus: 'abstained',
+        status: 'no-eligible-crops',
+        missingInputs,
+        reason: 'No candidate crop satisfies all documented hard agronomic constraints for this parcel and season.',
+        requiredFarmerActions: [
+          ...actions,
+          'Review seasonal sowing window, soil pH/amendment options, or alternative irrigation availability.',
+        ],
+      };
+    }
+
+    const isPartial =
+      params.evidence.agroClimate.freshnessStatus === 'missing' ||
+      params.evidence.soil.reliabilityTier === 'modeled-gridded';
+
+    if (isPartial) {
+      if (params.evidence.soil.reliabilityTier === 'modeled-gridded') {
+        actions.push('Upload a regional Soil Health Card lab report to confirm topsoil + subsoil nutrients (pH, OC, N, P, K).');
+      }
+      return {
+        abstained: false,
+        recommendationStatus: 'partial_available',
+        status: 'partial-evidence',
+        missingInputs,
+        reason: null,
+        requiredFarmerActions: actions,
+      };
+    }
+
+    return {
+      abstained: false,
+      recommendationStatus: 'available',
+      status: 'available',
+      missingInputs: [],
+      reason: null,
+      requiredFarmerActions: [],
+    };
   }
 
   private selectBestProfile(
@@ -569,28 +772,5 @@ export class CropRecommendationOrchestrator {
     }
 
     return Array.from(new Set(notes));
-  }
-
-  private determineRunStatus(
-    evidence: ValidatedEvidenceBundle,
-    ranked: AgronomicScoredCandidate[],
-  ): RecommendationRunStatus {
-    if (
-      evidence.soil.freshnessStatus === 'missing' &&
-      evidence.agroClimate.freshnessStatus === 'missing'
-    ) {
-      return 'insufficient-evidence';
-    }
-    if (ranked.length === 0) {
-      return 'no-eligible-crops';
-    }
-    if (
-      evidence.soil.freshnessStatus === 'missing' ||
-      evidence.agroClimate.freshnessStatus === 'missing' ||
-      evidence.soil.reliabilityTier === 'modeled-gridded'
-    ) {
-      return 'partial-evidence';
-    }
-    return 'available';
   }
 }

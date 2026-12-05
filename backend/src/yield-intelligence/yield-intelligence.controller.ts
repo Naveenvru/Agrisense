@@ -18,6 +18,8 @@ import {
   ApiResponse,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { YieldIntelligenceService } from './yield-intelligence.service';
 import { RegionalQueryDto, AnalyticsQueryDto, HistoryQueryDto } from './dto/yield-query.dto';
 
@@ -100,6 +102,8 @@ export class YieldIntelligenceController {
     return { message: 'Yield intelligence recalculated successfully', data };
   }
 
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Post('recalculate-all')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Trigger bulk yield assessment for all active crops' })

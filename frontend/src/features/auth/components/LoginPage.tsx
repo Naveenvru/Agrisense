@@ -11,7 +11,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { PageTransition } from '@/components/common/PageTransition';
-import { Eye, EyeOff, Loader2, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, Loader2, ArrowRight, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 
 const loginSchema = z.object({
@@ -29,7 +29,6 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -59,18 +58,8 @@ export function LoginPage() {
   };
 
   const handleGoogleLogin = () => {
-    window.location.href = 'http://localhost:5000/auth/google';
-  };
-
-  const fillDemoCredentials = (role: 'farmer' | 'buyer') => {
-    if (role === 'farmer') {
-      setValue('email', 'farmer@agrisense.io');
-      setValue('password', 'Password@123');
-    } else {
-      setValue('email', 'buyer@agrisense.io');
-      setValue('password', 'Password@123');
-    }
-    toast.info(`Filled verified ${role} demo credentials`);
+    const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+    window.location.href = `${apiBase}/auth/google`;
   };
 
   return (
@@ -204,29 +193,6 @@ export function LoginPage() {
                   )}
                 </Button>
               </form>
-
-              {/* Demo Fill Quick Helper */}
-              <div className="mt-4 pt-3 border-t border-border/40 flex items-center justify-between text-xs text-text-muted">
-                <span className="flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-primary" /> Demo logins:
-                </span>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => fillDemoCredentials('farmer')}
-                    className="px-2 py-0.5 rounded bg-surface border border-border/60 hover:border-primary hover:text-primary transition-colors text-[11px]"
-                  >
-                    Farmer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fillDemoCredentials('buyer')}
-                    className="px-2 py-0.5 rounded bg-surface border border-border/60 hover:border-primary hover:text-primary transition-colors text-[11px]"
-                  >
-                    Buyer
-                  </button>
-                </div>
-              </div>
 
               {/* Divider */}
               <div className="mt-5">

@@ -25,13 +25,29 @@ export class CropRecommendationsController {
   constructor(private readonly orchestrator: CropRecommendationOrchestrator) {}
 
   @ApiOperation({
+    summary: 'Run deterministic rules-first crop recommendation analysis for an owned land parcel',
+  })
+  @Post()
+  async recommend(@Req() req: any, @Body() dto: AnalyzeCropRecommendationDto) {
+    const data = await this.orchestrator.analyzeParcel(req.user.id, dto);
+    return {
+      message: data.abstained
+        ? 'Crop recommendation abstained due to missing essential inputs or unmet constraints'
+        : 'Crop recommendation analysis completed',
+      data,
+    };
+  }
+
+  @ApiOperation({
     summary: 'Run hybrid agronomic crop recommendation analysis for an owned land parcel',
   })
   @Post('analyze')
   async analyze(@Req() req: any, @Body() dto: AnalyzeCropRecommendationDto) {
     const data = await this.orchestrator.analyzeParcel(req.user.id, dto);
     return {
-      message: 'Crop recommendation analysis completed',
+      message: data.abstained
+        ? 'Crop recommendation abstained due to missing essential inputs or unmet constraints'
+        : 'Crop recommendation analysis completed',
       data,
     };
   }

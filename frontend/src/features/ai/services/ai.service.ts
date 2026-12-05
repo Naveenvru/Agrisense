@@ -221,8 +221,8 @@ export const mockExplainableData: ExplainableDecisionData = {
 
 export const aiService = {
   getDecisionIntelligence: async (_farmerCropId?: string): Promise<ExplainableDecisionData> => {
-    // Simulate network delay
-    await new Promise(resolve => setTimeout(resolve, 800));
-    return mockExplainableData;
+    throw new Error(
+      'Static mock decision intelligence has been removed; query POST /decision-center/query instead.',
+    );
   }
 };

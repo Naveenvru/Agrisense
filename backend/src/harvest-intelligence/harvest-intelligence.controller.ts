@@ -1,4 +1,4 @@
-﻿import {
+import {
   Controller,
   Get,
   Post,
@@ -18,6 +18,8 @@ import {
   ApiResponse,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { HarvestIntelligenceService } from './harvest-intelligence.service';
 import { RegionalQueryDto, AnalyticsQueryDto, HistoryQueryDto } from './dto/harvest-query.dto';
 
@@ -233,6 +235,8 @@ export class HarvestIntelligenceController {
     };
   }
 
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Post('recalculate-all')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

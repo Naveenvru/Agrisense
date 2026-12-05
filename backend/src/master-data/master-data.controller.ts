@@ -2,6 +2,8 @@ import { Controller, Get, Post, Query, HttpCode, HttpStatus, Logger, UseGuards }
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { SearchQueryDto, DistrictQueryDto, TalukQueryDto, VillageQueryDto, MandiQueryDto, CropVarietyQueryDto } from './dto/master-data.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
 import { MasterDataService } from './master-data.service';
 
 @ApiTags('Agricultural Master Data')
@@ -138,6 +140,8 @@ export class MasterDataController {
   // Import Endpoint
   // ---------------------------------------------------------------------------
 
+  @UseGuards(RolesGuard)
+  @Roles('admin')
   @Post('import')
   @ApiOperation({ summary: 'Trigger master data import from GovernmentDataProvider' })
   @ApiResponse({ status: 200, description: 'Import result' })

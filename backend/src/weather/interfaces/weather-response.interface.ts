@@ -17,9 +17,11 @@ export interface CurrentWeatherResponse {
   weatherDescription: string;
   weatherIcon: string;
   visibility: number;
+  timezoneOffsetSeconds?: number;
   source: 'cache' | 'openweather';
   sourceUrl?: string;
   cachedAt?: Date;
+  fetchedAt?: Date;
 }
 
 export interface RegionalWeatherResponse extends Omit<CurrentWeatherResponse, 'parcelId' | 'latitude' | 'longitude'> {
@@ -48,6 +50,7 @@ export interface ForecastResponse {
   longitude: number;
   forecasts: ForecastItem[];
   source: 'cache' | 'openweather';
+  fetchedAt?: Date;
 }
 
 export interface WeatherHistoryResponse {
@@ -55,6 +58,8 @@ export interface WeatherHistoryResponse {
   parcelId: string;
   startDate: Date;
   endDate: Date;
+  historySourceType: 'application_collected_observations';
+  historicalLimitation: string;
   history: Array<{
     timestamp: Date;
     temperature: number;
@@ -63,5 +68,7 @@ export interface WeatherHistoryResponse {
     windSpeed: number;
     pressure: number;
     weatherCondition: string;
+    weatherType?: string;
+    fetchedAt?: Date;
   }>;
 }

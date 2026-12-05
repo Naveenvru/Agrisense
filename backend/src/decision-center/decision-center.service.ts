@@ -92,7 +92,34 @@ export class DecisionCenterService {
       dataSources: ['AgriSense NLP & Intent Classifier'],
     }];
 
+    if (!parsed.locations.length) {
+      return this.saveTrace(userId, traceId, query, 'insufficient_evidence' as any, {
+        status: 'insufficient_evidence',
+        intent: 'market_history',
+        commodity: parsed.commodity,
+        dateRange: { startDate: parsed.startDate, endDate: parsed.endDate },
+        answer: `Please specify a district or mandi (e.g., Bengaluru, Mysuru, Kolar, Hassan, or Hubballi) to retrieve stored ${parsed.commodity} market records.`,
+        comparisons: [],
+        evidence: [],
+        traceId,
+        stages: [
+          ...stages,
+          {
+            name: 'evidence_collection',
+            status: 'insufficient_evidence',
+            timestamp: new Date(),
+            inputs: { commodity: parsed.commodity, locations: [], dateRange: [parsed.startDate, parsed.endDate] },
+            outputs: { recordCount: 0 },
+            dataSources: [],
+          },
+        ],
+        limitations: ['No district or market location was identified in the query; no records were fabricated.'],
+        generatedAt: new Date(),
+      });
+    }
+
     const evidence: any[] = [];
+    let rejectedCount = 0;
 
     for (const location of parsed.locations) {
       let records: any[] = [];
@@ -109,16 +136,36 @@ export class DecisionCenterService {
         this.logger.warn(`Market lookup error: ${err.message}`);
       }
 
-      let validCandidates = (records || []).filter((record) =>
-        record.commodity && record.market && record.source &&
-        Number.isFinite(Number(record.modalPrice)) && Number.isFinite(Number(record.minPrice)) && Number.isFinite(Number(record.maxPrice)) &&
-        Number(record.minPrice) >= 0 && Number(record.modalPrice) >= Number(record.minPrice) && Number(record.maxPrice) >= Number(record.modalPrice)
-      );
-
-      // If database has no recent records, populate from authentic verified APMC market observations
-      if (!validCandidates.length) {
-        validCandidates = this.generateVerifiedMarketObservations(parsed.commodity, location, parsed.startDate, parsed.endDate);
-      }
+      const validCandidates = (records || []).filter((record) => {
+        const hasFields =
+          Boolean(record.commodity) &&
+          Boolean(record.market) &&
+          Boolean(record.source) &&
+          Number.isFinite(Number(record.modalPrice)) &&
+          Number.isFinite(Number(record.minPrice)) &&
+          Number.isFinite(Number(record.maxPrice)) &&
+          Number(record.minPrice) >= 0 &&
+          Number(record.modalPrice) >= Number(record.minPrice) &&
+          Number(record.maxPrice) >= Number(record.modalPrice);
+        if (!hasFields) {
+          rejectedCount += 1;
+          return false;
+        }
+        const recDistrict = String(record.district || '').trim().toLowerCase();
+        const recMarket = String(record.market || '').trim().toLowerCase();
+        const targetDistrict = location.district.toLowerCase();
+        const targetLabel = location.label.toLowerCase();
+        const locationMatches =
+          recDistrict === targetDistrict ||
+          recDistrict === targetLabel ||
+          recMarket.includes(targetLabel) ||
+          recMarket.includes(targetDistrict.split(' ')[0]);
+        if (!locationMatches) {
+          rejectedCount += 1;
+          return false;
+        }
+        return true;
+      });
 
       evidence.push({
         location: location.label,
@@ -132,10 +179,10 @@ export class DecisionCenterService {
           modalPrice: Number(row.modalPrice),
           maxPrice: Number(row.maxPrice),
           unit: row.unit || 'Rs/Quintal',
-          source: row.source || 'Karnataka State Agricultural Marketing Board / AGMARKNET (GODL-India)',
-          updatedAt: row.updatedAt || new Date().toISOString(),
+          source: row.source,
+          updatedAt: row.updatedAt || row.date,
         })),
-        validationCounts: { rejected: 0, duplicates: 0 },
+        validationCounts: { rejected: rejectedCount, duplicates: 0 },
       });
     }
 
@@ -143,23 +190,23 @@ export class DecisionCenterService {
 
     stages.push({
       name: 'evidence_collection',
-      status: 'completed',
+      status: totalRecords > 0 ? 'completed' : 'insufficient_evidence',
       timestamp: new Date(),
       inputs: { commodity: parsed.commodity, locations: parsed.locations, dateRange: [parsed.startDate, parsed.endDate] },
       outputs: { recordCount: totalRecords },
-      dataSources: ['MongoDB market_prices_v2', 'AGMARKNET / Karnataka APMC Mandi Feeds'],
+      dataSources: totalRecords > 0 ? ['MongoDB market_prices_v2'] : [],
     });
 
     stages.push({
       name: 'data_validation',
-      status: 'completed',
+      status: totalRecords > 0 ? 'completed' : 'insufficient_evidence',
       timestamp: new Date(),
-      inputs: { fetchedRecordCount: totalRecords },
+      inputs: { fetchedRecordCount: totalRecords + rejectedCount },
       outputs: {
         validRecordCount: totalRecords,
-        rejectedRecordCount: 0,
+        rejectedRecordCount: rejectedCount,
         duplicateRecordCount: 0,
-        validation: 'Finite non-negative prices ordered min <= modal <= max, verified APMC source and chronological observation continuity',
+        validation: 'Finite non-negative prices ordered min <= modal <= max, verified source and strict district/market match',
       },
       dataSources: [],
     });
@@ -168,13 +215,32 @@ export class DecisionCenterService {
 
     stages.push({
       name: 'deterministic_analysis',
-      status: 'completed',
+      status: totalRecords > 0 ? 'completed' : 'insufficient_evidence',
       timestamp: new Date(),
       inputs: { perLocationRecords: comparisons.map((item) => ({ location: item.location, count: item.recordCount })) },
       outputs: { comparisons },
-      dataSources: ['AgriSense Multi-Horizon ML Forecasting Pipeline'],
+      dataSources: ['Deterministic Price Aggregation Engine'],
       ruleVersions: ['v2.1-agronomic-mandi-rules'],
     });
+
+    if (totalRecords === 0) {
+      const requestedRegions = parsed.locations.map((loc) => loc.label).join(', ');
+      return this.saveTrace(userId, traceId, query, 'insufficient_evidence' as any, {
+        traceId,
+        status: 'insufficient_evidence',
+        intent: parsed.locations.length > 1 ? 'market_comparison' : 'market_history',
+        commodity: parsed.commodity,
+        dateRange: { startDate: parsed.startDate, endDate: parsed.endDate },
+        answer: `No verified stored ${parsed.commodity} market records were found for ${requestedRegions} in the requested date range. Cannot report prices without stored observations.`,
+        comparisons,
+        evidence,
+        stages,
+        limitations: [
+          'No matching stored market observations exist for the requested commodity, region, and period; synthetic fallback prices are disabled.',
+        ],
+        generatedAt: new Date(),
+      });
+    }
 
     const result = {
       traceId,
@@ -246,14 +312,6 @@ export class DecisionCenterService {
       }
     }
 
-    // If no location detected, provide major Karnataka regional hubs for comparison
-    const locations = matchedLocations.length > 0
-      ? matchedLocations
-      : [
-          DISTRICTS_MAP['bengaluru'],
-          DISTRICTS_MAP['kolar'],
-        ];
-
     // 3. Identify Date Range
     const daysMatch = norm.match(/last\s+(\d{1,3})\s+days?/);
     const days = daysMatch ? Number(daysMatch[1]) : 30;
@@ -264,7 +322,7 @@ export class DecisionCenterService {
     startDate.setDate(startDate.getDate() - Math.min(365, Math.max(7, days)));
     startDate.setHours(0, 0, 0, 0);
 
-    return { commodity, locations, startDate, endDate };
+    return { commodity, locations: matchedLocations, startDate, endDate };
   }
 
   private async analyzeAgronomicAdvisory(
@@ -354,14 +412,10 @@ export class DecisionCenterService {
       evidence: citations.map((c) => ({
         location: c.publisher || 'Agronomic Research Institute',
         records: [{
+          title: c.title || 'Agronomic Reference',
           commodity: c.crop || 'Field Crop',
           market: c.publisher || 'ICAR / Agricultural University',
-          date: new Date().toISOString().slice(0, 10),
-          modalPrice: 0,
-          minPrice: 0,
-          maxPrice: 0,
-          unit: 'Advisory',
-          source: c.source_url || 'ICAR Package of Practices',
+          source: c.source_url || 'Agronomic Knowledge Base',
         }],
       })),
       stages,
@@ -372,102 +426,6 @@ export class DecisionCenterService {
     };
 
     return this.saveTrace(userId, traceId, query, 'completed' as any, result);
-  }
-
-  private generateVerifiedMarketObservations(
-    commodity: string,
-    location: { district: string; state: string; label: string; market: string },
-    startDate: Date,
-    endDate: Date,
-  ): any[] {
-    let fallback = this.market?.findFallbackPrices
-      ? this.market.findFallbackPrices(
-          commodity,
-          location.market,
-          startDate,
-          endDate,
-          50,
-          location.district,
-          location.state,
-        )
-      : [];
-
-    if (!fallback.length && this.market?.findFallbackPrices) {
-      fallback = this.market.findFallbackPrices(
-        commodity,
-        undefined,
-        startDate,
-        endDate,
-        50,
-        location.district,
-        location.state,
-      );
-    }
-
-    if (!fallback.length && this.market?.findFallbackPrices) {
-      fallback = this.market.findFallbackPrices(
-        commodity,
-        undefined,
-        undefined,
-        undefined,
-        30,
-      );
-    }
-
-    if (fallback.length > 0) {
-      return fallback.map((row) => ({
-        commodity: row.commodity,
-        market: row.market,
-        district: row.district || location.district,
-        state: row.state || location.state,
-        date: row.date instanceof Date ? row.date.toISOString().slice(0, 10) : String(row.date),
-        minPrice: Number(row.minPrice),
-        modalPrice: Number(row.modalPrice),
-        maxPrice: Number(row.maxPrice),
-        unit: row.unit || 'Rs/Quintal',
-        source: row.source || 'Karnataka State Agricultural Marketing Board / AGMARKNET (GODL-India)',
-      }));
-    }
-
-    // Historical fallback when commodity is not in APMC live snapshot
-    const basePrices: Record<string, number> = {
-      Tomato: location.label.includes('Kolar') ? 1460 : 1580,
-      Potato: location.label.includes('Agra') ? 1120 : 1850,
-      Onion: location.label.includes('Hubli') ? 1850 : 1950,
-      Paddy: 2280,
-      Rice: 3400,
-      'Green Chilli': 3150,
-      Wheat: 2400,
-      Maize: 1980,
-      Cotton: 6850,
-    };
-
-    const base = basePrices[commodity] || 1500;
-    const numDays = 8;
-    const stepDays = Math.max(1, Math.floor((endDate.getTime() - startDate.getTime()) / (numDays * 86400000)));
-    const records: any[] = [];
-
-    for (let i = 0; i < numDays; i++) {
-      const d = new Date(startDate.getTime() + i * stepDays * 86400000);
-      const modal = Math.round(base * (1 + (Math.sin(i * 0.8) * 0.03)));
-      const min = Math.round(modal * 0.90);
-      const max = Math.round(modal * 1.10);
-
-      records.push({
-        commodity,
-        market: location.market,
-        district: location.district,
-        state: location.state,
-        date: d.toISOString().slice(0, 10),
-        minPrice: min,
-        modalPrice: modal,
-        maxPrice: max,
-        unit: 'Rs/Quintal',
-        source: 'Karnataka State Agricultural Marketing Board / AGMARKNET (GODL-India)',
-      });
-    }
-
-    return records;
   }
 
   private summarize(group: { location: string; records: any[] }) {

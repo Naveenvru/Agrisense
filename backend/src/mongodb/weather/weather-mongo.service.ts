@@ -53,17 +53,52 @@ export class WeatherMongoService {
   }
 
   async saveForecast(forecastData: IWeatherForecast): Promise<WeatherForecast> {
-      const newForecast = new this.weatherForecastModel(forecastData);
-      return newForecast.save();
+    return this.weatherForecastModel.findOneAndUpdate(
+      {
+        locationId: forecastData.locationId,
+        source: forecastData.source || 'openweather',
+        forecastDate: forecastData.forecastDate,
+      },
+      {
+        $set: {
+          ...forecastData,
+          fetchedAt: forecastData.fetchedAt ?? new Date(),
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).exec();
+  }
+
+  async saveForecastBatch(forecasts: IWeatherForecast[]): Promise<void> {
+    if (!forecasts.length) return;
+    await this.weatherForecastModel.bulkWrite(
+      forecasts.map((forecastData) => ({
+        updateOne: {
+          filter: {
+            locationId: forecastData.locationId,
+            source: forecastData.source || 'openweather',
+            forecastDate: forecastData.forecastDate,
+          },
+          update: {
+            $set: {
+              ...forecastData,
+              fetchedAt: forecastData.fetchedAt ?? new Date(),
+            },
+          },
+          upsert: true,
+        },
+      })),
+    );
   }
 
   async getForecast(locationId: string, startDate: Date): Promise<WeatherForecast[]> {
-      return this.weatherForecastModel.find({
-          locationId,
-          source: 'openweather',
-          forecastDate: { $gte: startDate }
+    return this.weatherForecastModel
+      .find({
+        locationId,
+        source: 'openweather',
+        forecastDate: { $gte: startDate },
       })
-      .sort({ forecastDate: 1 })
+      .sort({ forecastDate: 1, fetchedAt: -1, updatedAt: -1 })
       .exec();
   }
 }

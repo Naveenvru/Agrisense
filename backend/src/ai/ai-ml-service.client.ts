@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 
@@ -68,6 +70,19 @@ export class AiMlServiceClient {
     this.baseUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
   }
 
+  private getServiceHeaders(extraHeaders?: Record<string, string>): Record<string, string> {
+    const token = process.env.AI_SERVICE_AUTH_TOKEN?.trim();
+    if (!token) {
+      throw new ServiceUnavailableException(
+        'AI_SERVICE_AUTH_TOKEN is not configured for AI microservice communication.',
+      );
+    }
+    return {
+      'X-AgriSense-Service-Token': token,
+      ...extraHeaders,
+    };
+  }
+
   async checkHealth(): Promise<any> {
     try {
       const res = await fetch(`${this.baseUrl}/health`);
@@ -82,7 +97,7 @@ export class AiMlServiceClient {
     try {
       const res = await fetch(`${this.baseUrl}/forecast`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           commodity: req.commodity,
           market: req.market,
@@ -131,7 +146,7 @@ export class AiMlServiceClient {
     try {
       const res = await fetch(`${this.baseUrl}/rag/query`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           query,
           crop_filter: cropFilter,
@@ -149,7 +164,7 @@ export class AiMlServiceClient {
     try {
       const res = await fetch(`${this.baseUrl}/disease/predict/base64`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           image_base64: imageBase64,
           generate_gradcam: true,
@@ -187,7 +202,7 @@ export class AiMlServiceClient {
       const endpoint = type === 'market' ? '/reports/market' : '/reports/disease';
       const res = await fetch(`${this.baseUrl}${endpoint}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       });
       return await res.json();
@@ -202,7 +217,7 @@ export class AiMlServiceClient {
       // First attempt primary Offline Multilingual RAG endpoint
       const res = await fetch(`${this.baseUrl}/api/rag/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           message: prompt,
           history,
@@ -223,7 +238,7 @@ export class AiMlServiceClient {
       // Fallback to legacy microservice chat route
       const legacyRes = await fetch(`${this.baseUrl}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           prompt,
           message: prompt,
@@ -262,7 +277,7 @@ export class AiMlServiceClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           message: payload.message,
           conversation_id: payload.conversationId,
@@ -284,7 +299,7 @@ export class AiMlServiceClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/search`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           query,
           n_results: nResults,
@@ -313,7 +328,7 @@ export class AiMlServiceClient {
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/ingest`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           title: payload.title,
           content: payload.content,
@@ -324,10 +339,17 @@ export class AiMlServiceClient {
           language: payload.language,
         }),
       });
+      if (res.status === 401 || res.status === 403) {
+        throw new ForbiddenException('RAG ingestion rejected due to missing or invalid service token.');
+      }
+      if (!res.ok) {
+        throw new ServiceUnavailableException(`AI RAG ingestion unavailable (HTTP ${res.status}).`);
+      }
       return await res.json();
     } catch (err: any) {
+      if (err instanceof HttpException) throw err;
       this.logger.error(`ingestRag failed: ${err.message}`);
-      throw err;
+      throw new ServiceUnavailableException(`AI RAG ingestion failed: ${err.message}`);
     }
   }
 
@@ -358,15 +380,24 @@ export class AiMlServiceClient {
     }
   }
 
-  async deleteRagConversation(conversationId: string): Promise<any> {
-    try {
-      const res = await fetch(`${this.baseUrl}/api/rag/conversations/${conversationId}`, {
-        method: 'DELETE',
-      });
-      return await res.json();
-    } catch (err: any) {
-      return { success: false, error: err.message };
+  async deleteRagConversation(conversationId: string, userId: string, userRole?: string): Promise<any> {
+    const res = await fetch(`${this.baseUrl}/api/rag/conversations/${encodeURIComponent(conversationId)}`, {
+      method: 'DELETE',
+      headers: this.getServiceHeaders({
+        'X-AgriSense-User-Id': userId,
+        'X-AgriSense-User-Role': userRole || '',
+      }),
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new ForbiddenException('Not authorized to clear this RAG conversation.');
     }
+    if (res.status === 404) {
+      throw new NotFoundException('RAG conversation not found.');
+    }
+    if (!res.ok) {
+      throw new ServiceUnavailableException(`AI RAG conversation delete failed (HTTP ${res.status}).`);
+    }
+    return await res.json();
   }
 
   private fallbackAgronomicChat(prompt: string): { text: string; model: string; intent: string; citations?: any[] } {

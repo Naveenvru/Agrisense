@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { MongooseModule } from '@nestjs/mongoose';
 import databaseConfig from './config/database.config';
 import authConfig from './config/auth.config';
+import integrationsConfig, { resolveBackendEnvPaths } from './config/integrations.config';
 import mongodbConfig from './mongodb/config/mongodb.config';
 import notificationsConfig from './config/notifications.config';
 import { MongodbModule } from './mongodb/mongodb.module';
@@ -54,6 +55,7 @@ import { CropRecommendationRun } from './crop-recommendations/entities/crop-reco
 import { CropRecommendationItem } from './crop-recommendations/entities/crop-recommendation-item.entity';
 import { CropRecommendationFeedback } from './crop-recommendations/entities/crop-recommendation-feedback.entity';
 import { CropCycleOutcome } from './crop-recommendations/entities/crop-cycle-outcome.entity';
+import { DistrictCropHistoryPrior } from './crop-recommendations/entities/district-crop-history-prior.entity';
 import {
   MarketplaceCart,
   MarketplaceCartItem,
@@ -73,8 +75,8 @@ import {
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['backend/.env', '.env', '../.env'],
-      load: [databaseConfig, authConfig, mongodbConfig, notificationsConfig],
+      envFilePath: resolveBackendEnvPaths(),
+      load: [databaseConfig, authConfig, integrationsConfig, mongodbConfig, notificationsConfig],
     }),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
@@ -119,6 +121,7 @@ import {
           CropRecommendationItem,
           CropRecommendationFeedback,
           CropCycleOutcome,
+          DistrictCropHistoryPrior,
         ],
         synchronize: false, // Schema is frozen
       }),

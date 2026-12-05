@@ -72,6 +72,9 @@ export class WeatherHistory implements IWeatherHistory {
   @Prop()
   visibility?: number;
 
+  @Prop()
+  timezoneOffsetSeconds?: number;
+
   @Prop({ required: true })
   source: string;
 

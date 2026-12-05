@@ -2,6 +2,7 @@ import {
   IsBoolean,
   IsDateString,
   IsIn,
+  IsNotEmpty,
   IsNumber,
   IsObject,
   IsOptional,
@@ -103,6 +104,16 @@ export class VerifyPaymentDto {
   @IsOptional()
   @IsString()
   providerReference?: string;
+}
+
+export class ConfirmCodPaymentDto {
+  @IsString()
+  @IsNotEmpty()
+  providerReference: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
 }
 
 export class UpdateDeliveryDto {

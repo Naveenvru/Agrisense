@@ -34,6 +34,7 @@ import {
   AdjustInventoryDto,
   AttachImageDto,
   CheckoutDto,
+  ConfirmCodPaymentDto,
   CreatePaymentDto,
   CreateReviewDto,
   ModerateReviewDto,
@@ -159,6 +160,13 @@ export class MarketplaceService {
 
   async updateListing(userId: string, id: string, dto: UpdateListingDto) {
     const listing = await this.ownedListing(userId, id);
+    const committed =
+      Number(listing.reservedQuantity || 0) + Number(listing.soldQuantity || 0);
+    if (dto.quantity !== undefined && Number(dto.quantity) < committed) {
+      throw new ConflictException(
+        'Inventory cannot be reduced below reserved or sold quantity',
+      );
+    }
     Object.assign(listing, {
       ...dto,
       status:
@@ -509,14 +517,80 @@ export class MarketplaceService {
     const order = await this.orders.findOne({ where: { id: orderId } });
     if (!payment || !order)
       throw new NotFoundException('Payment or order not found');
+    const resolvedRef = (
+      dto.providerReference ??
+      payment.providerReference ??
+      ''
+    ).trim();
+    if (dto.status === 'PAID' && !resolvedRef) {
+      throw new BadRequestException(
+        'providerReference is required to mark payment PAID',
+      );
+    }
     payment.status = dto.status;
-    payment.providerReference =
-      dto.providerReference ?? payment.providerReference;
+    payment.providerReference = resolvedRef || null;
     payment.verifiedBy = userId;
     order.paymentStatus = dto.status;
     await this.payments.save(payment);
     await this.orders.save(order);
     return payment;
+  }
+
+  async confirmCodPayment(
+    userId: string,
+    orderId: string,
+    dto: ConfirmCodPaymentDto,
+  ) {
+    const ref = (dto.providerReference ?? '').trim();
+    if (!ref) {
+      throw new BadRequestException('providerReference is required');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const [user, order] = await Promise.all([
+        this.users.findOne({ where: { id: userId } }),
+        manager.findOne(MarketplaceOrder, {
+          where: { id: orderId },
+          lock: { mode: 'pessimistic_write' },
+        }),
+      ]);
+      if (!order) throw new NotFoundException('Order not found');
+      const isBuyer = order.customerId === userId;
+      const isAdmin = user?.role === 'admin';
+      if (!isBuyer && !isAdmin) {
+        throw new ForbiddenException(
+          'Only the buyer or an administrator may confirm COD payment receipt',
+        );
+      }
+      if (
+        order.status !== MarketplaceOrderStatus.DELIVERED &&
+        order.status !== MarketplaceOrderStatus.COMPLETED
+      ) {
+        throw new BadRequestException(
+          'COD payment can only be confirmed once the order is delivered or completed',
+        );
+      }
+      if (['PAID', 'REFUNDED'].includes(order.paymentStatus)) {
+        throw new ConflictException('Payment is already finalised');
+      }
+
+      const payment = await manager.findOne(MarketplacePayment, {
+        where: { orderId },
+      });
+      if (!payment || payment.paymentMethod !== 'cash_on_delivery') {
+        throw new BadRequestException(
+          'Cash-on-delivery confirmation requires an active cash_on_delivery payment record',
+        );
+      }
+
+      payment.status = 'PAID';
+      payment.providerReference = ref;
+      payment.verifiedBy = userId;
+      order.paymentStatus = 'PAID';
+      await manager.save(payment);
+      await manager.save(order);
+      return payment;
+    });
   }
 
   async updateDelivery(
@@ -585,6 +659,15 @@ export class MarketplaceService {
     await this.requireAdmin(userId);
     const listing = await this.listings.findOne({ where: { id } });
     if (!listing) throw new NotFoundException('Listing not found');
+    const remaining =
+      Number(listing.quantity) -
+      Number(listing.reservedQuantity || 0) -
+      Number(listing.soldQuantity || 0);
+    if (dto.status === MarketplaceListingStatus.SOLD && remaining > 0) {
+      throw new BadRequestException(
+        'A listing cannot be marked sold while inventory remains',
+      );
+    }
     listing.status = dto.status as MarketplaceListingStatus;
     return this.listings.save(listing);
   }
@@ -811,18 +894,7 @@ export class MarketplaceService {
         await manager.save(delivery);
       }
 
-      // Mark payment paid upon delivery if cash on delivery
-      if (dto.status === 'DELIVERED' || dto.status === 'COMPLETED') {
-        const payment = await manager.findOne(MarketplacePayment, {
-          where: { orderId: order.id },
-        });
-        if (payment && payment.status === 'PENDING') {
-          payment.status = 'PAID';
-          await manager.save(payment);
-        }
-        order.paymentStatus = 'PAID';
-      }
-
+      // Delivery completion must not auto-mark payment PAID; COD requires explicit buyer/admin confirmation.
       await manager.save(order);
       await manager.save(MarketplaceOrderHistory, {
         orderId: order.id,

@@ -45,6 +45,27 @@ export class SoilHealthCardDto {
   @IsString()
   @MaxLength(32)
   sampledAt?: string;
+
+  @ApiPropertyOptional({ description: 'Lab-measured available Nitrogen (kg/ha)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(2000)
+  nitrogenKgHa?: number;
+
+  @ApiPropertyOptional({ description: 'Lab-measured available Phosphorus (kg/ha)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  phosphorusKgHa?: number;
+
+  @ApiPropertyOptional({ description: 'Lab-measured available Potassium (kg/ha)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(3000)
+  potassiumKgHa?: number;
 }
 
 export class AnalyzeCropRecommendationDto {
@@ -115,6 +136,24 @@ export class CropRecommendationFeedbackDto {
   @IsString()
   @MaxLength(1500)
   farmerNotes?: string;
+
+  @ApiPropertyOptional({ description: 'Actual crop planted by the farmer (not verified ground truth)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  actualCropPlanted?: string;
+
+  @ApiPropertyOptional({ description: 'Actual sowing date (ISO YYYY-MM-DD)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  sowingDate?: string;
+
+  @ApiPropertyOptional({ description: 'Farmer-reported harvest outcome summary' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  harvestOutcomeSummary?: string;
 }
 
 export class QueryRecommendationHistoryDto {
