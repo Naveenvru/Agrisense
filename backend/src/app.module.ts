@@ -49,6 +49,7 @@ import { VegetationModule } from './vegetation/vegetation.module';
 import { MarketplaceModule } from './marketplace/marketplace.module';
 import { SoilIntelligenceModule } from './soil-intelligence/soil-intelligence.module';
 import { CropRecommendationsModule } from './crop-recommendations/crop-recommendations.module';
+import { ParcelFeaturesModule } from './parcel-features/parcel-features.module';
 import { CropAgronomicProfile } from './crops/crop-agronomic-profile.entity';
 import { DistrictClimateNormal } from './weather/district-climate-normal.entity';
 import { CropRecommendationRun } from './crop-recommendations/entities/crop-recommendation-run.entity';
@@ -169,6 +170,7 @@ import {
     MarketplaceModule,
     SoilIntelligenceModule,
     CropRecommendationsModule,
+    ParcelFeaturesModule,
   ],
 })
 export class AppModule {}

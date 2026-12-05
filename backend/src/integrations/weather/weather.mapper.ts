@@ -56,6 +56,14 @@ export class WeatherMapper {
           ? raw.timezone
           : undefined,
       temperature: raw.main.temp,
+      tempMin:
+        typeof raw.main.temp_min === 'number' && Number.isFinite(raw.main.temp_min)
+          ? raw.main.temp_min
+          : undefined,
+      tempMax:
+        typeof raw.main.temp_max === 'number' && Number.isFinite(raw.main.temp_max)
+          ? raw.main.temp_max
+          : undefined,
       feelsLike:
         typeof raw.main.feels_like === 'number' && Number.isFinite(raw.main.feels_like)
           ? raw.main.feels_like
@@ -63,6 +71,10 @@ export class WeatherMapper {
       humidity: raw.main.humidity,
       rainfall: Math.max(0, Number(raw.rain?.['1h'] ?? raw.rain?.['3h'] ?? 0) || 0),
       windSpeed: Math.max(0, raw.wind.speed),
+      windDirectionDeg:
+        typeof raw.wind.deg === 'number' && Number.isFinite(raw.wind.deg)
+          ? raw.wind.deg
+          : undefined,
       pressure: raw.main.pressure,
       weatherCondition: raw.weather[0]?.main || 'Unknown',
       weatherDescription: raw.weather[0]?.description || 'Unknown',
@@ -120,6 +132,14 @@ export class WeatherMapper {
         fetchedAt,
         timezoneOffsetSeconds,
         temperature: item.main.temp,
+        tempMin:
+          typeof item.main.temp_min === 'number' && Number.isFinite(item.main.temp_min)
+            ? item.main.temp_min
+            : undefined,
+        tempMax:
+          typeof item.main.temp_max === 'number' && Number.isFinite(item.main.temp_max)
+            ? item.main.temp_max
+            : undefined,
         feelsLike:
           typeof item.main.feels_like === 'number' && Number.isFinite(item.main.feels_like)
             ? item.main.feels_like
@@ -128,6 +148,10 @@ export class WeatherMapper {
         rainProbability: Math.round(Math.min(1, Math.max(0, Number(item.pop ?? 0) || 0)) * 100),
         rainfall: Math.max(0, Number(item.rain?.['3h'] ?? 0) || 0),
         windSpeed: Math.max(0, item.wind.speed),
+        windDirectionDeg:
+          typeof item.wind.deg === 'number' && Number.isFinite(item.wind.deg)
+            ? item.wind.deg
+            : undefined,
         weatherCondition: item.weather[0]?.main || 'Unknown',
         weatherDescription: item.weather[0]?.description || 'Unknown',
         weatherIcon: item.weather[0]?.icon || '',

@@ -99,8 +99,8 @@ export class CropHistoryAdapter implements ICropHistoryProvider {
 export class SoilEvidenceAdapter implements ISoilEvidenceProvider {
   constructor(private readonly soilIntelligenceService: SoilIntelligenceService) {}
 
-  async getDetailedParcelSoil(latitude: number, longitude: number): Promise<DetailedSoilGridsProfile> {
-    return this.soilIntelligenceService.getDetailedParcelSoil(latitude, longitude);
+  async getDetailedParcelSoil(latitude: number, longitude: number, parcelId?: string): Promise<DetailedSoilGridsProfile> {
+    return this.soilIntelligenceService.getDetailedParcelSoil(latitude, longitude, parcelId);
   }
 
   scoreWithRule(rule: CropSoilRule, soil: SoilGridsProfile) {

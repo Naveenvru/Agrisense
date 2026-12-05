@@ -7,10 +7,13 @@ export interface IWeatherHistory {
   longitude: number;
   timestamp: Date;
   temperature: number;
+  tempMin?: number;
+  tempMax?: number;
   feelsLike?: number;
   humidity: number;
   rainfall: number;
   windSpeed: number;
+  windDirectionDeg?: number;
   pressure: number;
   weatherCondition: string;
   weatherDescription?: string;
@@ -31,11 +34,14 @@ export interface IWeatherForecast {
   fetchedAt?: Date;
   timezoneOffsetSeconds?: number;
   temperature: number;
+  tempMin?: number;
+  tempMax?: number;
   feelsLike?: number;
   humidity: number;
   rainProbability: number;
   rainfall?: number;
   windSpeed: number;
+  windDirectionDeg?: number;
   weatherCondition: string;
   weatherDescription?: string;
   weatherIcon?: string;

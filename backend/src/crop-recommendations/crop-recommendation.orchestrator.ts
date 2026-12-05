@@ -152,7 +152,7 @@ export class CropRecommendationOrchestrator {
     let soilError: string | null = null;
     const soilPromise = hasValidCoordinates
       ? this.soilProvider
-          .getDetailedParcelSoil(parcel.latitude as number, parcel.longitude as number)
+          .getDetailedParcelSoil(parcel.latitude as number, parcel.longitude as number, parcel.parcelId)
           .then((res) => {
             modeledSoil = res;
           })

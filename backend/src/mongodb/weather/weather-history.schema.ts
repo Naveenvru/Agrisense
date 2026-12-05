@@ -46,6 +46,12 @@ export class WeatherHistory implements IWeatherHistory {
   temperature: number;
 
   @Prop()
+  tempMin?: number;
+
+  @Prop()
+  tempMax?: number;
+
+  @Prop()
   feelsLike?: number;
 
   @Prop({ required: true })
@@ -56,6 +62,9 @@ export class WeatherHistory implements IWeatherHistory {
 
   @Prop({ required: true })
   windSpeed: number;
+
+  @Prop()
+  windDirectionDeg?: number;
 
   @Prop({ required: true })
   pressure: number;

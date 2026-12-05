@@ -1,3 +1,5 @@
+import type { IstDailyWeatherBucket } from '../../common/utils/ist-time.util';
+
 export interface CurrentWeatherResponse {
   locationId: string;
   parcelId: string;
@@ -7,11 +9,16 @@ export interface CurrentWeatherResponse {
   latitude: number;
   longitude: number;
   timestamp: Date;
+  localDateIst?: string;
+  timestampIst?: string;
   temperature: number;
+  tempMin?: number;
+  tempMax?: number;
   feelsLike: number;
   humidity: number;
   rainfall: number;
   windSpeed: number;
+  windDirectionDeg?: number;
   pressure: number;
   weatherCondition: string;
   weatherDescription: string;
@@ -19,6 +26,8 @@ export interface CurrentWeatherResponse {
   visibility: number;
   timezoneOffsetSeconds?: number;
   source: 'cache' | 'openweather';
+  dataClassification?: 'current_observation';
+  freshnessStatus?: 'fresh' | 'stale';
   sourceUrl?: string;
   cachedAt?: Date;
   fetchedAt?: Date;
@@ -32,12 +41,16 @@ export interface RegionalWeatherResponse extends Omit<CurrentWeatherResponse, 'p
 
 export interface ForecastItem {
   forecastDate: Date;
+  forecastDateIst?: string;
   temperature: number;
+  tempMin?: number;
+  tempMax?: number;
   feelsLike: number;
   humidity: number;
   rainProbability: number;
   rainfall: number;
   windSpeed: number;
+  windDirectionDeg?: number;
   weatherCondition: string;
   weatherDescription: string;
   weatherIcon: string;
@@ -50,6 +63,9 @@ export interface ForecastResponse {
   longitude: number;
   forecasts: ForecastItem[];
   source: 'cache' | 'openweather';
+  dataClassification?: 'short_term_forecast';
+  climatologyDisclaimer?: string;
+  freshnessStatus?: 'fresh' | 'stale';
   fetchedAt?: Date;
 }
 
@@ -59,13 +75,18 @@ export interface WeatherHistoryResponse {
   startDate: Date;
   endDate: Date;
   historySourceType: 'application_collected_observations';
+  dataClassification?: 'historical_observations';
   historicalLimitation: string;
+  timezone?: 'Asia/Kolkata';
+  dailyAggregatesIst?: IstDailyWeatherBucket[];
   history: Array<{
     timestamp: Date;
+    localDateIst?: string;
     temperature: number;
     humidity: number;
     rainfall: number;
     windSpeed: number;
+    windDirectionDeg?: number;
     pressure: number;
     weatherCondition: string;
     weatherType?: string;

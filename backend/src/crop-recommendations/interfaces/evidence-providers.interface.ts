@@ -58,7 +58,7 @@ export interface ICropHistoryProvider {
 }
 
 export interface ISoilEvidenceProvider {
-  getDetailedParcelSoil(latitude: number, longitude: number): Promise<DetailedSoilGridsProfile>;
+  getDetailedParcelSoil(latitude: number, longitude: number, parcelId?: string): Promise<DetailedSoilGridsProfile>;
   scoreWithRule(rule: CropSoilRule, soil: SoilGridsProfile): {
     status: string;
     score: number | null;

@@ -8,6 +8,12 @@ import { DataSource } from 'typeorm';
 import { WeatherMongoService } from '../mongodb/weather/weather-mongo.service';
 import { WeatherApiService } from './weather-api.service';
 import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
+import { validateParcelCoordinates } from '../common/utils/coordinate-validator.util';
+import {
+  aggregateWeatherByIstDay,
+  toIstDateString,
+  toIstTimestampString,
+} from '../common/utils/ist-time.util';
 import {
   CurrentWeatherResponse,
   ForecastResponse,
@@ -59,17 +65,24 @@ export class WeatherService {
         latitude: cached.latitude,
         longitude: cached.longitude,
         timestamp: cached.timestamp,
+        localDateIst: toIstDateString(cached.timestamp),
+        timestampIst: toIstTimestampString(cached.timestamp),
         temperature: cached.temperature,
+        tempMin: (cached as any).tempMin,
+        tempMax: (cached as any).tempMax,
         feelsLike: (cached as any).feelsLike ?? cached.temperature,
         humidity: cached.humidity,
         rainfall: cached.rainfall,
         windSpeed: cached.windSpeed,
+        windDirectionDeg: (cached as any).windDirectionDeg,
         pressure: cached.pressure,
         weatherCondition: cached.weatherCondition,
         weatherDescription: (cached as any).weatherDescription ?? cached.weatherCondition,
         weatherIcon: (cached as any).weatherIcon ?? '',
         visibility: (cached as any).visibility ?? 0,
         source: 'cache',
+        dataClassification: 'current_observation',
+        freshnessStatus: 'fresh',
         cachedAt: cached.timestamp,
       };
     }
@@ -97,17 +110,24 @@ export class WeatherService {
       latitude: weatherData.latitude,
       longitude: weatherData.longitude,
       timestamp: weatherData.timestamp,
+      localDateIst: toIstDateString(weatherData.timestamp),
+      timestampIst: toIstTimestampString(weatherData.timestamp),
       temperature: weatherData.temperature,
+      tempMin: (weatherData as any).tempMin,
+      tempMax: (weatherData as any).tempMax,
       feelsLike: (weatherData as any).feelsLike ?? weatherData.temperature,
       humidity: weatherData.humidity,
       rainfall: weatherData.rainfall,
       windSpeed: weatherData.windSpeed,
+      windDirectionDeg: (weatherData as any).windDirectionDeg,
       pressure: weatherData.pressure,
       weatherCondition: weatherData.weatherCondition,
       weatherDescription: (weatherData as any).weatherDescription ?? weatherData.weatherCondition,
       weatherIcon: (weatherData as any).weatherIcon ?? '',
       visibility: (weatherData as any).visibility ?? 0,
       source: weatherData.source === 'openweather' ? 'openweather' : 'cache',
+      dataClassification: 'current_observation',
+      freshnessStatus: this.isCacheValid(new Date(weatherData.timestamp), CURRENT_WEATHER_TTL_MINUTES) ? 'fresh' : 'stale',
       sourceUrl: (weatherData as any).sourceUrl,
     };
   }
@@ -139,15 +159,22 @@ export class WeatherService {
         latitude,
         longitude,
         source: 'cache',
+        dataClassification: 'short_term_forecast',
+        climatologyDisclaimer: '5-day / 3-hour short-term forecast is operational weather guidance, not seasonal climatology.',
+        freshnessStatus: 'fresh',
         fetchedAt: batchFetchedAt,
         forecasts: cachedForecasts.map((f) => ({
           forecastDate: f.forecastDate,
+          forecastDateIst: toIstDateString(f.forecastDate),
           temperature: f.temperature,
+          tempMin: (f as any).tempMin,
+          tempMax: (f as any).tempMax,
           feelsLike: f.feelsLike ?? f.temperature,
           humidity: f.humidity,
           rainProbability: f.rainProbability,
           rainfall: f.rainfall ?? 0,
           windSpeed: f.windSpeed,
+          windDirectionDeg: (f as any).windDirectionDeg,
           weatherCondition: f.weatherCondition,
           weatherDescription: f.weatherDescription ?? f.weatherCondition,
           weatherIcon: f.weatherIcon ?? '',
@@ -191,15 +218,22 @@ export class WeatherService {
       latitude,
       longitude,
       source: 'openweather',
+      dataClassification: 'short_term_forecast',
+      climatologyDisclaimer: '5-day / 3-hour short-term forecast is operational weather guidance, not seasonal climatology.',
+      freshnessStatus: 'fresh',
       fetchedAt: this.resolveForecastBatchFetchedAt(normalizedSlots),
       forecasts: normalizedSlots.map((f) => ({
         forecastDate: f.forecastDate,
+        forecastDateIst: toIstDateString(f.forecastDate),
         temperature: f.temperature,
+        tempMin: (f as any).tempMin,
+        tempMax: (f as any).tempMax,
         feelsLike: f.feelsLike ?? f.temperature,
         humidity: f.humidity,
         rainProbability: f.rainProbability,
         rainfall: f.rainfall ?? 0,
         windSpeed: f.windSpeed,
+        windDirectionDeg: (f as any).windDirectionDeg,
         weatherCondition: f.weatherCondition,
         weatherDescription: f.weatherDescription ?? f.weatherCondition,
         weatherIcon: f.weatherIcon ?? '',
@@ -225,6 +259,15 @@ export class WeatherService {
     const end = endDate ?? new Date();
 
     const history = await this.weatherMongoService.getWeatherHistory(locationId, start, end);
+    const dailyAggregatesIst = aggregateWeatherByIstDay(
+      history.map((h) => ({
+        timestamp: h.timestamp,
+        temperature: h.temperature,
+        humidity: h.humidity,
+        rainfall: h.rainfall,
+        windSpeed: h.windSpeed,
+      })),
+    );
 
     return {
       locationId,
@@ -232,14 +275,19 @@ export class WeatherService {
       startDate: start,
       endDate: end,
       historySourceType: 'application_collected_observations',
+      dataClassification: 'historical_observations',
       historicalLimitation:
         'Contains weather observations previously collected and stored by AgriSense; does not provide an external official historical climate archive.',
+      timezone: 'Asia/Kolkata',
+      dailyAggregatesIst,
       history: history.map((h) => ({
         timestamp: h.timestamp,
+        localDateIst: toIstDateString(h.timestamp),
         temperature: h.temperature,
         humidity: h.humidity,
         rainfall: h.rainfall,
         windSpeed: h.windSpeed,
+        windDirectionDeg: (h as any).windDirectionDeg,
         pressure: h.pressure,
         weatherCondition: h.weatherCondition,
         weatherType: (h as any).weatherType ?? 'current',
@@ -375,10 +423,11 @@ export class WeatherService {
       );
     }
 
-    return {
-      latitude: parseFloat(parcel.latitude),
-      longitude: parseFloat(parcel.longitude),
-    };
+    return validateParcelCoordinates(
+      parcel.latitude,
+      parcel.longitude,
+      'weather lookup',
+    );
   }
 
   private buildLocationId(latitude: number, longitude: number): string {

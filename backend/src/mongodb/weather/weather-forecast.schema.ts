@@ -28,6 +28,12 @@ export class WeatherForecast implements IWeatherForecast {
   temperature: number;
 
   @Prop()
+  tempMin?: number;
+
+  @Prop()
+  tempMax?: number;
+
+  @Prop()
   feelsLike?: number;
 
   @Prop({ required: true })
@@ -41,6 +47,9 @@ export class WeatherForecast implements IWeatherForecast {
 
   @Prop({ required: true })
   windSpeed: number;
+
+  @Prop()
+  windDirectionDeg?: number;
 
   @Prop({ required: true })
   weatherCondition: string;

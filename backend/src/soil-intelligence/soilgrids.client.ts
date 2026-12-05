@@ -10,6 +10,7 @@ import { BaseHttpClient } from '../integrations/common/base-http.client';
 import { CacheService } from '../integrations/common/cache.service';
 import { INTEGRATION_CONSTANTS } from '../integrations/common/integration.constants';
 import { ProviderHttpError } from '../integrations/common/provider-http.error';
+import { validateParcelCoordinates } from '../common/utils/coordinate-validator.util';
 import {
   DetailedSoilGridsProfile,
   SoilGridsLayer,
@@ -132,6 +133,7 @@ export class SoilGridsClient {
       subsoil: hasSubsoilDepth ? subsoilCandidate : null,
       depthsReturned,
       hasSubsoilDepth,
+      rootZoneCovered: hasSubsoilDepth,
       uncertainty: {
         pHIqrWidth: this.readQuantileSpread(layers, 'phh2o', SOILGRIDS_DEPTH, 'pH'),
         sandIqrWidth: this.readQuantileSpread(layers, 'sand', SOILGRIDS_DEPTH, 'percent'),
@@ -140,9 +142,11 @@ export class SoilGridsClient {
       spatialResolutionMeters: 250,
       source: 'ISRIC SoilGrids v2.0',
       measurementType: 'modeled_spatial_estimate',
-      providerNote:
-        'ISRIC SoilGrids v2.0 returns 250 m spatial model predictions (subject to ISRIC availability), not laboratory soil measurements.',
+      providerNote: hasSubsoilDepth
+        ? 'ISRIC SoilGrids v2.0 returns 250 m spatial model predictions (0-5cm topsoil & 15-30cm subsoil), not laboratory soil measurements.'
+        : 'ISRIC SoilGrids v2.0 returned 0-5cm topsoil model estimates only; root-zone subsoil is unavailable.',
       retrievedAt: new Date().toISOString(),
+      cacheStatus: 'live_provider',
     };
     this.cache.set(cacheKey, detailed, { ttlMs: SOILGRIDS_CACHE_TTL_MS });
     return detailed;
@@ -185,23 +189,7 @@ export class SoilGridsClient {
   }
 
   private validateCoordinates(latitude: number, longitude: number): void {
-    if (
-      latitude === null ||
-      longitude === null ||
-      typeof latitude !== 'number' ||
-      typeof longitude !== 'number' ||
-      !Number.isFinite(latitude) ||
-      !Number.isFinite(longitude) ||
-      latitude < -90 ||
-      latitude > 90 ||
-      longitude < -180 ||
-      longitude > 180 ||
-      (latitude === 0 && longitude === 0)
-    ) {
-      throw new BadRequestException(
-        `Invalid parcel coordinates for SoilGrids lookup (lat=${latitude}, lon=${longitude}).`,
-      );
-    }
+    validateParcelCoordinates(latitude, longitude, 'SoilGrids lookup');
   }
 
   private enforceThrottleOrCooldown(): void {

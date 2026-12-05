@@ -19,17 +19,50 @@ export type SoilMeasurementType =
   | 'laboratory_measurement'
   | 'unavailable';
 
+export interface SoilPropertyProvenance {
+  source: string;
+  measurementType: SoilMeasurementType;
+  depth: string;
+  unit: string;
+  observedAt: string;
+}
+
+export interface SoilMeasurementConflict {
+  property: string;
+  selectedSource: string;
+  selectedValue: number | string;
+  selectedUnit: string;
+  alternateSource: string;
+  alternateValue: number | string;
+  alternateUnit: string;
+  resolutionPolicy: string;
+}
+
 export interface DetailedSoilGridsProfile {
   topsoil: SoilGridsProfile;
   subsoil: SoilGridsProfile | null;
   depthsReturned: string[];
   hasSubsoilDepth: boolean;
+  rootZoneCovered?: boolean;
   uncertainty: SoilGridsUncertainty;
   spatialResolutionMeters: number;
   source: string;
   measurementType?: SoilMeasurementType;
   providerNote?: string;
   retrievedAt: string;
+  propertyProvenance?: Record<string, SoilPropertyProvenance>;
+  conflictingMeasurements?: SoilMeasurementConflict[];
+  labNutrients?: {
+    phosphorusKgHa?: number | null;
+    potassiumKgHa?: number | null;
+    nitrogenKgHa?: number | null;
+  };
+  cacheStatus?:
+    | 'fresh_persistent_cache'
+    | 'fresh_memory_cache'
+    | 'live_provider'
+    | 'laboratory_override'
+    | 'unavailable';
 }
 
 export interface SoilGridsDepthValues {

@@ -13,6 +13,7 @@ import { CalendarEvent } from '../calendar/calendar-event.entity';
 import { FarmerCropsService } from './farmer-crops.service';
 import { Fao56IrrigationEngine } from './engines/fao56-irrigation.engine';
 import { AdaptiveCalendarEngine } from './engines/adaptive-calendar.engine';
+import { aggregateWeatherByIstDay, toIstDateString } from '../common/utils/ist-time.util';
 
 @Injectable()
 export class CropCycleAgronomyService {
@@ -47,10 +48,24 @@ export class CropCycleAgronomyService {
       sowingDate,
       new Date(),
     );
-    const dailyTemperatures = weatherHistory.history.map((item) => ({
-      date: new Date(item.timestamp),
-      meanTemperatureC: item.temperature,
-    }));
+    const sowingIstDate = toIstDateString(sowingDate);
+    const dailyIst = aggregateWeatherByIstDay(
+      weatherHistory.history.map((item) => ({
+        timestamp: item.timestamp,
+        temperature: item.temperature,
+        rainfall: item.rainfall,
+        humidity: item.humidity,
+      })),
+    );
+    const dailyTemperatures = dailyIst
+      .filter((bucket) => bucket.meanTemperatureC !== null && bucket.localDateIst >= sowingIstDate)
+      .map((bucket) => ({
+        date:
+          bucket.localDateIst === sowingIstDate
+            ? sowingDate
+            : new Date(`${bucket.localDateIst}T12:00:00+05:30`),
+        meanTemperatureC: bucket.meanTemperatureC as number,
+      }));
     const phenology = this.lifecycleEngine.compute(
       sowingDate,
       crop.durationDays ?? 90,
