@@ -1,6 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
-import * as fs from 'fs';
-import * as path from 'path';
+import { Injectable, Logger } from '@nestjs/common';
 import { MarketCollector } from '../collectors/market/market.collector';
 import { MarketNormalizationService } from './normalization/market-normalization.service';
 import { MarketQualityService } from './quality/market-quality.service';
@@ -8,7 +6,6 @@ import { MarketRepository } from './repository/market.repository';
 import { MarketAggregationService } from './aggregation/market-aggregation.service';
 import { COLLECTOR_CONSTANTS } from '../collectors/common/collector.constants';
 import { GeoBoundaryService } from '../geoboundary/geoboundary.service';
-import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
 import {
   MarketCollectParams,
   IMarketRawRecord,
@@ -17,6 +14,8 @@ import {
   MarketPriceStats,
   MarketArrivalStats,
 } from './interfaces/market.interface';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * MarketService — Phase 9
@@ -42,9 +41,8 @@ import {
  * ✔ Invalid records rejected
  */
 @Injectable()
-export class MarketService implements OnApplicationBootstrap {
+export class MarketService {
   private readonly logger = new Logger(MarketService.name);
-  private cachedFallbackPrices: IMarketPrice[] = [];
 
   constructor(
     private readonly collector: MarketCollector,
@@ -53,178 +51,7 @@ export class MarketService implements OnApplicationBootstrap {
     private readonly repository: MarketRepository,
     private readonly aggregation: MarketAggregationService,
     private readonly geoBoundary: GeoBoundaryService,
-    private readonly acquisitionLock: AcquisitionLockService,
   ) {}
-
-  async onApplicationBootstrap() {
-    this.initFallbackDataset();
-    await this.seedAuthenticMarketDataIfEmpty();
-  }
-
-  private initFallbackDataset() {
-    try {
-      const records: IMarketPrice[] = [];
-      const blockedFiles = this.loadQuarantinedFilenames();
-      const directories = [
-        path.resolve(process.cwd(), 'ai-service/data/raw/prices'),
-        path.resolve(process.cwd(), '../ai-service/data/raw/prices'),
-      ];
-      const directory = directories.find((candidate) => fs.existsSync(candidate));
-      if (directory) {
-        for (const filename of fs.readdirSync(directory).filter((name) => name.endsWith('.json'))) {
-          if (blockedFiles.has(filename.toLowerCase())) {
-            this.logger.warn(`Skipping quarantined market dataset file: ${filename}`);
-            continue;
-          }
-          const dataset = JSON.parse(fs.readFileSync(path.join(directory, filename), 'utf8'));
-          const items = Array.isArray(dataset.records)
-            ? dataset.records
-            : Object.values(dataset).flatMap((value) => Array.isArray(value) ? value : []);
-          for (const item of items) {
-            const price = this.mapRawToPrice(item, filename);
-            if (price) records.push(price);
-          }
-        }
-      }
-
-      this.cachedFallbackPrices = records;
-      this.logger.log(`Initialized in-memory APMC market dataset: ${this.cachedFallbackPrices.length} records available`);
-    } catch (err: any) {
-      this.logger.warn(`Could not load fallback market dataset: ${err.message}`);
-    }
-  }
-
-  private loadQuarantinedFilenames(): Set<string> {
-    const blocked = new Set<string>([
-      'canonical_market_prices.csv',
-      'canonical_market_prices.parquet',
-      'agrisense_cleaned_dataset.csv',
-      'pricedataset.csv',
-    ]);
-    try {
-      const registryCandidates = [
-        path.resolve(process.cwd(), 'ai-service/data/quarantine/registry.json'),
-        path.resolve(process.cwd(), '../ai-service/data/quarantine/registry.json'),
-      ];
-      const registryPath = registryCandidates.find((c) => fs.existsSync(c));
-      if (registryPath) {
-        const raw = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
-        for (const entry of raw?.records ?? []) {
-          if (entry?.severity === 'hard_block' && entry?.relative_path) {
-            blocked.add(path.basename(String(entry.relative_path)).toLowerCase());
-          }
-        }
-      }
-    } catch (err: any) {
-      this.logger.warn(`Could not inspect quarantine registry: ${err.message}`);
-    }
-    return blocked;
-  }
-
-  private mapRawToPrice(item: any, sourceFile?: string): IMarketPrice | null {
-    if (!item.commodity || !item.market || item.modal_price === undefined || !item.state || !item.district) return null;
-    if (!item.arrival_date) return null;
-
-    let date: Date;
-    const parts = String(item.arrival_date).split('/');
-    if (parts.length === 3) {
-      date = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
-    } else {
-      date = new Date(item.arrival_date);
-    }
-    if (isNaN(date.getTime())) return null;
-
-    const modalPrice = Number(item.modal_price);
-    const minPrice = Number(item.min_price ?? item.modal_price);
-    const maxPrice = Number(item.max_price ?? item.modal_price);
-    if (
-      !Number.isFinite(modalPrice) ||
-      !Number.isFinite(minPrice) ||
-      !Number.isFinite(maxPrice) ||
-      modalPrice <= 0 ||
-      minPrice < 0 ||
-      maxPrice <= 0 ||
-      minPrice > modalPrice ||
-      modalPrice > maxPrice
-    ) {
-      return null;
-    }
-
-    const ageDays = Math.floor((Date.now() - date.getTime()) / (1000 * 60 * 60 * 24));
-    return {
-      source: item.source || (sourceFile ? `historical_snapshot:${sourceFile}` : 'AGMARKNET'),
-      state: item.state,
-      district: item.district,
-      market: item.market,
-      commodity: item.commodity,
-      variety: item.variety || 'Standard',
-      grade: item.grade || 'Local',
-      date,
-      minPrice,
-      maxPrice,
-      modalPrice,
-      unit: item.unit || 'Quintal',
-      normalizedAt: new Date(),
-      qualityScore: ageDays > 14 ? 75 : 95,
-    };
-  }
-
-  async seedAuthenticMarketDataIfEmpty() {
-    try {
-      const count = await this.repository.countPrices();
-      if (count === 0 && this.cachedFallbackPrices.length > 0) {
-        this.logger.log(`MongoDB market_prices_v2 is empty. Seeding ${this.cachedFallbackPrices.length} authentic APMC records...`);
-        await this.repository.savePriceBatch(this.cachedFallbackPrices);
-        this.logger.log(`Successfully seeded ${this.cachedFallbackPrices.length} APMC price records into MongoDB.`);
-      }
-    } catch (err: any) {
-      this.logger.warn(`MongoDB check/seeding skipped: ${err.message}`);
-    }
-  }
-
-  findFallbackPrices(
-    commodity?: string,
-    market?: string,
-    startDate?: Date,
-    endDate?: Date,
-    limit = 100,
-    district?: string,
-    state?: string,
-  ): IMarketPrice[] {
-    if (!this.cachedFallbackPrices.length) {
-      this.initFallbackDataset();
-    }
-
-    const normDistrict = district ? district.trim().toLowerCase().replace(/\s+(urban|rural)$/i, '') : null;
-    const normCommodity = commodity ? commodity.trim().toLowerCase() : null;
-    const normMarket = market ? market.trim().toLowerCase() : null;
-    const normState = state ? state.trim().toLowerCase() : null;
-
-    let filtered = this.cachedFallbackPrices.filter((r) => {
-      if (normCommodity && !r.commodity.toLowerCase().includes(normCommodity)) return false;
-      if (normMarket && !r.market.toLowerCase().includes(normMarket)) return false;
-      if (normDistrict && !r.district.toLowerCase().includes(normDistrict)) return false;
-      if (normState && !r.state.toLowerCase().includes(normState)) return false;
-      return true;
-    });
-
-    // If strict date filter matches, use it
-    if (startDate || endDate) {
-      const dateFiltered = filtered.filter((r) => {
-        const t = r.date.getTime();
-        if (startDate && t < startDate.getTime()) return false;
-        if (endDate && t > endDate.getTime()) return false;
-        return true;
-      });
-      if (dateFiltered.length > 0) {
-        filtered = dateFiltered;
-      }
-    }
-
-    // Sort descending by date
-    filtered.sort((a, b) => b.date.getTime() - a.date.getTime());
-    return filtered.slice(0, limit);
-  }
 
   // ---------------------------------------------------------------------------
   // Collect & Process Pipeline
@@ -244,6 +71,11 @@ export class MarketService implements OnApplicationBootstrap {
     collectionResult: { status: string; recordsCollected: number; durationMs: number };
     qualityResult: Pick<MarketValidationResult, 'totalInput' | 'totalValid' | 'totalRejected' | 'totalDuplicates'>;
     stored: { prices: number; arrivals: number };
+    trendResult: {
+      status: 'not_applicable' | 'updated' | 'insufficient_data' | 'failed';
+      recordsUpdated: number;
+      errorMessage?: string;
+    };
     dataLake: { stored: boolean; filename?: string; checksum?: string; errorMessage?: string };
   }> {
     this.logger.log(`Collection started | params=${JSON.stringify(params)}`);
@@ -300,6 +132,7 @@ export class MarketService implements OnApplicationBootstrap {
         collectionResult: { status: collectionResult.status, recordsCollected: 0, durationMs: collectionResult.durationMs },
         qualityResult: { totalInput: 0, totalValid: 0, totalRejected: 0, totalDuplicates: 0 },
         stored: { prices: 0, arrivals: 0 },
+        trendResult: { status: 'not_applicable', recordsUpdated: 0 },
         dataLake,
       };
     }
@@ -327,6 +160,34 @@ export class MarketService implements OnApplicationBootstrap {
       storedArrivals = arrivals.length;
     }
 
+    let trendResult: {
+      status: 'not_applicable' | 'updated' | 'insufficient_data' | 'failed';
+      recordsUpdated: number;
+      errorMessage?: string;
+    } = { status: 'not_applicable', recordsUpdated: 0 };
+    if (prices.length) {
+      try {
+        const marketKeys = new Set(prices.map((price) => `${price.commodity}\u0000${price.market}`));
+        let allInsufficient = true;
+        for (const key of marketKeys) {
+          const [commodity, market] = key.split('\u0000');
+          const result = await this.aggregation.recalculateTrends(commodity, market);
+          trendResult.recordsUpdated += result.recordsUpdated;
+          if (result.status === 'updated') allInsufficient = false;
+        }
+        trendResult.status = allInsufficient ? 'insufficient_data' : 'updated';
+      } catch (error: any) {
+        trendResult = {
+          status: 'failed',
+          recordsUpdated: trendResult.recordsUpdated,
+          errorMessage: 'Price records were stored, but trend calculation failed.',
+        };
+        this.logger.error(
+          `${trendResult.errorMessage} ${error?.message || String(error)}`,
+        );
+      }
+    }
+
     // Also persist raw records
     if (rawRecords.length) {
       await this.repository.saveRawBatch(rawRecords);
@@ -345,6 +206,7 @@ export class MarketService implements OnApplicationBootstrap {
         totalDuplicates: qualityResult.totalDuplicates,
       },
       stored: { prices: storedPrices, arrivals: storedArrivals },
+      trendResult,
       dataLake,
     };
   }
@@ -362,17 +224,7 @@ export class MarketService implements OnApplicationBootstrap {
     district?: string,
     state?: string,
   ) {
-    let records: any[] = [];
-    try {
-      records = await this.repository.findPrices(commodity, market, startDate, endDate, limit, district, state);
-    } catch (err: any) {
-      this.logger.warn(`Failed to query repository findPrices: ${err.message}`);
-    }
-
-    if (!records || records.length === 0) {
-      records = this.findFallbackPrices(commodity, market, startDate, endDate, limit, district, state);
-    }
-    return records;
+    return this.repository.findPrices(commodity, market, startDate, endDate, limit, district, state);
   }
 
   async getPricesForUser(userId: string, query: { commodity?: string; market?: string; district?: string; state?: string; startDate?: Date; endDate?: Date; limit?: number }) {
@@ -394,70 +246,30 @@ export class MarketService implements OnApplicationBootstrap {
       }
     }
     const limit = query.limit ?? 100;
-    let cached = await this.repository.findPrices(
+    const records = await this.repository.findPrices(
       query.commodity, query.market, query.startDate, query.endDate, limit, district, state,
     );
-    // If strict date filter resulted in 0 records, fall back to recent available observations
-    if (!cached.length && (query.startDate || query.endDate)) {
-      cached = await this.repository.findPrices(
-        query.commodity, query.market, undefined, undefined, limit, district, state,
-      );
-    }
-    const latest = cached[0]?.date ? new Date(cached[0].date) : undefined;
-    const stale = !query.startDate && !query.endDate
-      && (!latest || latest.getTime() < Date.now() - 24 * 60 * 60 * 1000);
-    if (!stale && cached.length) return cached;
-    if (!stale) {
-      const fallback = this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
-      if (fallback.length) return fallback;
-      return this.findFallbackPrices(query.commodity, query.market, undefined, undefined, limit, district, state);
-    }
-
-    const lockKey = `market:${region?.administrativeBoundaryReference || state || 'explicit'}:${query.market || '*'}:${query.commodity || '*'}`;
-    await this.acquisitionLock.run(lockKey, async () => {
-      const current = await this.repository.findPrices(
-        query.commodity, query.market, undefined, undefined, limit, district, state,
-      );
-      const currentDate = current[0]?.date ? new Date(current[0].date).getTime() : 0;
-      if (currentDate >= Date.now() - 24 * 60 * 60 * 1000) return;
-      try {
-        const result = await this.collect({
-          commodity: query.commodity,
-          market: query.market,
-          state,
-          district,
-          limit,
-        });
-        if (result.collectionResult.status !== COLLECTOR_CONSTANTS.STATUS.SUCCESS) {
-          this.logger.warn(`Market provider returned no fresh records: ${result.collectionResult.status}`);
-        }
-      } catch (error: any) {
-        this.logger.warn(`Market acquisition skipped: ${error?.message || error}`);
-      }
-    });
-    let refreshed = await this.repository.findPrices(
-      query.commodity, query.market, query.startDate, query.endDate, limit, district, state,
-    );
-    if (!refreshed.length && (query.startDate || query.endDate)) {
-      refreshed = await this.repository.findPrices(
-        query.commodity, query.market, undefined, undefined, limit, district, state,
-      );
-    }
-    if (refreshed.length) return refreshed;
-    const fallback = this.findFallbackPrices(query.commodity, query.market, query.startDate, query.endDate, limit, district, state);
-    if (fallback.length) return fallback;
-    return this.findFallbackPrices(query.commodity, query.market, undefined, undefined, limit, district, state);
+    const now = Date.now();
+    return records.map((record) => ({
+      ...(record.toObject?.() ?? record),
+      isVerified: record.isVerified === true,
+      freshnessStatus: this.getFreshnessStatus(record.date, now),
+    }));
   }
 
   async getLatestPrice(commodity: string, market: string) {
-    return this.repository.findLatestPrice(commodity, market);
+    const record = await this.repository.findLatestPrice(commodity, market);
+    if (!record) return null;
+    return {
+      ...record.toObject(),
+      isVerified: record.isVerified === true,
+      freshnessStatus: this.getFreshnessStatus(record.date, Date.now()),
+    };
   }
 
-  async getForecastPriceHistoryForUser(
-    userId: string,
+  async getForecastPriceHistory(
     query: { commodity: string; market: string; state: string; district?: string },
   ): Promise<IMarketPrice[]> {
-    await this.getPricesForUser(userId, { ...query, limit: 500 });
     const records = await this.repository.findPrices(
       query.commodity,
       query.market,
@@ -470,6 +282,11 @@ export class MarketService implements OnApplicationBootstrap {
     const series = new Map<string, Map<string, IMarketPrice>>();
 
     for (const record of records) {
+      if (
+        record.isVerified !== true
+        || record.provenanceTier !== 'official'
+        || record.isOutlier === true
+      ) continue;
       const observedAt = new Date(record.date);
       if (!Number.isFinite(observedAt.getTime()) || !Number.isFinite(record.modalPrice) || record.modalPrice <= 0) continue;
 
@@ -492,19 +309,33 @@ export class MarketService implements OnApplicationBootstrap {
     const candidates = [...series.values()]
       .map((observations) => [...observations.values()].sort(
         (left, right) => new Date(left.date).getTime() - new Date(right.date).getTime(),
-      ))
-      .sort((left, right) => {
-        const byHistoryLength = right.length - left.length;
-        if (byHistoryLength) return byHistoryLength;
-        return new Date(right[right.length - 1].date).getTime()
-          - new Date(left[left.length - 1].date).getTime();
-      });
-    const selected = candidates[0] ?? [];
+      ));
+    if (candidates.length !== 1 || candidates[0].length < 31) return [];
+    const selected = candidates[0];
     const latestObservedAt = selected.length ? new Date(selected[selected.length - 1].date) : undefined;
-    if (!latestObservedAt || latestObservedAt.getTime() < Date.now() - 30 * 24 * 60 * 60 * 1000) {
+    if (
+      !latestObservedAt
+      || latestObservedAt.getTime() > Date.now()
+      || latestObservedAt.getTime() < Date.now() - 30 * 24 * 60 * 60 * 1000
+    ) {
       return [];
     }
+    const firstObservedAt = new Date(selected[0].date);
+    if ((latestObservedAt.getTime() - firstObservedAt.getTime()) / DAY_MS < 30) return [];
+    for (let index = 1; index < selected.length; index += 1) {
+      const gapDays = (new Date(selected[index].date).getTime() - new Date(selected[index - 1].date).getTime()) / DAY_MS;
+      if (gapDays > 7) return [];
+    }
     return selected.slice(-60);
+  }
+
+  private getFreshnessStatus(date: Date, now: number): 'fresh' | 'aging' | 'stale' | 'unknown' {
+    const observedAt = new Date(date).getTime();
+    if (!Number.isFinite(observedAt) || observedAt > now) return 'unknown';
+    const ageDays = (now - observedAt) / (24 * 60 * 60 * 1000);
+    if (ageDays <= 2) return 'fresh';
+    if (ageDays <= 7) return 'aging';
+    return 'stale';
   }
 
   async getArrivals(
@@ -513,8 +344,18 @@ export class MarketService implements OnApplicationBootstrap {
     startDate?: Date,
     endDate?: Date,
     limit = 100,
+    district?: string,
+    state?: string,
   ) {
-    return this.repository.findArrivals(commodity, market, startDate, endDate, limit);
+    const records = await this.repository.findArrivals(
+      commodity, market, startDate, endDate, limit, district, state,
+    );
+    return records.map((record) => ({
+      ...record.toObject(),
+      arrivalAvailable: record.arrivalAvailable
+        ?? (record.arrivalQty !== undefined && record.arrivalQty !== null),
+      isVerified: record.isVerified === true,
+    }));
   }
 
   async getTrends(
@@ -522,8 +363,10 @@ export class MarketService implements OnApplicationBootstrap {
     market?: string,
     period?: string,
     limit = 50,
+    district?: string,
+    state?: string,
   ) {
-    return this.repository.findTrends(commodity, market, period, limit);
+    return this.repository.findTrends(commodity, market, period, limit, district, state);
   }
 
   // ---------------------------------------------------------------------------

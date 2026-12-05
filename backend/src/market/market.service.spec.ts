@@ -1,10 +1,9 @@
-import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
 import { MarketNormalizationService } from './normalization/market-normalization.service';
 import { MarketQualityService } from './quality/market-quality.service';
 import { MarketService } from './market.service';
 
 describe('MarketService regional acquisition', () => {
-  it('uses the configured market collector for one stale regional acquisition', async () => {
+  it('returns only persisted records and does not replace an empty response with local fallback data', async () => {
     const stored: any[] = [];
     const repository: any = {
       findPrices: jest.fn(async () => stored),
@@ -48,7 +47,6 @@ describe('MarketService regional acquisition', () => {
       repository,
       {} as any,
       geoBoundary,
-      new AcquisitionLockService(),
     );
 
     const [farmerA, farmerB] = await Promise.all([
@@ -56,13 +54,71 @@ describe('MarketService regional acquisition', () => {
       service.getPricesForUser('farmer-b', { commodity: 'Tomato' }),
     ]);
 
-    expect(farmerA).toHaveLength(1);
-    expect(farmerB).toHaveLength(1);
-    expect(collector.collect).toHaveBeenCalledTimes(1);
-    expect(repository.savePriceBatch).toHaveBeenCalledTimes(1);
+    expect(farmerA).toEqual([]);
+    expect(farmerB).toEqual([]);
+    expect(collector.collect).not.toHaveBeenCalled();
+    expect(repository.findPrices).toHaveBeenCalledTimes(2);
   });
 
-  it('builds a recent, date-deduplicated forecast series from stored observations', async () => {
+  it('does not relax an explicit date range when no observation matches', async () => {
+    const repository: any = { findPrices: jest.fn(async () => []) };
+    const service = new MarketService(
+      {} as any,
+      new MarketNormalizationService(),
+      new MarketQualityService(),
+      repository,
+      {} as any,
+      { resolveForUser: jest.fn() } as any,
+    );
+    const startDate = new Date('2026-01-01T00:00:00.000Z');
+    const endDate = new Date('2026-01-31T00:00:00.000Z');
+
+    await expect(service.getPricesForUser('farmer-a', {
+      commodity: 'Tomato',
+      market: 'Market X',
+      state: 'State X',
+      startDate,
+      endDate,
+    })).resolves.toEqual([]);
+
+    expect(repository.findPrices).toHaveBeenCalledTimes(1);
+    expect(repository.findPrices).toHaveBeenCalledWith(
+      'Tomato',
+      'Market X',
+      startDate,
+      endDate,
+      100,
+      undefined,
+      'State X',
+    );
+  });
+
+  it('passes location filters through to trend and arrival reads', async () => {
+    const repository: any = {
+      findArrivals: jest.fn(async () => []),
+      findTrends: jest.fn(async () => []),
+    };
+    const service = new MarketService(
+      {} as any,
+      new MarketNormalizationService(),
+      new MarketQualityService(),
+      repository,
+      {} as any,
+      { resolveForUser: jest.fn() } as any,
+    );
+
+    await service.getArrivals('Tomato', 'Market X', undefined, undefined, 10, 'District X', 'State X');
+    await service.getTrends('Tomato', 'Market X', undefined, 10, 'District X', 'State X');
+
+    expect(repository.findArrivals).toHaveBeenCalledWith(
+      'Tomato', 'Market X', undefined, undefined, 10, 'District X', 'State X',
+    );
+    expect(repository.findTrends).toHaveBeenCalledWith(
+      'Tomato', 'Market X', undefined, 10, 'District X', 'State X',
+    );
+  });
+
+  it('builds a recent, date-deduplicated forecast series only from verified official records', async () => {
     const now = new Date();
     const records: any[] = [];
     for (let index = 0; index < 32; index += 1) {
@@ -73,6 +129,8 @@ describe('MarketService regional acquisition', () => {
         grade: 'FAQ',
         unit: 'Quintal',
         qualityScore: 90,
+        provenanceTier: 'official',
+        isVerified: true,
         date: new Date(now.getTime() - (31 - index) * 24 * 60 * 60 * 1000),
         modalPrice: 100 + index,
       });
@@ -81,12 +139,25 @@ describe('MarketService regional acquisition', () => {
       ...records[records.length - 1],
       source: 'lower-quality-source',
       qualityScore: 20,
+      provenanceTier: 'unverified',
+      isVerified: false,
       modalPrice: 1,
+    });
+    records.push({
+      ...records[records.length - 1],
+      source: 'official-outlier',
+      qualityScore: 100,
+      provenanceTier: 'official',
+      isVerified: true,
+      isOutlier: true,
+      modalPrice: 10000,
     });
     for (let index = 0; index < 30; index += 1) {
       records.push({
         ...records[index],
         variety: 'Other',
+        provenanceTier: 'unverified',
+        isVerified: false,
         date: new Date(now.getTime() - (29 - index) * 24 * 60 * 60 * 1000),
       });
     }
@@ -102,10 +173,9 @@ describe('MarketService regional acquisition', () => {
       repository,
       {} as any,
       { resolveForUser: jest.fn() } as any,
-      new AcquisitionLockService(),
     );
 
-    const history = await service.getForecastPriceHistoryForUser('farmer-a', {
+    const history = await service.getForecastPriceHistory({
       commodity: 'Tomato',
       market: 'Market X',
       state: 'State X',
@@ -114,6 +184,6 @@ describe('MarketService regional acquisition', () => {
     expect(history).toHaveLength(32);
     expect(history[0].date.getTime()).toBeLessThan(history[history.length - 1].date.getTime());
     expect(history[history.length - 1].modalPrice).toBe(131);
-    expect(repository.findPrices).toHaveBeenCalledTimes(2);
+    expect(repository.findPrices).toHaveBeenCalledTimes(1);
   });
 });

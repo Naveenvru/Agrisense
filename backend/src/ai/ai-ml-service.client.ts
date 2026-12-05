@@ -13,7 +13,13 @@ export class ForecastRequestDto {
   market!: string;
   state?: string;
   priceUnit!: string;
-  history!: Array<{ date: string; modalPrice: number }>;
+  history!: Array<{
+    date: string;
+    modalPrice: number;
+    source: string;
+    isVerified: boolean;
+    provenanceTier: 'official';
+  }>;
   horizonDays?: number;
 }
 
@@ -35,6 +41,13 @@ export interface ForecastResponseDto {
   validationMae: number;
   validationWape: number;
   validationR2: number;
+  baselineModelFamily: string;
+  baselineMae: number;
+  baselineRmse: number;
+  sourceProviders: string[];
+  historyObservationCount: number;
+  historyStartDate: string;
+  historyEndDate: string;
   validationMetricsNote: string;
 }
 
@@ -106,6 +119,9 @@ export class AiMlServiceClient {
           history: req.history.map((item) => ({
             observation_date: item.date,
             modal_price: item.modalPrice,
+            source: item.source,
+            is_verified: item.isVerified,
+            provenance_tier: item.provenanceTier,
           })),
           horizon_days: req.horizonDays ?? 7,
         }),
@@ -134,6 +150,13 @@ export class AiMlServiceClient {
         validationMae: d.validation_mae,
         validationWape: d.validation_wape,
         validationR2: d.validation_r2,
+        baselineModelFamily: d.baseline_model_family,
+        baselineMae: d.baseline_mae,
+        baselineRmse: d.baseline_rmse,
+        sourceProviders: d.source_providers,
+        historyObservationCount: d.history_observation_count,
+        historyStartDate: d.history_start_date,
+        historyEndDate: d.history_end_date,
         validationMetricsNote: d.validation_metrics_note,
       };
     } catch (err: any) {

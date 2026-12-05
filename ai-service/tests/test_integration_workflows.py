@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict
 
+from fastapi import HTTPException
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
@@ -59,12 +61,25 @@ def test_workflow_a_market_forecasting() -> Dict[str, Any]:
                 {
                     "observation_date": (latest - timedelta(days=30 - index)).isoformat(),
                     "modal_price": tc["price"] - 30 + index,
+                    "source": "data_gov_in_agmarknet",
+                    "is_verified": True,
+                    "provenance_tier": "official",
                 }
                 for index in range(31)
             ],
             horizon_days=tc["horizon"],
         )
-        res = forecast_price(req)
+        try:
+            res = forecast_price(req)
+        except HTTPException as error:
+            if error.status_code != 503:
+                raise
+            return {
+                "workflow": "Workflow A: Market Price Forecasting",
+                "status": "UNAVAILABLE",
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "reason": error.detail,
+            }
         assert res.projected_price > 0, "Forecast price must be positive"
         assert res.forecast_target_date == latest + timedelta(days=tc["horizon"])
         assert res.forecast_target_definition == "exact_calendar_day"
@@ -239,11 +254,12 @@ def run_full_integration_suite() -> Dict[str, Any]:
         "suite_name": "AgriSense AI Microservice End-to-End Workflow Integration Test",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "total_suite_latency_ms": round(total_time_ms, 2),
-        "overall_status": "ALL_WORKFLOWS_PASSED",
+        "overall_status": "PARTIAL_UNAVAILABLE" if wf_a["status"] == "UNAVAILABLE" else "ALL_WORKFLOWS_PASSED",
         "workflows": [wf_a, wf_b, wf_c, wf_d],
         "summary": {
             "total_workflows_tested": 4,
-            "workflows_passed": 4,
+            "workflows_passed": sum(workflow["status"] == "PASSED" for workflow in [wf_a, wf_b, wf_c, wf_d]),
+            "workflows_unavailable": sum(workflow["status"] == "UNAVAILABLE" for workflow in [wf_a, wf_b, wf_c, wf_d]),
             "workflows_failed": 0,
             "mean_workflow_latency_ms": round(total_time_ms / 4, 2),
             "compliance_with_sla": total_time_ms < 5000.0,

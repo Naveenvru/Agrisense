@@ -64,10 +64,28 @@ export class MarketRepository {
     return saved;
   }
 
-  async saveRawBatch(records: IMarketRawRecord[]): Promise<MarketRaw[]> {
-    const docs = await this.rawModel.insertMany(records);
-    this.logger.log(`Saved ${docs.length} raw records to market_raw`);
-    return docs as unknown as MarketRaw[];
+  async saveRawBatch(records: IMarketRawRecord[]): Promise<number> {
+    if (!records.length) return 0;
+    const result = await this.rawModel.bulkWrite(records.map((record) => ({
+      updateOne: {
+        filter: {
+          source: record.source,
+          state: record.state,
+          district: record.district,
+          market: record.market,
+          commodity: record.commodity,
+          variety: record.variety ?? null,
+          grade: record.grade ?? null,
+          unit: record.unit,
+          date: record.date,
+        },
+        update: { $setOnInsert: record },
+        upsert: true,
+      },
+    })));
+    const inserted = result.upsertedCount ?? 0;
+    this.logger.log(`Inserted ${inserted} new immutable raw records into market_raw`);
+    return inserted;
   }
 
   async findRaw(
@@ -78,8 +96,8 @@ export class MarketRepository {
     limit = 100,
   ): Promise<MarketRaw[]> {
     const filter: Record<string, any> = {};
-    if (commodity) filter.commodity = new RegExp(commodity, 'i');
-    if (market) filter.market = new RegExp(market, 'i');
+    if (commodity) filter.commodity = this.exactMatch(commodity);
+    if (market) filter.market = this.exactMatch(market);
     if (startDate || endDate) {
       filter.date = {};
       if (startDate) filter.date.$gte = startDate;
@@ -136,51 +154,45 @@ export class MarketRepository {
     limit = 100,
     district?: string,
     state?: string,
-  ): Promise<MarketPriceV2[]> {
+  ): Promise<MarketPriceV2Document[]> {
     const filter: Record<string, any> = {};
     if (commodity && commodity.trim()) {
-      filter.commodity = new RegExp(this.escapeRegex(commodity.trim()), 'i');
+      filter.commodity = this.exactMatch(commodity.trim());
     }
     if (market && market.trim()) {
-      filter.market = new RegExp(this.escapeRegex(market.trim()), 'i');
+      filter.market = this.exactMatch(market.trim());
     }
     if (district && district.trim()) {
-      const cleanDistrict = district.trim().replace(/\s+(urban|rural)$/i, '').trim();
-      filter.district = new RegExp(this.escapeRegex(cleanDistrict), 'i');
+      filter.district = this.exactMatch(district.trim());
     }
     if (state && state.trim()) {
-      filter.state = new RegExp(this.escapeRegex(state.trim()), 'i');
+      filter.state = this.exactMatch(state.trim());
     }
     if (startDate || endDate) {
       filter.date = {};
       if (startDate) filter.date.$gte = startDate;
       if (endDate) filter.date.$lte = endDate;
     }
-    let results = await this.priceModel
+    const results = await this.priceModel
       .find(filter)
       .sort({ date: -1 })
       .limit(limit)
       .exec();
 
-    // If date range had no records, relax date filter to show latest recorded prices
-    if (!results.length && (startDate || endDate)) {
-      const relaxedFilter = { ...filter };
-      delete relaxedFilter.date;
-      results = await this.priceModel
-        .find(relaxedFilter)
-        .sort({ date: -1 })
-        .limit(limit)
-        .exec();
-    }
-
+    // Phase 6: Never silently relax requested startDate/endDate when 0 records match;
+    // return an honest empty array so callers and UI present explicit unavailable states.
     return results;
   }
 
   private escapeRegex(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
-  async findLatestPrice(commodity: string, market: string): Promise<MarketPriceV2 | null> {
+  private exactMatch(value: string): RegExp {
+    return new RegExp(`^${this.escapeRegex(value)}$`, 'i');
+  }
+
+  async findLatestPrice(commodity: string, market: string): Promise<MarketPriceV2Document | null> {
     return this.priceModel
-      .findOne({ commodity: new RegExp(commodity, 'i'), market: new RegExp(market, 'i') })
+      .findOne({ commodity: this.exactMatch(commodity), market: this.exactMatch(market) })
       .sort({ date: -1 })
       .exec();
   }
@@ -220,10 +232,14 @@ export class MarketRepository {
     startDate?: Date,
     endDate?: Date,
     limit = 100,
-  ): Promise<MarketArrival[]> {
+    district?: string,
+    state?: string,
+  ): Promise<MarketArrivalDocument[]> {
     const filter: Record<string, any> = {};
-    if (commodity) filter.commodity = new RegExp(commodity, 'i');
-    if (market) filter.market = new RegExp(market, 'i');
+    if (commodity) filter.commodity = this.exactMatch(commodity);
+    if (market) filter.market = this.exactMatch(market);
+    if (district) filter.district = this.exactMatch(district);
+    if (state) filter.state = this.exactMatch(state);
     if (startDate || endDate) {
       filter.date = {};
       if (startDate) filter.date.$gte = startDate;
@@ -241,8 +257,59 @@ export class MarketRepository {
   // ---------------------------------------------------------------------------
 
   async saveTrend(data: IMarketTrend): Promise<MarketTrend> {
-    const doc = new this.trendModel(data);
-    return doc.save();
+    return this.upsertTrend(data);
+  }
+
+  async upsertTrend(data: IMarketTrend): Promise<MarketTrend> {
+    const filter = {
+      commodity: data.commodity,
+      market: data.market,
+      state: data.state,
+      district: data.district,
+      unit: data.unit ?? 'Unknown',
+      variety: data.variety ?? null,
+      grade: data.grade ?? null,
+      period: data.period,
+      startDate: data.startDate,
+      endDate: data.endDate,
+    };
+    const doc = await this.trendModel.findOneAndUpdate(
+      filter,
+      { $set: { ...data, unit: data.unit ?? 'Unknown', variety: data.variety ?? undefined } },
+      { upsert: true, new: true },
+    );
+    return doc as unknown as MarketTrend;
+  }
+
+  async upsertTrendBatch(trends: IMarketTrend[]): Promise<number> {
+    if (!trends.length) return 0;
+    await this.trendModel.bulkWrite(
+      trends.map((trend) => ({
+        updateOne: {
+          filter: {
+            commodity: trend.commodity,
+            market: trend.market,
+            state: trend.state,
+            district: trend.district,
+            unit: trend.unit ?? 'Unknown',
+            variety: trend.variety ?? null,
+            grade: trend.grade ?? null,
+            period: trend.period,
+            startDate: trend.startDate,
+            endDate: trend.endDate,
+          },
+          update: { $set: { ...trend, unit: trend.unit ?? 'Unknown' } },
+          upsert: true,
+        },
+      })),
+    );
+    this.logger.log(`Upserted ${trends.length} market trend records into market_trends`);
+    return trends.length;
+  }
+
+  async clearCacheByPrefix(prefix: string): Promise<void> {
+    const escaped = this.escapeRegex(prefix);
+    await this.cacheModel.deleteMany({ key: new RegExp(`^${escaped}`) }).exec();
   }
 
   async findTrends(
@@ -250,10 +317,14 @@ export class MarketRepository {
     market?: string,
     period?: string,
     limit = 50,
+    district?: string,
+    state?: string,
   ): Promise<MarketTrend[]> {
     const filter: Record<string, any> = {};
-    if (commodity) filter.commodity = new RegExp(commodity, 'i');
-    if (market) filter.market = new RegExp(market, 'i');
+    if (commodity) filter.commodity = this.exactMatch(commodity);
+    if (market) filter.market = this.exactMatch(market);
+    if (district) filter.district = this.exactMatch(district);
+    if (state) filter.state = this.exactMatch(state);
     if (period) filter.period = period;
     return this.trendModel
       .find(filter)

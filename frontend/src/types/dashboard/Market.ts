@@ -7,4 +7,7 @@ export interface MarketData {
   unit: string;
   date: string;
   source: string;
+  retrievedAt?: string;
+  freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
+  isVerified?: boolean;
 }

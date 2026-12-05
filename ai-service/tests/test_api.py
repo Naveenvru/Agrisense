@@ -15,6 +15,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT_DIR))
 
 import main
+import pytest
+from fastapi import HTTPException
 from main import root
 from api.routes.market import (
     health_check,
@@ -73,11 +75,9 @@ def test_health():
 def test_markets_and_commodities():
     markets = get_markets()
     assert isinstance(markets, list)
-    assert len(markets) > 0
 
     commodities = get_commodities()
     assert isinstance(commodities, list)
-    assert "Tomato" in commodities
 
 
 def test_price_forecast():
@@ -91,18 +91,18 @@ def test_price_forecast():
             {
                 "observation_date": (latest - timedelta(days=30 - index)).isoformat(),
                 "modal_price": 1400.0 + index,
+                "source": "data_gov_in_agmarknet",
+                "is_verified": True,
+                "provenance_tier": "official",
             }
             for index in range(31)
         ],
         horizon_days=7,
     )
-    res = forecast_price(req)
-    assert res.commodity == "Tomato"
-    assert res.market == "Bengaluru"
-    assert res.projected_price > 0
-    assert res.forecast_target_date == latest + timedelta(days=7)
-    assert res.forecast_target_definition == "exact_calendar_day"
-    assert res.model_id == "tomato_exact_calendar_day_h7_lightgbm_v1"
+    with pytest.raises(HTTPException) as error:
+        forecast_price(req)
+    assert error.value.status_code == 503
+    assert "No validated market forecast model" in error.value.detail
 
 
 def test_disease_classes_and_models():

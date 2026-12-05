@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ScheduledJob, JobStatus } from './scheduler.types';
 
+type SchedulerExecutorResult = void | { partialFailure?: string };
+
 /**
  * SchedulerService
  *
@@ -30,7 +32,7 @@ export class SchedulerService implements OnModuleDestroy {
 
   private readonly jobs = new Map<string, ScheduledJob>();
   private readonly jobStats = new Map<string, JobStatus>();
-  private readonly executors = new Map<string, () => Promise<void>>();
+  private readonly executors = new Map<string, () => Promise<SchedulerExecutorResult>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly running = new Set<string>();
 
@@ -46,6 +48,8 @@ export class SchedulerService implements OnModuleDestroy {
       totalRuns: 0,
       successCount: 0,
       failureCount: 0,
+      retryCount: 0,
+      partialFailureCount: 0,
     });
 
     this.logger.log(
@@ -53,7 +57,7 @@ export class SchedulerService implements OnModuleDestroy {
     );
   }
 
-  registerExecutor(jobName: string, executor: () => Promise<void>, intervalMs: number): void {
+  registerExecutor(jobName: string, executor: () => Promise<SchedulerExecutorResult>, intervalMs: number): void {
     this.executors.set(jobName, executor);
     if (this.timers.has(jobName)) return;
     const timer = setInterval(() => void this.runWithRetry(jobName), intervalMs);
@@ -73,29 +77,49 @@ export class SchedulerService implements OnModuleDestroy {
     this.running.add(jobName);
     this.markStarted(jobName);
     try {
-      const retries = Number(process.env.SCHEDULER_MAX_RETRIES || 3);
-      const backoffMs = Number(process.env.SCHEDULER_RETRY_BACKOFF_MS || 1000);
+      const retries = this.boundedInteger(process.env.SCHEDULER_MAX_RETRIES, 3, 0, 5);
+      const backoffMs = this.boundedInteger(process.env.SCHEDULER_RETRY_BACKOFF_MS, 1000, 100, 15000);
       let lastError: unknown;
+      let executionResult: SchedulerExecutorResult = undefined;
+      let succeeded = false;
+      let retryCount = 0;
       for (let attempt = 0; attempt <= retries; attempt++) {
         try {
-          await executor();
+          executionResult = await executor();
           lastError = undefined;
+          succeeded = true;
+          retryCount = attempt;
           break;
         } catch (error) {
           lastError = error;
           if (attempt < retries) {
-            await new Promise((resolve) => setTimeout(resolve, backoffMs * 2 ** attempt));
+            retryCount = attempt + 1;
+            const delay = Math.min(30000, backoffMs * 2 ** attempt);
+            await new Promise((resolve) => setTimeout(resolve, delay));
+          } else {
+            retryCount = attempt;
           }
         }
       }
-      if (lastError) throw lastError;
+      const stat = this.jobStats.get(jobName);
+      if (stat) stat.retryCount = retryCount;
+      if (!succeeded) throw lastError ?? new Error('Scheduled job failed without an error value.');
       this.markSuccess(jobName);
+      if (executionResult?.partialFailure) {
+        this.markPartialFailure(jobName, executionResult.partialFailure);
+      }
     } catch (error: any) {
       this.logger.error(`Scheduled job "${jobName}" failed: ${error?.message || error}`);
       this.markFailure(jobName, error?.message || String(error));
     } finally {
       this.running.delete(jobName);
     }
+  }
+
+  private boundedInteger(value: string | undefined, fallback: number, min: number, max: number): number {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.max(min, Math.min(max, Math.floor(parsed)));
   }
 
   onModuleDestroy(): void {
@@ -149,7 +173,14 @@ export class SchedulerService implements OnModuleDestroy {
       stat.failureCount++;
       stat.lastError = error;
     }
+  }
 
+  markPartialFailure(jobName: string, error: string): void {
+    const stat = this.jobStats.get(jobName);
+    if (stat) {
+      stat.partialFailureCount = (stat.partialFailureCount ?? 0) + 1;
+      stat.lastPartialFailure = error;
+    }
   }
 
   getStatusSnapshot(): JobStatus[] {

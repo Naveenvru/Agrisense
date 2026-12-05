@@ -24,14 +24,29 @@ export class MarketArrival implements IMarketArrival {
   @Prop({ required: true, index: true })
   date: Date;
 
-  @Prop({ required: true })
-  arrivalQty: number;
+  @Prop({ type: Number, default: null })
+  arrivalQty: number | null;
 
-  @Prop({ default: 'Quintal' })
+  @Prop()
+  arrivalAvailable?: boolean;
+
+  @Prop({ default: 'Unknown' })
   unit: string;
 
   @Prop({ required: true })
   source: string;
+
+  @Prop()
+  sourceUrl?: string;
+
+  @Prop()
+  provenanceTier?: 'official' | 'secondary_provider' | 'historical_snapshot' | 'development_mock' | 'unverified';
+
+  @Prop()
+  isVerified?: boolean;
+
+  @Prop()
+  retrievedAt?: Date;
 
   @Prop()
   variety?: string;

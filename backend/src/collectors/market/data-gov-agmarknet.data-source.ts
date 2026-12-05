@@ -27,6 +27,7 @@ interface DataGovRecord {
   price_unit?: string | null;
   arrival_qty?: string | number | null;
   arrival_quantity?: string | number | null;
+  arrival_unit?: string | null;
 }
 
 interface DataGovResponse {
@@ -135,13 +136,17 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
         }
       }
 
-      const totalAvailable = typeof data.total === 'number' ? data.total : undefined;
+      const totalAvailable = typeof data.total === 'number'
+        ? data.total
+        : typeof data.count === 'number'
+          ? data.count
+          : undefined;
       offset += data.records.length;
 
       if (
-        data.records.length < Number(pageQuery.limit) ||
+        collected.length >= targetLimit ||
         (totalAvailable !== undefined && offset >= totalAvailable) ||
-        targetLimit <= MAX_PAGE_SIZE
+        (totalAvailable === undefined && data.records.length < Number(pageQuery.limit))
       ) {
         break;
       }
@@ -288,6 +293,18 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
 
     const arrivalQty = this.toNumber(row.arrival_qty ?? row.arrival_quantity);
     const rawUnit = (row.unit ?? row.price_unit ?? '').toString().trim();
+    const recordId = [
+      this.sourceName,
+      row.state,
+      row.district,
+      row.market,
+      row.commodity,
+      row.variety ?? '',
+      row.grade ?? '',
+      date.toISOString().slice(0, 10),
+    ]
+      .map((part) => String(part).trim().toLowerCase())
+      .join('|');
     return {
       state: row.state,
       district: row.district,
@@ -300,9 +317,14 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
       maxPrice,
       modalPrice,
       ...(arrivalQty === null || arrivalQty < 0 ? {} : { arrivalQty }),
-      unit: rawUnit || 'Quintal',
+      ...(row.arrival_unit ? { arrivalUnit: row.arrival_unit } : {}),
+      unit: rawUnit || 'Unknown',
+      rawUnit: rawUnit || undefined,
       source: this.sourceName,
       sourceUrl,
+      sourceRecordId: recordId,
+      provenanceTier: 'official',
+      isVerified: true,
       rawPayload: JSON.stringify(row),
       providerFetchedAt: fetchedAt,
       collectedAt: fetchedAt,

@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
-import { IMarketRawRecord } from '../../market/interfaces/market.interface';
+import { IMarketRawRecord, ProvenanceTier } from '../../market/interfaces/market.interface';
 
 export type MarketRawDocument = MarketRaw & Document;
 
@@ -41,13 +41,31 @@ export class MarketRaw implements IMarketRawRecord {
   arrivalQty?: number;
 
   @Prop()
+  arrivalUnit?: string;
+
+  @Prop()
   grade?: string;
 
-  @Prop({ default: 'Quintal' })
+  @Prop({ default: 'Unknown' })
   unit: string;
+
+  @Prop()
+  rawUnit?: string;
 
   @Prop({ required: true, index: true })
   source: string;
+
+  @Prop()
+  sourceUrl?: string;
+
+  @Prop()
+  sourceRecordId?: string;
+
+  @Prop()
+  provenanceTier?: ProvenanceTier;
+
+  @Prop()
+  isVerified?: boolean;
 
   /** Original JSON payload for traceability */
   @Prop({ default: '' })

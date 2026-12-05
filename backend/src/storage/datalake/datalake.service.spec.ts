@@ -10,7 +10,6 @@ import { MarketCollector } from '../../collectors/market/market.collector';
 import { MarketService } from '../../market/market.service';
 import { MarketNormalizationService } from '../../market/normalization/market-normalization.service';
 import { MarketQualityService } from '../../market/quality/market-quality.service';
-import { AcquisitionLockService } from '../../integrations/common/acquisition-lock.service';
 import { COLLECTOR_CONSTANTS } from '../../collectors/common/collector.constants';
 
 describe('DataLakeService & Collector Persistence', () => {
@@ -190,7 +189,6 @@ describe('DataLakeService & Collector Persistence', () => {
       repository,
       {} as any,
       {} as any,
-      new AcquisitionLockService(),
     );
 
     const out = await marketService.collect({ state: 'Karnataka' });

@@ -21,10 +21,7 @@ import { IMarketRawRecord, MarketValidationResult } from '../interfaces/market.i
 export class MarketQualityService {
   private readonly logger = new Logger(MarketQualityService.name);
 
-  /**
-   * Maximum acceptable price in ₹/Quintal.
-   * Records above this threshold are flagged as outliers.
-   */
+  /** Prices above this ₹/Quintal threshold are retained but flagged for review. */
   private static readonly MAX_PRICE = 500_000;
 
   /** Permit retained history while still rejecting implausibly old records. */
@@ -76,7 +73,10 @@ export class MarketQualityService {
       }
 
       seenKeys.add(dedupKey);
-      valid.push(record);
+      const outlierReason = this.getOutlierReason(record);
+      valid.push(outlierReason
+        ? { ...record, isOutlier: true, outlierReason }
+        : record);
     }
 
     this.logger.log(
@@ -121,37 +121,32 @@ export class MarketQualityService {
     // --- Price validation ---
     if (record.minPrice === undefined || record.minPrice === null) {
       reasons.push('Missing minPrice');
-    } else if (record.minPrice < 0) {
-      reasons.push(`Invalid minPrice: ${record.minPrice} (negative)`);
+    } else if (!Number.isFinite(Number(record.minPrice)) || record.minPrice <= 0) {
+      reasons.push(`Invalid minPrice: ${record.minPrice} (must be a positive finite number)`);
     }
 
     if (record.maxPrice === undefined || record.maxPrice === null) {
       reasons.push('Missing maxPrice');
-    } else if (record.maxPrice < 0) {
-      reasons.push(`Invalid maxPrice: ${record.maxPrice} (negative)`);
+    } else if (!Number.isFinite(Number(record.maxPrice)) || record.maxPrice <= 0) {
+      reasons.push(`Invalid maxPrice: ${record.maxPrice} (must be a positive finite number)`);
     }
 
     if (record.modalPrice === undefined || record.modalPrice === null) {
       reasons.push('Missing modalPrice');
-    } else if (record.modalPrice < 0) {
-      reasons.push(`Invalid modalPrice: ${record.modalPrice} (negative)`);
+    } else if (!Number.isFinite(Number(record.modalPrice)) || record.modalPrice <= 0) {
+      reasons.push(`Invalid modalPrice: ${record.modalPrice} (must be a positive finite number)`);
     }
 
     // Price consistency: minPrice must not exceed maxPrice
     if (
-      record.minPrice >= 0 &&
-      record.maxPrice >= 0 &&
-      record.minPrice > record.maxPrice
+      Number.isFinite(Number(record.minPrice)) &&
+      Number.isFinite(Number(record.maxPrice)) &&
+      (record.minPrice > record.maxPrice ||
+        record.modalPrice < record.minPrice ||
+        record.modalPrice > record.maxPrice)
     ) {
       reasons.push(
-        `Price range invalid: minPrice (${record.minPrice}) > maxPrice (${record.maxPrice})`,
-      );
-    }
-
-    // Price outlier check
-    if (record.modalPrice > MarketQualityService.MAX_PRICE) {
-      reasons.push(
-        `modalPrice (${record.modalPrice}) exceeds maximum threshold (${MarketQualityService.MAX_PRICE})`,
+        `Price range invalid: modalPrice (${record.modalPrice}) must be between minPrice (${record.minPrice}) and maxPrice (${record.maxPrice})`,
       );
     }
 
@@ -176,8 +171,11 @@ export class MarketQualityService {
     }
 
     // --- Arrival quantity check ---
-    if (record.arrivalQty !== undefined && record.arrivalQty < 0) {
-      reasons.push(`Invalid arrivalQty: ${record.arrivalQty} (negative)`);
+    if (record.arrivalQty !== undefined && record.arrivalQty !== null) {
+      const qty = Number(record.arrivalQty);
+      if (!Number.isFinite(qty) || qty < 0) {
+        reasons.push(`Invalid arrivalQty: ${record.arrivalQty} (non-finite or negative)`);
+      }
     }
 
     return reasons;
@@ -188,8 +186,27 @@ export class MarketQualityService {
    */
   private dedupKey(record: IMarketRawRecord): string {
     const dateStr = new Date(record.date).toISOString().slice(0, 10);
-    return [record.state, record.district, record.market, record.commodity, record.variety ?? '', record.grade ?? '', dateStr]
+    return [
+      record.source,
+      record.state,
+      record.district,
+      record.market,
+      record.commodity,
+      record.variety ?? '',
+      record.grade ?? '',
+      record.unit ?? '',
+      record.sourceRecordId ?? '',
+      dateStr,
+    ]
       .map((value) => String(value).toLowerCase().trim())
       .join('|');
+  }
+
+  private getOutlierReason(record: IMarketRawRecord): string | undefined {
+    const unit = (record.rawUnit ?? record.unit).trim().toLowerCase();
+    if (['qtl', 'q', 'quintal', 'quintals'].includes(unit) && record.modalPrice > MarketQualityService.MAX_PRICE) {
+      return `Modal price exceeds the review threshold of ${MarketQualityService.MAX_PRICE} per Quintal.`;
+    }
+    return undefined;
   }
 }

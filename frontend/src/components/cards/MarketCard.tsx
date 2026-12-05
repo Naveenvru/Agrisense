@@ -1,7 +1,7 @@
 import { Card } from '@/components/ui/card';
 import { MarketData } from '@/types/dashboard/Market';
 import { formatCurrency } from '@/lib/utils';
-import { TrendingUp, Store } from 'lucide-react';
+import { Store } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
 
@@ -31,7 +31,7 @@ export function MarketCard({ marketItems }: MarketCardProps) {
                 <Store className="w-3.5 h-3.5" /> Mandi Intelligence
               </span>
               <h3 className="text-base font-heading font-bold text-white drop-shadow">
-                Live Recorded APMC Prices
+                Recorded Market Prices
               </h3>
             </div>
             <button
@@ -54,8 +54,8 @@ export function MarketCard({ marketItems }: MarketCardProps) {
               <div className="space-y-0.5">
                 <div className="font-semibold text-sm text-text-primary flex items-center gap-2">
                   <span>{item.commodity}</span>
-                  <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    {(item as any).variety || 'Standard'}
+                  <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border ${item.isVerified ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
+                    {item.isVerified ? 'Verified' : 'Unverified'}
                   </span>
                 </div>
                 <div className="text-xs text-text-secondary truncate max-w-[220px]">
@@ -64,12 +64,14 @@ export function MarketCard({ marketItems }: MarketCardProps) {
               </div>
 
               <div className="text-right">
-                <div className="font-heading font-bold text-sm text-text-primary flex items-center justify-end gap-1">
-                  <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                <div className="font-heading font-bold text-sm text-text-primary">
                   {formatCurrency(item.currentPrice)}
                 </div>
                 <div className="text-[11px] text-text-secondary">
                   per {item.unit} · {new Date(item.date).toLocaleDateString()}
+                </div>
+                <div className="text-[10px] text-text-secondary">
+                  {item.source} · {item.freshnessStatus || 'unknown'}
                 </div>
               </div>
             </div>
@@ -78,7 +80,7 @@ export function MarketCard({ marketItems }: MarketCardProps) {
       </div>
 
       <div className="p-3 px-5 border-t border-border/60 bg-surface/30 flex items-center justify-between text-xs text-text-secondary">
-        <span>Verified APMC data</span>
+        <span>Source and verification shown per record</span>
         <button
           type="button"
           onClick={() => navigate(ROUTES.MARKETPLACE)}

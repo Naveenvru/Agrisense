@@ -98,9 +98,7 @@ def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str,
         and item.get("model_family") == "lightgbm"
         and item.get("feature_group") == "exp_b_price_calendar"
         and item.get("status") == "VALIDATED"
-        and isinstance(item.get("r2"), (int, float))
-        and math.isfinite(item["r2"])
-        and item["r2"] > 0
+        and has_baseline_evidence(item)
     ]
     if not candidates:
         return None
@@ -131,10 +129,36 @@ def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str,
     return loaded
 
 
+def has_baseline_evidence(metadata: Dict[str, Any]) -> bool:
+    baseline_mae = metadata.get("baseline_mae")
+    baseline_rmse = metadata.get("baseline_rmse")
+    model_mae = metadata.get("mae")
+    model_rmse = metadata.get("rmse")
+    baseline_model = metadata.get("baseline_model_family")
+    return (
+        baseline_model in {"last_observation_baseline", "seasonal_naive_baseline"}
+        and isinstance(baseline_mae, (int, float))
+        and math.isfinite(baseline_mae)
+        and isinstance(baseline_rmse, (int, float))
+        and math.isfinite(baseline_rmse)
+        and isinstance(model_mae, (int, float))
+        and math.isfinite(model_mae)
+        and isinstance(model_rmse, (int, float))
+        and math.isfinite(model_rmse)
+        and model_mae < baseline_mae
+        and model_rmse < baseline_rmse
+        and bool(metadata.get("training_dataset"))
+        and bool(metadata.get("evaluation_method"))
+    )
+
+
 # --- Pydantic Schemas ---
 class MarketObservation(BaseModel):
     observation_date: date
     modal_price: float = Field(gt=0, allow_inf_nan=False)
+    source: str = Field(..., min_length=1)
+    is_verified: bool
+    provenance_tier: Literal["official"]
 
 
 class ForecastRequest(BaseModel):
@@ -151,7 +175,15 @@ class ForecastRequest(BaseModel):
         dates = [item.observation_date for item in history]
         if len(set(dates)) != len(dates):
             raise ValueError("Market forecast history must contain one observation per date.")
-        return sorted(history, key=lambda item: item.observation_date)
+        if any(not item.is_verified for item in history):
+            raise ValueError("Forecast history must contain verified official market observations.")
+        ordered = sorted(history, key=lambda item: item.observation_date)
+        if any(
+            (current.observation_date - previous.observation_date).days > 7
+            for previous, current in zip(ordered, ordered[1:])
+        ):
+            raise ValueError("Market forecast history cannot contain gaps greater than 7 days.")
+        return ordered
 
     @field_validator("price_unit")
     @classmethod
@@ -179,6 +211,13 @@ class ForecastResponse(BaseModel):
     validation_mae: float
     validation_wape: float
     validation_r2: float
+    baseline_model_family: str
+    baseline_mae: float
+    baseline_rmse: float
+    source_providers: List[str]
+    history_observation_count: int
+    history_start_date: date
+    history_end_date: date
     validation_metrics_note: str
 
 
@@ -194,7 +233,7 @@ def health_check():
         "service": "AgriSense AI Microservice",
         "version": "2.0.0",
         "components": {
-            "price_forecasting": "operational",
+            "price_forecasting": "requires_baseline_qualified_model",
             "disease_detection": "operational",
             "chroma_rag": "operational",
         },
@@ -205,20 +244,20 @@ def health_check():
 def get_markets(state: Optional[str] = Query(None)):
     df = get_canonical_data()
     if df.empty:
-        return ["Bengaluru", "Kolar", "Mysuru", "Jind"]
+        return []
     if isinstance(state, str) and state:
         df = df[df["state"].str.lower() == state.lower()]
     markets = sorted(df["market"].dropna().unique().tolist())
-    return markets if markets else ["Bengaluru", "Kolar", "Mysuru", "Jind"]
+    return markets
 
 
 @router.get("/commodities")
 def get_commodities():
     df = get_canonical_data()
     if df.empty:
-        return ["Tomato", "Potato", "Onion", "Paddy", "Maize"]
+        return []
     commodities = sorted(df["commodity"].dropna().unique().tolist())
-    return commodities if commodities else ["Tomato", "Potato", "Onion", "Paddy", "Maize"]
+    return commodities
 
 
 @router.get("/prices")
@@ -244,7 +283,7 @@ def get_prices(
 @router.post("/forecast", response_model=ForecastResponse)
 def forecast_price(req: ForecastRequest):
     model_payload = load_forecast_model(req.commodity, req.horizon_days)
-    if model_payload is None:
+    if model_payload is None or not has_baseline_evidence(model_payload["metadata"]):
         raise HTTPException(
             status_code=503,
             detail="No validated market forecast model is available for this commodity and horizon.",
@@ -313,6 +352,13 @@ def forecast_price(req: ForecastRequest):
         validation_mae=metadata["mae"],
         validation_wape=metadata["wape"],
         validation_r2=metadata["r2"],
+        baseline_model_family=metadata["baseline_model_family"],
+        baseline_mae=metadata["baseline_mae"],
+        baseline_rmse=metadata["baseline_rmse"],
+        source_providers=sorted({item.source for item in req.history}),
+        history_observation_count=len(req.history),
+        history_start_date=req.history[0].observation_date,
+        history_end_date=req.history[-1].observation_date,
         validation_metrics_note="Offline validation metrics are aggregate benchmarks, not prediction intervals.",
     )
 

@@ -35,14 +35,29 @@ export class MarketPriceV2 implements IMarketPrice {
   @Prop({ required: true })
   modalPrice: number;
 
-  @Prop({ default: 'Quintal' })
+  @Prop({ default: 'Unknown' })
   unit: string;
+
+  @Prop()
+  rawUnit?: string;
 
   @Prop({ required: true })
   source: string;
 
   @Prop()
   sourceUrl?: string;
+
+  @Prop()
+  sourceRecordId?: string;
+
+  @Prop()
+  provenanceTier?: 'official' | 'secondary_provider' | 'historical_snapshot' | 'development_mock' | 'unverified';
+
+  @Prop()
+  isVerified?: boolean;
+
+  @Prop()
+  freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
 
   @Prop()
   retrievedAt?: Date;
@@ -65,11 +80,18 @@ export class MarketPriceV2 implements IMarketPrice {
   /** 0–100 quality score assigned by MarketQualityService */
   @Prop({ default: 100 })
   qualityScore: number;
+
+  @Prop({ default: false })
+  isOutlier?: boolean;
+
+  @Prop()
+  outlierReason?: string;
 }
 
 export const MarketPriceV2Schema = SchemaFactory.createForClass(MarketPriceV2);
 
 MarketPriceV2Schema.index({ commodity: 1, market: 1, date: -1 });
+MarketPriceV2Schema.index({ commodity: 1, market: 1, unit: 1, variety: 1, date: -1 });
 MarketPriceV2Schema.index({ geographicId: 1, market: 1, commodity: 1, variety: 1, grade: 1, date: -1 });
 MarketPriceV2Schema.index({ state: 1, date: -1 });
 MarketPriceV2Schema.index(

@@ -31,7 +31,7 @@ export class RegionalIngestionService implements OnModuleInit {
     this.scheduler.registerExecutor('regional-data-ingestion', () => this.refresh(), intervalMs);
   }
 
-  private async refresh(): Promise<void> {
+  private async refresh(): Promise<{ partialFailure?: string }> {
     const regions = await this.dataSource.query(
       `SELECT geographic_id AS "geographicId", level,
               district_name AS district, state_name AS state
@@ -46,6 +46,8 @@ export class RegionalIngestionService implements OnModuleInit {
       [Number(process.env.REGIONAL_INGESTION_COMMODITY_BATCH || 20)],
     );
     let processed = 0;
+    let weatherFailures = 0;
+    let marketFailures = 0;
     for (const region of regions) {
       try {
         await this.acquisitionLock.run(`weather:${region.geographicId}:current`, () =>
@@ -53,11 +55,12 @@ export class RegionalIngestionService implements OnModuleInit {
         );
         processed++;
       } catch (error: any) {
+        weatherFailures++;
         this.logger.warn(`Weather refresh skipped for ${region.geographicId}: ${error?.message || error}`);
       }
       for (const crop of crops) {
         try {
-          await this.acquisitionLock.run(
+          const result = await this.acquisitionLock.run(
             `market:${region.geographicId}:${crop.commodity}`,
             () => this.market.collect({
               commodity: crop.commodity,
@@ -66,12 +69,26 @@ export class RegionalIngestionService implements OnModuleInit {
               limit: 50,
             }),
           );
-          processed++;
+          if (result.collectionResult.status !== 'success') {
+            marketFailures++;
+            this.logger.warn(`Market refresh returned ${result.collectionResult.status} for ${region.geographicId}/${crop.commodity}`);
+          } else if (result.trendResult.status === 'failed' || !result.dataLake.stored) {
+            marketFailures++;
+            this.logger.warn(`Market refresh was partial for ${region.geographicId}/${crop.commodity}: trend or raw-data persistence failed`);
+          } else {
+            processed++;
+          }
         } catch (error: any) {
+          marketFailures++;
           this.logger.warn(`Market refresh skipped for ${region.geographicId}/${crop.commodity}: ${error?.message || error}`);
         }
       }
     }
-    this.logger.log(`Regional ingestion completed | regions=${regions.length} commodities=${crops.length} operations=${processed}`);
+    this.logger.log(
+      `Regional ingestion completed | regions=${regions.length} commodities=${crops.length} operations=${processed} weatherFailures=${weatherFailures} marketFailures=${marketFailures}`,
+    );
+    return weatherFailures || marketFailures
+      ? { partialFailure: `weather failures=${weatherFailures}; market failures=${marketFailures}` }
+      : {};
   }
 }

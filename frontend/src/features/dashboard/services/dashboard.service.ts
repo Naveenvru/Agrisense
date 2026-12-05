@@ -99,38 +99,26 @@ class DashboardService {
   }
 
   async getMarket(): Promise<MarketData[]> {
-    try {
-      const { data: profileResponse } = await apiClient.get('/farmer-profile/me');
-      const profile = profileResponse?.data || {};
-      let { data } = await apiClient.get('/market/prices', { params: {
-        district: profile.district && profile.district !== 'Default' ? profile.district : undefined,
-        state: profile.state && profile.state !== 'Default' ? profile.state : undefined,
-        limit: 12,
-      } });
-      if (!data || data.length === 0) {
-        const fallback = await apiClient.get('/market/prices', { params: {
-          state: profile.state && profile.state !== 'Default' ? profile.state : undefined,
-          limit: 12,
-        } });
-        data = fallback.data || [];
-      }
-      if (!data || data.length === 0) {
-        const globalFallback = await apiClient.get('/market/prices', { params: { limit: 12 } });
-        data = globalFallback.data || [];
-      }
-      return (data || []).map((record: any) => ({
-        commodity: record.commodity || 'Agricultural Produce',
-        currentPrice: Number(record.modalPrice || record.price || 0),
-        market: record.market || record.marketName || 'Regional Mandi',
-        district: record.district || '',
-        state: record.state || '',
-        unit: record.unit || 'qtl',
-        date: record.date || record.recordedDate || new Date().toISOString(),
-        source: record.source || 'APMC Mandi',
-      }));
-    } catch {
-      return [];
-    }
+    const { data: profileResponse } = await apiClient.get('/farmer-profile/me');
+    const profile = profileResponse?.data || {};
+    const { data } = await apiClient.get('/market/prices', { params: {
+      district: profile.district && profile.district !== 'Default' ? profile.district : undefined,
+      state: profile.state && profile.state !== 'Default' ? profile.state : undefined,
+      limit: 12,
+    } });
+    return (data || []).filter((record: any) => record.isOutlier !== true).map((record: any) => ({
+      commodity: record.commodity,
+      currentPrice: Number(record.modalPrice),
+      market: record.market,
+      district: record.district || '',
+      state: record.state || '',
+      unit: record.unit || 'Unknown',
+      date: record.date,
+      source: record.source || 'Unspecified',
+      retrievedAt: record.retrievedAt,
+      freshnessStatus: record.freshnessStatus || 'unknown',
+      isVerified: record.isVerified === true,
+    }));
   }
 
   async getTasks(): Promise<TaskData[]> {

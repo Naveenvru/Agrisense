@@ -196,6 +196,8 @@ const COMMODITY_SEARCH_ALIASES: Record<string, string[]> = {
   'tomato': ['Tomato'],
 };
 
+const MAX_ML_HISTORY_AGE_DAYS = 30;
+
 @Injectable()
 export class MarketEvidenceAdapter implements IMarketEvidenceProvider {
   constructor(private readonly marketService: MarketService) {}
@@ -292,17 +294,64 @@ export class MarketEvidenceAdapter implements IMarketEvidenceProvider {
       ? rows.filter((r) => String(r.market) === latestMarket)
       : rows;
 
-    // Deduplicate daily points ascending for time-series ML gate check
-    const dateMap = new Map<string, number>();
-    for (const r of marketSeriesRows) {
-      const iso = new Date(r.date).toISOString().slice(0, 10);
-      if (!dateMap.has(iso) && Number.isFinite(Number(r.modalPrice))) {
-        dateMap.set(iso, Number(r.modalPrice));
+    const officialRows = marketSeriesRows.filter((row) =>
+      row.isVerified === true
+      && row.provenanceTier === 'official'
+      && row.isOutlier !== true
+      && Number.isFinite(Number(row.modalPrice))
+      && Number(row.modalPrice) > 0,
+    );
+    const identities = new Set(officialRows.map((row) => [
+      row.state ?? '',
+      row.district ?? '',
+      row.variety ?? '',
+      row.grade ?? '',
+      row.unit ?? '',
+    ].join('\u0000')));
+    let recentSeriesForMl: MarketPriceObservationSummary['recentSeriesForMl'] = [];
+    if (identities.size === 1) {
+      const byDate = new Map<string, any>();
+      for (const row of [...officialRows].sort(
+        (left, right) => (Number(right.qualityScore) || 0) - (Number(left.qualityScore) || 0),
+      )) {
+        const observedAt = new Date(row.date);
+        if (!Number.isFinite(observedAt.getTime())) continue;
+        const date = observedAt.toISOString().slice(0, 10);
+        if (!byDate.has(date)) byDate.set(date, row);
+      }
+      const observations = [...byDate.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([date, row]) => ({
+          date,
+          modalPrice: Number(row.modalPrice),
+          source: String(row.source),
+          isVerified: true as const,
+          provenanceTier: 'official' as const,
+        }));
+      const spanDays = observations.length > 1
+        ? (Date.parse(`${observations[observations.length - 1].date}T00:00:00Z`)
+          - Date.parse(`${observations[0].date}T00:00:00Z`)) / 86_400_000
+        : 0;
+      const latestAgeDays = observations.length
+        ? (Date.now() - Date.parse(`${observations[observations.length - 1].date}T00:00:00Z`)) / 86_400_000
+        : Infinity;
+      const hasLargeGap = observations.some((observation, index) => {
+        if (index === 0) return false;
+        const previous = observations[index - 1];
+        const gapDays = (Date.parse(`${observation.date}T00:00:00Z`)
+          - Date.parse(`${previous.date}T00:00:00Z`)) / 86_400_000;
+        return gapDays > 7;
+      });
+      if (
+        observations.length >= 31
+        && spanDays >= 30
+        && latestAgeDays >= 0
+        && latestAgeDays <= MAX_ML_HISTORY_AGE_DAYS
+        && !hasLargeGap
+      ) {
+        recentSeriesForMl = observations.slice(-60);
       }
     }
-    const recentSeriesForMl = Array.from(dateMap.entries())
-      .sort(([d1], [d2]) => d1.localeCompare(d2))
-      .map(([date, modalPrice]) => ({ date, modalPrice }));
 
     const sources = Array.from(new Set(rows.map((r) => String(r.source || 'AGMARKNET'))));
 

@@ -79,6 +79,8 @@ export class MockMarketDataSource implements IMarketDataSource {
       arrivalQty: this.vary(d.arrivalQty),
       unit: d.unit,
       source: this.sourceName,
+      provenanceTier: 'development_mock',
+      isVerified: false,
       rawPayload: JSON.stringify(d),
       collectedAt,
       batchId,

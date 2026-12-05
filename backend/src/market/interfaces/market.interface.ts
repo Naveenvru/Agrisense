@@ -9,6 +9,15 @@
 // Raw Market Record
 // ---------------------------------------------------------------------------
 
+export type ProvenanceTier =
+  | 'official'
+  | 'secondary_provider'
+  | 'historical_snapshot'
+  | 'development_mock'
+  | 'unverified';
+
+export type FreshnessStatus = 'fresh' | 'aging' | 'stale' | 'unknown';
+
 /** Raw record as received from any market data source (AGMARKNET / mock / CSV) */
 export interface IMarketRawRecord {
   commodity: string;
@@ -23,8 +32,15 @@ export interface IMarketRawRecord {
   modalPrice: number;
   arrivalQty?: number;
   unit: string;
+  rawUnit?: string;
+  arrivalUnit?: string;
   source: string;
   sourceUrl?: string;
+  sourceRecordId?: string;
+  provenanceTier?: ProvenanceTier;
+  isVerified?: boolean;
+  isOutlier?: boolean;
+  outlierReason?: string;
   rawPayload?: string;
   providerFetchedAt?: Date;
   collectedAt: Date;
@@ -46,11 +62,18 @@ export interface IMarketPrice {
   maxPrice: number;
   modalPrice: number;
   unit: string;
+  rawUnit?: string;
   source: string;
   sourceUrl?: string;
+  sourceRecordId?: string;
+  provenanceTier?: ProvenanceTier;
+  isVerified?: boolean;
+  freshnessStatus?: FreshnessStatus;
   retrievedAt?: Date;
   normalizedAt: Date;
   qualityScore: number;
+  isOutlier?: boolean;
+  outlierReason?: string;
   geographicId?: string;
   geographicResolutionLevel?: string;
   variety?: string;
@@ -68,10 +91,13 @@ export interface IMarketArrival {
   district: string;
   state: string;
   date: Date;
-  arrivalQty?: number;
+  arrivalQty?: number | null;
+  arrivalAvailable?: boolean;
   unit: string;
   source: string;
   sourceUrl?: string;
+  provenanceTier?: ProvenanceTier;
+  isVerified?: boolean;
   retrievedAt?: Date;
   variety?: string;
 }
@@ -80,7 +106,7 @@ export interface IMarketArrival {
 // Market Trend
 // ---------------------------------------------------------------------------
 
-export type TrendDirection = 'rising' | 'falling' | 'stable';
+export type TrendDirection = 'rising' | 'falling' | 'stable' | 'insufficient_data';
 export type TrendPeriod = 'daily' | 'weekly' | 'monthly';
 
 /** Aggregated trend record computed from price history */
@@ -89,13 +115,28 @@ export interface IMarketTrend {
   market: string;
   state: string;
   district: string;
+  unit?: string;
+  variety?: string;
+  grade?: string;
   period: TrendPeriod;
   startDate: Date;
   endDate: Date;
   avgPrice: number;
+  previousAvgPrice?: number | null;
+  priceChangeAbs?: number | null;
+  priceChangePct?: number | null;
+  movingAverage7d?: number | null;
+  movingAverage30d?: number | null;
+  volatilityStdDev?: number | null;
+  volatilityCvPct?: number | null;
   minPrice: number;
   maxPrice: number;
-  totalArrival: number;
+  totalArrival: number | null;
+  observationCount?: number;
+  trendAvailable?: boolean;
+  unavailableReason?: string;
+  source?: string;
+  computedAt?: Date;
   trend: TrendDirection;
 }
 
@@ -170,6 +211,11 @@ export interface MarketValidationResult {
 export interface MarketPriceStats {
   commodity: string;
   market: string;
+  state?: string;
+  district?: string;
+  unit?: string;
+  variety?: string;
+  grade?: string;
   startDate: Date;
   endDate: Date;
   avgPrice: number;
@@ -182,6 +228,9 @@ export interface MarketPriceStats {
 export interface MarketArrivalStats {
   commodity: string;
   market: string;
+  state?: string;
+  district?: string;
+  variety?: string;
   date: Date;
   totalArrival: number;
   unit: string;

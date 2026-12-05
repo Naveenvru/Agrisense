@@ -32,7 +32,34 @@ describe('SchedulerService', () => {
       totalRuns: 1,
       successCount: 1,
       failureCount: 0,
+      retryCount: 1,
       running: false,
+    });
+    service.onModuleDestroy();
+  });
+
+  it('records partial provider failures without retrying unrelated work', async () => {
+    const service = new SchedulerService();
+    service.register({
+      name: 'partial-job',
+      description: 'test',
+      cronExpression: 'daily',
+      priority: 1,
+      enabled: true,
+      timeoutMs: 1000,
+      maxConcurrency: 1,
+    });
+    service.registerExecutor('partial-job', async () => ({
+      partialFailure: 'weather failures=0; market failures=2',
+    }), 60_000);
+
+    await service.runNow('partial-job');
+
+    expect(service.getStatusSnapshot()[0]).toMatchObject({
+      successCount: 1,
+      failureCount: 0,
+      partialFailureCount: 1,
+      lastPartialFailure: 'weather failures=0; market failures=2',
     });
     service.onModuleDestroy();
   });

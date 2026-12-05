@@ -29,6 +29,9 @@ def make_request(**overrides):
             {
                 "observation_date": (latest - timedelta(days=30 - index)).isoformat(),
                 "modal_price": 1400 + index,
+                "source": "data_gov_in_agmarknet",
+                "is_verified": True,
+                "provenance_tier": "official",
             }
             for index in range(31)
         ],
@@ -44,8 +47,14 @@ def test_forecast_uses_registered_model_output_and_actual_history(monkeypatch):
         "model_id": "tomato_exact_calendar_day_h7_lightgbm_v1",
         "model_family": "lightgbm",
         "mae": 208.2666,
+        "rmse": 323.8472,
         "wape": 15.2698,
         "r2": 0.7706,
+        "baseline_model_family": "last_observation_baseline",
+        "baseline_mae": 300.0,
+        "baseline_rmse": 400.0,
+        "training_dataset": "authenticated_market_history_v1",
+        "evaluation_method": "chronological_rolling_origin",
     }
     monkeypatch.setattr(market, "load_forecast_model", lambda commodity, horizon: {
         "model": model,
@@ -59,6 +68,8 @@ def test_forecast_uses_registered_model_output_and_actual_history(monkeypatch):
     assert response.forecast_target_date == date.today() + timedelta(days=6)
     assert response.model_id == metadata["model_id"]
     assert response.validation_mae == metadata["mae"]
+    assert response.source_providers == ["data_gov_in_agmarknet"]
+    assert response.history_observation_count == 31
     assert response.prediction_source == "validated_lightgbm"
     assert model.input.shape == (1, len(market.FEATURE_COLUMNS))
     assert not hasattr(response, "daily_trajectory")
@@ -74,7 +85,7 @@ def test_forecast_does_not_fallback_when_model_is_unavailable(monkeypatch):
     assert error.value.status_code == 503
 
 
-def test_model_loader_declines_registry_entries_with_nonpositive_r2(monkeypatch):
+def test_model_loader_declines_registry_entries_without_baseline_evidence(monkeypatch):
     monkeypatch.setattr(market, "MODEL_REGISTRY", [{
         "commodity": "onion",
         "target_definition": "exact_calendar_day",
@@ -82,8 +93,9 @@ def test_model_loader_declines_registry_entries_with_nonpositive_r2(monkeypatch)
         "model_family": "lightgbm",
         "feature_group": "exp_b_price_calendar",
         "status": "VALIDATED",
-        "r2": -1.75,
-        "mae": 2049,
+        "r2": 0.9,
+        "mae": 10,
+        "rmse": 20,
     }])
     monkeypatch.setattr(market, "LOADED_MODELS", {})
 
@@ -98,8 +110,14 @@ def test_forecast_rejects_stale_observations(monkeypatch):
             "model_id": "tomato_exact_calendar_day_h7_lightgbm_v1",
             "model_family": "lightgbm",
             "mae": 208.2666,
+            "rmse": 323.8472,
             "wape": 15.2698,
             "r2": 0.7706,
+            "baseline_model_family": "last_observation_baseline",
+            "baseline_mae": 300.0,
+            "baseline_rmse": 400.0,
+            "training_dataset": "authenticated_market_history_v1",
+            "evaluation_method": "chronological_rolling_origin",
         },
     })
     stale_latest = date.today() - timedelta(days=31)
@@ -107,6 +125,9 @@ def test_forecast_rejects_stale_observations(monkeypatch):
         {
             "observation_date": (stale_latest - timedelta(days=30 - index)).isoformat(),
             "modal_price": 1400 + index,
+            "source": "data_gov_in_agmarknet",
+            "is_verified": True,
+            "provenance_tier": "official",
         }
         for index in range(31)
     ])
@@ -127,6 +148,17 @@ def test_forecast_rejects_missing_or_incompatible_history():
     with pytest.raises(ValidationError):
         make_request(history=[*make_request().history[:-1], make_request().history[-2]])
 
+    unverified_history = make_request().model_dump()["history"]
+    unverified_history[0]["is_verified"] = False
+    with pytest.raises(ValidationError):
+        make_request(history=unverified_history)
+
+    gapped_history = make_request().model_dump()["history"]
+    for observation in gapped_history[16:]:
+        observation["observation_date"] += timedelta(days=8)
+    with pytest.raises(ValidationError):
+        make_request(history=gapped_history)
+
 
 def test_forecast_rejects_non_positive_model_output(monkeypatch):
     monkeypatch.setattr(market, "load_forecast_model", lambda commodity, horizon: {
@@ -135,8 +167,14 @@ def test_forecast_rejects_non_positive_model_output(monkeypatch):
             "model_id": "tomato_exact_calendar_day_h7_lightgbm_v1",
             "model_family": "lightgbm",
             "mae": 208.2666,
+            "rmse": 323.8472,
             "wape": 15.2698,
             "r2": 0.7706,
+            "baseline_model_family": "last_observation_baseline",
+            "baseline_mae": 300.0,
+            "baseline_rmse": 400.0,
+            "training_dataset": "authenticated_market_history_v1",
+            "evaluation_method": "chronological_rolling_origin",
         },
     })
 

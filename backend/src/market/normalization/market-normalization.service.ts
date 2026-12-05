@@ -123,10 +123,12 @@ export class MarketNormalizationService {
         !Number.isFinite(Number(raw.minPrice)) ||
         !Number.isFinite(Number(raw.maxPrice)) ||
         !Number.isFinite(Number(raw.modalPrice)) ||
-        Number(raw.minPrice) < 0 ||
-        Number(raw.maxPrice) < 0 ||
-        Number(raw.modalPrice) < 0 ||
-        Number(raw.minPrice) > Number(raw.maxPrice)
+        Number(raw.minPrice) <= 0 ||
+        Number(raw.maxPrice) <= 0 ||
+        Number(raw.modalPrice) <= 0 ||
+        Number(raw.minPrice) > Number(raw.maxPrice) ||
+        Number(raw.modalPrice) < Number(raw.minPrice) ||
+        Number(raw.modalPrice) > Number(raw.maxPrice)
       ) {
         this.logger.warn(
           `Skipping invalid market price record for ${raw.commodity} @ ${raw.market}: negative or disordered price`,
@@ -211,12 +213,12 @@ export class MarketNormalizationService {
   }
 
   /**
-   * Normalize a validated non-negative price value; rejects negative or NaN values.
+   * Normalize a validated positive price value; rejects zero, negative, or non-finite values.
    */
   normalizePrice(raw: number): number {
     const val = Number(raw);
-    if (!Number.isFinite(val) || val < 0) {
-      throw new RangeError(`Invalid market price (${raw}): negative or non-finite values are rejected.`);
+    if (!Number.isFinite(val) || val <= 0) {
+      throw new RangeError(`Invalid market price (${raw}): non-positive or non-finite values are rejected.`);
     }
     return Math.round(val * 100) / 100;
   }
@@ -236,11 +238,17 @@ export class MarketNormalizationService {
       maxPrice: this.normalizePrice(raw.maxPrice),
       modalPrice: this.normalizePrice(raw.modalPrice),
       unit: this.normalizeUnit(raw.unit),
+      rawUnit: raw.rawUnit ?? raw.unit,
       source: raw.source ?? INTEGRATION_CONSTANTS.PROVIDERS.AGMARKNET,
       sourceUrl: raw.sourceUrl,
+      sourceRecordId: raw.sourceRecordId,
+      provenanceTier: raw.provenanceTier,
+      isVerified: raw.isVerified === true,
       retrievedAt: raw.providerFetchedAt ?? raw.collectedAt,
       normalizedAt,
-      qualityScore: 100, // updated by quality service
+      qualityScore: raw.isOutlier ? 60 : 100,
+      isOutlier: raw.isOutlier ?? false,
+      outlierReason: raw.outlierReason,
       variety: raw.variety,
       grade: raw.grade,
     };
@@ -254,8 +262,14 @@ export class MarketNormalizationService {
       state: raw.state,
       date: this.normalizeDate(raw.date),
       arrivalQty: Math.max(0, raw.arrivalQty ?? 0),
-      unit: this.normalizeUnit(raw.unit),
+      arrivalAvailable: true,
+      unit: this.normalizeUnit(raw.arrivalUnit ?? ''),
       source: raw.source ?? INTEGRATION_CONSTANTS.PROVIDERS.AGMARKNET,
+      sourceUrl: raw.sourceUrl,
+      provenanceTier: raw.provenanceTier,
+      isVerified: raw.isVerified === true,
+      retrievedAt: raw.providerFetchedAt ?? raw.collectedAt,
+      variety: raw.variety,
     };
   }
 

@@ -56,12 +56,17 @@ describe('DataGovAgmarknetDataSource & MarketNormalizationService', () => {
       modalPrice: 1500,
       source: 'data_gov_in_agmarknet',
       sourceUrl: 'https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070',
+      provenanceTier: 'official',
+      isVerified: true,
+      unit: 'Unknown',
     });
     expect(records[0].date.toISOString()).toBe('2026-10-30T00:00:00.000Z');
     expect(records[0].arrivalQty).toBeUndefined();
     expect(records[0].providerFetchedAt).toBeInstanceOf(Date);
     expect(normalized.prices).toHaveLength(1);
     expect(normalized.prices[0].sourceUrl).toContain('api.data.gov.in');
+    expect(normalized.prices[0].provenanceTier).toBe('official');
+    expect(normalized.prices[0].isVerified).toBe(true);
     expect(normalized.arrivals).toHaveLength(0);
   });
 
@@ -126,6 +131,35 @@ describe('DataGovAgmarknetDataSource & MarketNormalizationService', () => {
     const results = await source.fetchPrices({ limit: 1200 });
     expect(http.get).toHaveBeenCalledTimes(2);
     expect(results).toHaveLength(1001);
+  });
+
+  it('uses the provider count field to determine when pagination is complete', async () => {
+    const page = Array.from({ length: 2 }, (_, index) => ({
+      state: 'Karnataka',
+      district: 'Bengaluru',
+      market: `Market-${index}`,
+      commodity: 'Tomato',
+      arrival_date: '30/10/2026',
+      min_price: 1000,
+      max_price: 1500,
+      modal_price: 1200,
+    }));
+    const http = {
+      get: jest
+        .fn()
+        .mockResolvedValueOnce({ data: { records: page, count: 4 } })
+        .mockResolvedValueOnce({ data: { records: page.map((row, i) => ({ ...row, market: `Market-${i + 2}` })), count: 4 } }),
+    } as unknown as BaseHttpClient;
+    const source = new DataGovAgmarknetDataSource(
+      http,
+      new CacheService(),
+      { get: (name: string) => name === 'DATA_GOV_IN_API_KEY' ? 'test-key' : undefined } as any,
+    );
+
+    const records = await source.fetchPrices({ limit: 4 });
+
+    expect(http.get).toHaveBeenCalledTimes(2);
+    expect(records).toHaveLength(4);
   });
 
   it('diagnoses HTTP 400 per filter parameter without leaking the API key', async () => {

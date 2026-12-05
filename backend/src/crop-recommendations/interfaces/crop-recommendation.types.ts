@@ -95,7 +95,13 @@ export interface MarketPriceObservationSummary {
   volatilityCv: number | null;
   unit: string;
   sources: string[];
-  recentSeriesForMl: Array<{ date: string; modalPrice: number }>;
+  recentSeriesForMl: Array<{
+    date: string;
+    modalPrice: number;
+    source: string;
+    isVerified: true;
+    provenanceTier: 'official';
+  }>;
   latestMarketName: string | null;
 }
 

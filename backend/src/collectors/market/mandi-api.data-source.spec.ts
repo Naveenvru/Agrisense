@@ -32,6 +32,8 @@ describe('MandiApiDataSource', () => {
       variety: 'Local', minPrice: 1200, maxPrice: 1800, modalPrice: 1500,
       source: 'mandi_api',
       sourceUrl: 'https://mandi-api.onrender.com/v1/prices',
+      provenanceTier: 'secondary_provider',
+      isVerified: false,
     });
     expect(records[0].providerFetchedAt?.toISOString()).toBe('2026-10-30T18:00:00.000Z');
     expect(records[0].arrivalQty).toBeUndefined();
