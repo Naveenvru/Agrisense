@@ -2,6 +2,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FarmData } from '@/types/dashboard/Farm';
+import { getAccountPreferencesFromStorage } from '@/features/settings/services/account-preferences';
 import { Leaf, Droplets, Calendar, ChevronRight, MapPin } from 'lucide-react';
 
 interface FarmCardProps {
@@ -19,6 +20,10 @@ export function FarmCard({ farm, onViewDetails }: FarmCardProps) {
     }
   };
 
+  const isImperial = getAccountPreferencesFromStorage().units === 'imperial';
+  const displayedArea = isImperial ? farm.area * 2.47105 : farm.area;
+  const areaUnitLabel = isImperial ? 'ac' : 'ha';
+
   return (
     <Card className="glass hover-card hover:border-primary/40 transition-all duration-300 group overflow-hidden flex flex-col justify-between">
       {/* Visual Farm Aerial Header */}
@@ -35,7 +40,7 @@ export function FarmCard({ farm, onViewDetails }: FarmCardProps) {
         <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-xs font-semibold text-white/95 border border-white/15">
             <MapPin className="w-3 h-3 text-emerald-400" />
-            {farm.area.toFixed(1)} ha
+            {displayedArea.toFixed(1)} {areaUnitLabel}
           </span>
           <Badge variant="outline" className={`${getStatusColor(farm.status)} backdrop-blur-md font-semibold text-xs`}>
             {farm.status}
@@ -45,7 +50,7 @@ export function FarmCard({ farm, onViewDetails }: FarmCardProps) {
         {/* Title over bottom of image */}
         <div className="absolute bottom-2 left-4 right-4">
           <h3 className="text-lg font-heading font-bold text-white drop-shadow truncate">{farm.name}</h3>
-          <p className="text-xs text-gray-300 drop-shadow truncate">{farm.location || 'Maharashtra, India'}</p>
+          <p className="text-xs text-gray-300 drop-shadow truncate">{farm.location || 'Location not recorded'}</p>
         </div>
       </div>
 

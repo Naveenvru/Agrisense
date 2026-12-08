@@ -18,14 +18,18 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from dotenv import load_dotenv
 
 from api.routes.disease import router as disease_router
 from api.routes.intelligence import router as intelligence_router
 from api.routes.market import router as market_router
 from api.routes.rag import router as rag_router
+from api.routes.crop_intelligence import router as crop_intelligence_router
 from src.disease_detection.inference.predict import DiseasePredictor
 from src.rag.agricultural_kb import AgriculturalRAG
 from src.rag.bge_m3_kb import BgeM3AgriculturalKB
+
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 # Configure structured logging
 logging.basicConfig(
@@ -129,6 +133,7 @@ app.include_router(market_router)
 app.include_router(disease_router)
 app.include_router(intelligence_router)
 app.include_router(rag_router)
+app.include_router(crop_intelligence_router)
 
 
 @app.get("/", tags=["Root"])

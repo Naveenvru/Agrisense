@@ -8,6 +8,9 @@ export interface SoilHealthCardInput {
   soilType?: string;
   labName?: string;
   sampledAt?: string;
+  nitrogenKgHa?: number;
+  phosphorusKgHa?: number;
+  potassiumKgHa?: number;
 }
 
 export interface AnalyzeCropRecommendationPayload {
@@ -78,6 +81,7 @@ export interface AgronomicScoredCandidate {
   agronomicRank: number | null;
   eligibility: EligibilityStatus;
   agronomicSuitabilityScore: number | null;
+  scoreType?: string;
   agronomicCompletenessPct: number;
   agronomicFactorScores: {
     soil: number | null;
@@ -114,6 +118,13 @@ export interface RecommendationRunResponse {
   season: SeasonOption;
   sowingMonth: number | null;
   status: 'available' | 'partial-evidence' | 'insufficient-evidence' | 'no-eligible-crops';
+  recommendationStatus?: 'available' | 'partial_available' | 'abstained' | 'no_eligible_crops';
+  abstained?: boolean;
+  missingInputs?: string[];
+  reason?: string | null;
+  requiredFarmerActions?: string[];
+  topRankExplanation?: string | null;
+  scoringDisclaimer?: string;
   engineVersion: string;
   scoringWeights: {
     soil: number;

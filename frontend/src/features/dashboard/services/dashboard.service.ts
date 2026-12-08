@@ -16,19 +16,47 @@ class DashboardService {
         const u = JSON.parse(userStr);
         if (u.name) name = u.name;
         else if (u.email) name = u.email.split('@')[0];
-      } catch (e) {}
+      } catch {
+        // Ignore malformed localStorage cache
+      }
     }
     let location = 'Location not set';
+    let lastAnalysisTime = 'No saved recommendation run';
+    let weatherSummary = 'Add GPS coordinates to a parcel for live weather';
     try {
-      const { data } = await apiClient.get('/farmer-profile/me');
-      const profile = data?.data || {};
-      location = [profile.district, profile.state].filter(Boolean).join(', ') || location;
-    } catch { /* keep the explicit unset state */ }
+      const [profileRes, recRes, parcelsRes] = await Promise.allSettled([
+        apiClient.get('/farmer-profile/me'),
+        apiClient.get('/crop-recommendations/history', { params: { limit: 1 } }),
+        apiClient.get('/land-parcels'),
+      ]);
+      if (profileRes.status === 'fulfilled') {
+        const profile = profileRes.value.data?.data || {};
+        location = [profile.district, profile.state].filter(Boolean).join(', ') || location;
+      }
+      if (recRes.status === 'fulfilled') {
+        const latest = Array.isArray(recRes.value.data?.data) ? recRes.value.data.data[0] : null;
+        if (latest?.createdAt) {
+          lastAnalysisTime = `Last run: ${new Date(latest.createdAt).toLocaleDateString()}`;
+        }
+      }
+      if (parcelsRes.status === 'fulfilled') {
+        const parcels = parcelsRes.value.data?.data || [];
+        const geo = parcels.find((item: any) => item.latitude != null && item.longitude != null);
+        if (geo) {
+          const w = await apiClient.get(`/weather/current/${encodeURIComponent(String(geo.id))}`);
+          if (w.data?.temperature != null) {
+            weatherSummary = `${Math.round(Number(w.data.temperature))}°C · ${w.data.weatherDescription || w.data.weatherCondition || 'Observed'}`;
+          }
+        }
+      }
+    } catch {
+      /* keep explicit defaults */
+    }
     return {
       userName: name,
-      lastAnalysisTime: 'No saved analysis',
+      lastAnalysisTime,
       location,
-      weatherSummary: 'Live weather is shown when a farm parcel has a GPS location.'
+      weatherSummary,
     };
   }
 
@@ -71,7 +99,10 @@ class DashboardService {
         return ({
         id: String(p.id),
         name: p.parcelName || `Parcel ${p.id}`,
-        location: [p.additionalMetadata?.district, p.additionalMetadata?.state].filter(Boolean).join(', ') || 'Location not recorded',
+        location:
+          [p.village, p.district, p.state].filter(Boolean).join(', ') ||
+          [p.additionalMetadata?.district, p.additionalMetadata?.state].filter(Boolean).join(', ') ||
+          'Location not recorded',
         area: p.calculatedAreaHectares != null ? Number(p.calculatedAreaHectares) : Number(p.areaAcres || 0) * 0.404685642,
         crop: crop?.crop?.cropName || crop?.cropVariety || 'No crop assigned',
         growthStage: crop?.growthStage || 'Not recorded',
@@ -135,16 +166,15 @@ class DashboardService {
   }
 
   async getActivity(): Promise<ActivityData[]> {
-      const response = await apiClient.get('/calendar');
-      const events = response.data?.data || [];
-      const completed = events.filter((e: any) => e.isCompleted);
-      return completed.map((e: any) => ({
-        id: String(e.id),
-        action: e.taskName,
-        timestamp: e.completedAt || e.eventDate,
-        user: 'You',
-        type: 'task'
-      }));
+    const response = await apiClient.get('/calendar');
+    const events = response.data?.data || [];
+    const completed = events.filter((e: any) => e.isCompleted);
+    return completed.map((e: any) => ({
+      id: String(e.id),
+      time: e.completedAt || e.eventDate ? new Date(e.completedAt || e.eventDate).toLocaleDateString() : 'Recorded',
+      description: `${e.taskName || 'Field activity'}${e.farmerCrop?.parcel?.parcelName ? ` · ${e.farmerCrop.parcel.parcelName}` : ''}`,
+      type: /harvest/i.test(e.taskName || '') ? 'harvest' : 'system',
+    }));
   }
 }
 

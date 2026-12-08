@@ -13,10 +13,10 @@ interface FarmListControlsProps {
 }
 
 const filters = [
-  { id: 'all', label: 'All Farms' },
-  { id: 'healthy', label: 'Healthy' },
-  { id: 'attention', label: 'Needs Attention' },
-  { id: 'harvest', label: 'Harvest Ready' },
+  { id: 'all', label: 'All Parcels' },
+  { id: 'active', label: 'With Active Crop' },
+  { id: 'geolocated', label: 'GPS Mapped' },
+  { id: 'boundary', label: 'Boundary Polygon' },
 ];
 
 export function FarmListControls({

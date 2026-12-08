@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ROUTES } from '@/config/routes';
 import { Task } from '../types';
 import { Button } from '@/components/ui/button';
 import { X, MapPin, CheckCircle2, CalendarDays, Copy, ArrowRight, History } from 'lucide-react';
@@ -17,6 +19,7 @@ interface TaskDrawerProps {
 }
 
 export function TaskDrawer({ task, isOpen, onClose, onComplete, onReschedule, onCancel }: TaskDrawerProps) {
+  const navigate = useNavigate();
   const [isCompleting, setIsCompleting] = useState(false);
   const [isSavingDate, setIsSavingDate] = useState(false);
   const [eventDate, setEventDate] = useState('');
@@ -97,7 +100,15 @@ export function TaskDrawer({ task, isOpen, onClose, onComplete, onReschedule, on
             <Copy className="w-4 h-4" />
             Cancel task
           </Button>
-          <Button size="sm" variant="outline" className="gap-2 ml-auto" disabled>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-2 ml-auto"
+            onClick={() => {
+              onClose();
+              navigate(ROUTES.FARM);
+            }}
+          >
             View Farm
             <ArrowRight className="w-4 h-4" />
           </Button>

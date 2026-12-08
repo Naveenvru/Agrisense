@@ -1,13 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Farm, LandParcel } from '../types';
 import { Button } from '@/components/ui/button';
-import { X, Map, CloudSun, BrainCircuit, Bug, TrendingUp, Trash2 } from 'lucide-react';
+import { X, Map, CloudSun, BrainCircuit, Bug, Trash2, FlaskConical } from 'lucide-react';
 import { AccordionSection } from './ui/AccordionSection';
 import { ParcelCard } from './ParcelCard';
 import { CropCycleManager } from './CropCycleManager';
 import { EmptyState } from './ui/EmptyState';
 import { FarmParcelBoundaryEditor } from './FarmParcelBoundaryEditor';
 import { getAccountPreferencesFromStorage } from '@/features/settings/services/account-preferences';
+import { ParcelSoilProfileResponse, WeatherService } from '@/features/weather/services/WeatherService';
 import { ROUTES } from '@/config/routes';
 import { Link } from 'react-router-dom';
 
@@ -23,6 +24,9 @@ interface FarmDetailsDrawerProps {
 }
 
 export function FarmDetailsDrawer({ farm, parcels, isOpen, onClose, isLoading, detailsError, onDelete, onParcelUpdated }: FarmDetailsDrawerProps) {
+  const [soilProfile, setSoilProfile] = useState<ParcelSoilProfileResponse | null>(null);
+  const [soilLoading, setSoilLoading] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -33,6 +37,20 @@ export function FarmDetailsDrawer({ farm, parcels, isOpen, onClose, isLoading, d
       document.body.style.overflow = 'unset';
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !farm?.id) {
+      setSoilProfile(null);
+      return;
+    }
+    let active = true;
+    setSoilLoading(true);
+    void WeatherService.getParcelSoilProfile(farm.id)
+      .then((res) => { if (active) setSoilProfile(res); })
+      .catch(() => { if (active) setSoilProfile(null); })
+      .finally(() => { if (active) setSoilLoading(false); });
+    return () => { active = false; };
+  }, [isOpen, farm?.id]);
 
   if (!isOpen) return null;
 
@@ -91,7 +109,7 @@ export function FarmDetailsDrawer({ farm, parcels, isOpen, onClose, isLoading, d
                   </div>
                   <div>
                     <p className="text-text-secondary mb-1">Last Updated</p>
-                    <p className="font-medium text-text-primary">{new Date(farm.lastUpdated).toLocaleDateString()}</p>
+                    <p className="font-medium text-text-primary">{farm.lastUpdated ? new Date(farm.lastUpdated).toLocaleDateString() : 'Not recorded'}</p>
                   </div>
                 </div>
               </AccordionSection>
@@ -114,34 +132,47 @@ export function FarmDetailsDrawer({ farm, parcels, isOpen, onClose, isLoading, d
                 <CropCycleManager parcelId={farm.id} farmName={farm.name} onChanged={onParcelUpdated} />
               </AccordionSection>
 
-              {/* Existing parcel weather integration */}
-              <AccordionSection title="Weather Intelligence">
-                <Link to={ROUTES.WEATHER} className="flex items-center gap-3 rounded-xl border border-border bg-background/50 p-4 text-sm text-text-primary hover:border-primary/40"><CloudSun className="h-5 w-5 text-info" />Open live and stored weather for geolocated farm parcels</Link>
+              {/* Parcel Soil Intelligence & Weather */}
+              <AccordionSection title="Soil & Weather Intelligence" defaultOpen>
+                <div className="space-y-3">
+                  {soilLoading ? (
+                    <p className="text-xs text-text-secondary">Loading parcel soil profile…</p>
+                  ) : soilProfile ? (
+                    <div className="rounded-xl border border-border bg-background/60 p-3 text-xs space-y-1.5">
+                      <div className="flex items-center gap-1.5 font-semibold text-text-primary">
+                        <FlaskConical className="h-4 w-4 text-primary" />
+                        <span>{soilProfile.soil.source} ({soilProfile.soil.measurementType || 'estimate'})</span>
+                      </div>
+                      <p className="text-text-secondary">
+                        pH: {soilProfile.soil.topsoil.pH ?? 'N/A'} · OC: {soilProfile.soil.topsoil.organicCarbonGPerKg ?? 'N/A'} g/kg · Clay: {soilProfile.soil.topsoil.clayPercent ?? 'N/A'}% · Depths: {soilProfile.soil.depthsReturned.join(', ') || 'N/A'}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-text-secondary">Add GPS coordinates to retrieve SoilGrids or lab soil profile.</p>
+                  )}
+                  <Link to={ROUTES.WEATHER} onClick={onClose} className="flex items-center gap-3 rounded-xl border border-border bg-background/50 p-4 text-sm text-text-primary hover:border-primary/40">
+                    <CloudSun className="h-5 w-5 text-info" />
+                    Open full Soil & Weather Intelligence view
+                  </Link>
+                </div>
               </AccordionSection>
 
-              {/* Disease Detection Placeholder */}
+              {/* Disease Screening Navigation */}
               <AccordionSection title="Disease Detection">
                 <div className="glass rounded-xl p-6 border border-border bg-background/50 flex flex-col items-center justify-center text-center space-y-3">
                   <div className="p-3 bg-destructive/10 rounded-full">
                     <Bug className="w-6 h-6 text-destructive" />
                   </div>
                   <div>
-                    <p className="text-text-primary font-medium">Vegetation index is not a disease diagnosis</p>
-                    <p className="text-sm text-text-secondary mt-1">Review Sentinel-2 vegetation observations separately; low NDVI alone does not identify pests or crop disease.</p>
+                    <p className="text-text-primary font-medium">Foliar Disease Classification</p>
+                    <p className="text-sm text-text-secondary mt-1">Vegetation indices alone do not identify crop disease. Screen leaf photos with the 38-class EfficientNet-B4 model.</p>
                   </div>
-                </div>
-              </AccordionSection>
-              
-              {/* Yield Prediction Placeholder */}
-              <AccordionSection title="Yield Prediction">
-                <div className="glass rounded-xl p-6 border border-border bg-background/50 flex flex-col items-center justify-center text-center space-y-3">
-                  <div className="p-3 bg-success/10 rounded-full">
-                    <TrendingUp className="w-6 h-6 text-success" />
-                  </div>
-                  <div>
-                    <p className="text-text-primary font-medium">Harvest Forecasting</p>
-                    <p className="text-sm text-text-secondary mt-1">Advanced yield modeling is currently in training phase.</p>
-                  </div>
+                  <Link to={ROUTES.DISEASE} onClick={onClose}>
+                    <Button size="sm" variant="outline" className="gap-2">
+                      <Bug className="w-4 h-4" />
+                      Open Disease Screening
+                    </Button>
+                  </Link>
                 </div>
               </AccordionSection>
               

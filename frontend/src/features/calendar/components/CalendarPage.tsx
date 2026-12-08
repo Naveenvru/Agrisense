@@ -30,28 +30,25 @@ export function CalendarPage() {
 
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
 
-  const loadData = useCallback(async () => {
-      setIsLoading(true);
-      try {
-        const [statsData, today, upcoming, events, timeline] = await Promise.all([
-          CalendarService.getStats(),
-          CalendarService.getTodayTasks(),
-          CalendarService.getUpcomingTasks(),
-          CalendarService.getCalendarEvents(),
-          CalendarService.getCropTimeline()
-        ]);
+  const [error, setError] = useState<string | null>(null);
 
-        setStats(statsData);
-        setTodayTasks(today);
-        setUpcomingTasks(upcoming);
-        setCalendarEvents(events);
-        setTimelineEvents(timeline);
-      } catch (e) {
-        console.error("Failed to load calendar data", e);
-        toast.error('Unable to refresh calendar data.');
-      } finally {
-        setIsLoading(false);
-      }
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const overview = await CalendarService.getOverview();
+      setStats(overview.stats);
+      setTodayTasks(overview.todayTasks);
+      setUpcomingTasks(overview.upcomingTasks);
+      setCalendarEvents(overview.events);
+      setTimelineEvents(overview.timeline);
+    } catch (e) {
+      console.error('Failed to load calendar data', e);
+      setError('Unable to load crop calendar events from the backend.');
+      toast.error('Unable to refresh calendar data.');
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -72,17 +69,29 @@ export function CalendarPage() {
   }, [loadData]);
 
   const handleReschedule = useCallback(async (task: Task, eventDate: string) => {
-    await CalendarService.rescheduleTask(task.id, eventDate);
-    setSelectedTask(null);
-    await loadData();
-    toast.success('Activity rescheduled.');
+    try {
+      await CalendarService.rescheduleTask(task.id, eventDate);
+      setSelectedTask(null);
+      await loadData();
+      toast.success('Activity rescheduled.');
+    } catch (err) {
+      console.error('Failed to reschedule calendar activity', err);
+      toast.error('Unable to reschedule this activity.');
+      throw err;
+    }
   }, [loadData]);
 
   const handleCancel = useCallback(async (task: Task) => {
-    await CalendarService.cancelTask(task.id);
-    setSelectedTask(null);
-    await loadData();
-    toast.success('Activity cancelled.');
+    try {
+      await CalendarService.cancelTask(task.id);
+      setSelectedTask(null);
+      await loadData();
+      toast.success('Activity cancelled.');
+    } catch (err) {
+      console.error('Failed to cancel calendar activity', err);
+      toast.error('Unable to cancel this activity.');
+      throw err;
+    }
   }, [loadData]);
 
   const filterTasks = useCallback((tasks: Task[]) => {
@@ -111,6 +120,11 @@ export function CalendarPage() {
 
   return (
     <PageTransition className="space-y-6 pb-20 md:pb-6">
+      {error && (
+        <div role="alert" className="rounded-xl border border-error/30 bg-error/10 p-4 text-sm text-error">
+          {error}
+        </div>
+      )}
       
       {/* Smart Hero Section */}
       {stats && <CalendarHeader stats={stats} />}

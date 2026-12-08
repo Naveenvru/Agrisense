@@ -11,6 +11,8 @@ export interface MarketPriceRecord {
   maxPrice: number;
   modalPrice: number;
   unit: string;
+  variety?: string;
+  grade?: string;
   source: string;
   sourceUrl?: string;
   provenanceTier?: string;
@@ -36,6 +38,8 @@ export interface MarketQuery {
 
 export interface MarketTrendRecord {
   _id: string;
+  commodity?: string;
+  market?: string;
   district: string;
   state: string;
   variety?: string;
@@ -46,9 +50,15 @@ export interface MarketTrendRecord {
   avgPrice: number;
   previousAvgPrice?: number | null;
   priceChangePct?: number | null;
+  movingAverage7d?: number | null;
+  movingAverage30d?: number | null;
+  volatilityStdDev?: number | null;
+  volatilityCvPct?: number | null;
   unit: string;
-  trend: 'rising' | 'falling' | 'stable';
+  trend: 'rising' | 'falling' | 'stable' | 'insufficient_data';
   observationCount: number;
+  trendAvailable?: boolean;
+  unavailableReason?: string;
   source?: string;
   computedAt?: string;
 }
@@ -64,22 +74,101 @@ export interface MarketArrivalRecord {
   arrivalAvailable: boolean;
   unit: string;
   source: string;
+  sourceUrl?: string;
+  provenanceTier?: string;
   isVerified: boolean;
+  retrievedAt?: string;
 }
+
+export interface MarketPriceStats {
+  commodity: string;
+  market: string;
+  startDate: string;
+  endDate: string;
+  avgPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  recordCount: number;
+}
+
+export interface MarketForecastData {
+  commodity: string;
+  market: string;
+  state?: string;
+  priceUnit: string;
+  currentModalPrice: number;
+  forecastHorizonDays: number;
+  forecastTargetDate: string;
+  projectedPrice: number;
+  priceChangePct: number;
+  trendDirection: 'UPWARD' | 'DOWNWARD' | 'STABLE';
+  modelName: string;
+  modelId: string;
+  predictionSource: string;
+  validationMae?: number | null;
+  validationWape?: number | null;
+  validationR2?: number | null;
+  baselineModelFamily?: string | null;
+  historyObservationCount?: number;
+  validationMetricsNote?: string | null;
+}
+
+export type MarketForecastResult =
+  | { available: true; data: MarketForecastData }
+  | { available: false; reason: string };
 
 export class MarketService {
   static async getPrices(query: MarketQuery): Promise<MarketPriceRecord[]> {
     const { data } = await apiClient.get('/market/prices', { params: query });
-    return data;
+    return Array.isArray(data) ? data : [];
   }
 
-  static async getTrends(query: Pick<MarketQuery, 'commodity' | 'market' | 'district' | 'state' | 'limit'>): Promise<MarketTrendRecord[]> {
+  static async getTrends(
+    query: Pick<MarketQuery, 'commodity' | 'market' | 'district' | 'state' | 'limit'>,
+  ): Promise<MarketTrendRecord[]> {
     const { data } = await apiClient.get('/market/trends', { params: query });
-    return data;
+    return Array.isArray(data) ? data : [];
   }
 
-  static async getArrivals(query: Pick<MarketQuery, 'commodity' | 'market' | 'district' | 'state' | 'limit'>): Promise<MarketArrivalRecord[]> {
+  static async getArrivals(
+    query: Pick<MarketQuery, 'commodity' | 'market' | 'district' | 'state' | 'limit'>,
+  ): Promise<MarketArrivalRecord[]> {
     const { data } = await apiClient.get('/market/arrivals', { params: query });
-    return data;
+    return Array.isArray(data) ? data : [];
+  }
+
+  static async getPriceStats(
+    query: Pick<MarketQuery, 'commodity' | 'market' | 'startDate' | 'endDate'>,
+  ): Promise<MarketPriceStats | null> {
+    const { data } = await apiClient.get('/market/aggregations/price-stats', { params: query });
+    return data || null;
+  }
+
+  static async getForecast(params: {
+    commodity: string;
+    market: string;
+    state?: string;
+    horizonDays?: number;
+  }): Promise<MarketForecastResult> {
+    try {
+      const { data } = await apiClient.get('/market/forecast', { params });
+      if (data && typeof data.projectedPrice === 'number') {
+        return { available: true, data };
+      }
+      return {
+        available: false,
+        reason: 'Forecast endpoint did not return an eligible model prediction.',
+      };
+    } catch (err: unknown) {
+      let reason = 'No validated forecast model is available for this commodity/market selection.';
+      if (typeof err === 'object' && err !== null) {
+        const e = err as { response?: { data?: { message?: unknown; error?: { message?: unknown } } }; message?: unknown };
+        const msg = e.response?.data?.message || e.response?.data?.error?.message || e.message;
+        if (typeof msg === 'string' && msg.trim()) {
+          reason = msg;
+        }
+      }
+      return { available: false, reason };
+    }
   }
 }

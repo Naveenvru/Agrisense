@@ -57,7 +57,7 @@ export function FarmCard({ farm, viewMode, isSelected, onClick }: FarmCardProps)
               <div className="flex items-center gap-2 text-base text-text-primary">
                 <Sprout className="w-5 h-5 text-primary" />
                 <span className="font-medium">{farm.currentCrop}</span>
-                <span className="text-text-secondary">({farm.cropVariety})</span>
+                {farm.cropVariety && <span className="text-text-secondary">({farm.cropVariety})</span>}
               </div>
               {farm.expectedHarvestDate && <HarvestCountdown dateString={farm.expectedHarvestDate} />}
             </>

@@ -1,14 +1,50 @@
 import { useState, useRef, useEffect } from 'react';
-import { Search, MapPin, Sprout, Cloud, TrendingUp, Sparkles, Command } from 'lucide-react';
-import { searchService, SearchResult } from '@/services/mock/search.service';
-import { useModal } from '@/components/providers/ModalProvider';
+import { Search, MapPin, Sprout, Cloud, TrendingUp, Sparkles, Command, Bug } from 'lucide-react';
+import { apiClient } from '@/lib/axios';
+import { ROUTES } from '@/config/routes';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/context/AuthContext';
+
+interface LiveSearchResult {
+  id: string;
+  text: string;
+  category: string;
+  icon: 'MapPin' | 'Sprout' | 'Cloud' | 'TrendingUp' | 'Sparkles' | 'Bug';
+  route: string;
+}
+
+const STATIC_MODULE_INDEX: LiveSearchResult[] = [
+  { id: 'mod-rec', text: 'Crop Recommendation Workbench', category: 'Phase 4 Advisory', icon: 'Sparkles', route: ROUTES.RECOMMENDATIONS },
+  { id: 'mod-soil', text: 'Soil & Weather Intelligence', category: 'Phase 5 Telemetry', icon: 'Cloud', route: ROUTES.WEATHER },
+  { id: 'mod-market', text: 'APMC Market Prices & Trends', category: 'Phase 6 Market', icon: 'TrendingUp', route: ROUTES.MARKET },
+  { id: 'mod-disease', text: 'Disease Image Classification', category: 'Phase 7 Vision', icon: 'Bug', route: ROUTES.DISEASE },
+  { id: 'mod-farm', text: 'My Farms & Land Parcels', category: 'Farm Management', icon: 'MapPin', route: ROUTES.FARM },
+  { id: 'mod-calendar', text: 'Crop Calendar & Tasks', category: 'Crop Scheduling', icon: 'Sprout', route: ROUTES.CALENDAR },
+  { id: 'mod-ai', text: 'AI Decision Center', category: 'Analytics', icon: 'Sparkles', route: ROUTES.AI },
+  { id: 'mod-settings', text: 'Settings & Privacy Preferences', category: 'Account', icon: 'Sparkles', route: ROUTES.SETTINGS },
+];
 
 export function SearchDropdown() {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLDivElement>(null);
-
   const inputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const storageKey = user?.id ? `agrisense_recent_searches_${user.id}` : 'agrisense_recent_searches';
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [results, setResults] = useState<LiveSearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      setRecentSearches(saved ? JSON.parse(saved) : []);
+    } catch {
+      setRecentSearches([]);
+    }
+  }, [storageKey]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -16,7 +52,7 @@ export function SearchDropdown() {
         setIsOpen(false);
       }
     }
-    
+
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key === 'k') {
         event.preventDefault();
@@ -28,64 +64,116 @@ export function SearchDropdown() {
         inputRef.current?.blur();
       }
     }
-    
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const { openModal } = useModal();
-
   useEffect(() => {
-    searchService.getRecentSearches().then(setRecentSearches);
-  }, []);
-
-  useEffect(() => {
-    if (query.length > 0) {
-      setIsSearching(true);
-      const timer = setTimeout(() => {
-        searchService.search(query).then(data => {
-          // If no data matches, fallback to mock data to ensure UI looks good for the assignment
-          setResults(data.length > 0 ? data : []);
-          setIsSearching(false);
-        });
-      }, 300);
-      return () => clearTimeout(timer);
-    } else {
+    if (query.trim().length === 0) {
       setResults([]);
+      setIsSearching(false);
+      return;
     }
+
+    let cancelled = false;
+    setIsSearching(true);
+    const timer = setTimeout(async () => {
+      const q = query.trim().toLowerCase();
+      const matches: LiveSearchResult[] = STATIC_MODULE_INDEX.filter(
+        (m) => m.text.toLowerCase().includes(q) || m.category.toLowerCase().includes(q),
+      );
+
+      try {
+        const [parcelsRes, cropsRes] = await Promise.allSettled([
+          apiClient.get('/land-parcels'),
+          apiClient.get('/farmer-crops'),
+        ]);
+
+        if (parcelsRes.status === 'fulfilled') {
+          const parcels = parcelsRes.value.data?.data || [];
+          for (const p of parcels) {
+            const label = p.parcelName || `Parcel #${p.id}`;
+            if (label.toLowerCase().includes(q) || String(p.district || '').toLowerCase().includes(q)) {
+              matches.push({
+                id: `parcel-${p.id}`,
+                text: `${label}${p.district ? ` (${p.district})` : ''}`,
+                category: 'Land Parcel',
+                icon: 'MapPin',
+                route: `${ROUTES.RECOMMENDATIONS}?parcelId=${encodeURIComponent(String(p.id))}`,
+              });
+            }
+          }
+        }
+
+        if (cropsRes.status === 'fulfilled') {
+          const crops = cropsRes.value.data?.data || [];
+          for (const c of crops) {
+            const name = c.crop?.cropName || c.cropVariety || '';
+            if (name && name.toLowerCase().includes(q)) {
+              matches.push({
+                id: `crop-${c.id}`,
+                text: `${name}${c.parcel?.parcelName ? ` · ${c.parcel.parcelName}` : ''}`,
+                category: 'Active Crop Cycle',
+                icon: 'Sprout',
+                route: ROUTES.FARM,
+              });
+            }
+          }
+        }
+      } catch {
+        // Keep module index matches if network fetch fails
+      }
+
+      if (!cancelled) {
+        setResults(matches.slice(0, 8));
+        setIsSearching(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [query]);
 
-  const handleResultClick = (res: SearchResult | string) => {
-    openModal({
-      type: 'coming_soon',
-      title: 'Navigation',
-      message: `Navigating to ${typeof res === 'string' ? res : res.text} is currently under development.`
-    });
+  const handleSelectResult = (res: LiveSearchResult) => {
+    const updatedRecent = [res.text, ...recentSearches.filter((r) => r !== res.text)].slice(0, 5);
+    setRecentSearches(updatedRecent);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(updatedRecent));
+    } catch {
+      // Ignore storage quota issues
+    }
     setIsOpen(false);
+    navigate(res.route);
   };
 
-  const getIcon = (type: string) => {
+  const getIcon = (type: LiveSearchResult['icon']) => {
     switch (type) {
-      case 'MapPin': return MapPin;
-      case 'Sprout': return Sprout;
-      case 'Cloud': return Cloud;
-      case 'TrendingUp': return TrendingUp;
-      case 'Sparkles': return Sparkles;
-      default: return Search;
+      case 'MapPin':
+        return MapPin;
+      case 'Sprout':
+        return Sprout;
+      case 'Cloud':
+        return Cloud;
+      case 'TrendingUp':
+        return TrendingUp;
+      case 'Bug':
+        return Bug;
+      case 'Sparkles':
+        return Sparkles;
+      default:
+        return Search;
     }
   };
 
   return (
     <div className="relative w-full max-w-md" ref={searchRef}>
-      
-      {/* Input */}
       <div className="relative group">
         <Search className="absolute left-3 top-2.5 h-4 w-4 text-text-secondary group-focus-within:text-primary transition-colors z-10" />
         <input
@@ -97,7 +185,7 @@ export function SearchDropdown() {
             setIsOpen(true);
           }}
           onFocus={() => setIsOpen(true)}
-          placeholder="Search farms, crops, weather, or ask AI..."
+          placeholder="Search parcels, crops, weather, market, or tools..."
           className="w-full bg-background border border-border rounded-xl pl-10 pr-12 py-2 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50 transition-all relative z-10"
         />
         <div className="absolute right-3 top-2.5 flex items-center gap-1 z-10">
@@ -107,77 +195,79 @@ export function SearchDropdown() {
         </div>
       </div>
 
-      {/* Autocomplete Dropdown */}
       {isOpen && (
         <>
-          <div className="fixed inset-0 z-40 bg-background/20 backdrop-blur-sm sm:hidden" onClick={() => setIsOpen(false)}></div>
+          <div className="fixed inset-0 z-40 bg-background/20 backdrop-blur-sm sm:hidden" onClick={() => setIsOpen(false)} />
           <div className="absolute top-full left-0 right-0 mt-2 bg-background/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-200 overflow-hidden">
-            
-            {query.length === 0 ? (
-              <div className="p-4 space-y-4">
+            {query.trim().length === 0 ? (
+              <div className="p-4 space-y-3">
+                {recentSearches.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary mb-2 px-2">Recent Searches</h4>
+                    <div className="flex flex-wrap gap-2">
+                      {recentSearches.map((rs, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setQuery(rs)}
+                          className="px-3 py-1 bg-surface rounded-full text-xs font-medium text-text-secondary border border-border/50 hover:border-primary/50"
+                        >
+                          {rs}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary mb-2 px-2">Recent Searches</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {recentSearches.map((rs, i) => (
-                      <span 
-                        key={i} 
-                        onClick={() => handleResultClick(rs)}
-                        className="px-3 py-1 bg-surface rounded-full text-xs font-medium text-text-secondary border border-border/50 hover:border-primary/50 cursor-pointer"
-                      >
-                        {rs}
-                      </span>
-                    ))}
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary mb-2 px-2">Quick Navigation</h4>
+                  <div className="space-y-1">
+                    {STATIC_MODULE_INDEX.slice(0, 4).map((item) => {
+                      const Icon = getIcon(item.icon);
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectResult(item)}
+                          className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-surface/60 transition-colors text-left"
+                        >
+                          <Icon className="w-4 h-4 text-primary shrink-0" />
+                          <span className="text-xs font-medium text-text-primary">{item.text}</span>
+                          <span className="ml-auto text-[10px] text-text-secondary">{item.category}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="py-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-text-secondary mb-1 px-4 pt-2">Results</h4>
-                <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
-                  {isSearching ? (
-                    <div className="p-4 text-center text-sm text-text-secondary">Searching...</div>
-                  ) : results.length === 0 ? (
-                    <div className="p-4 text-center text-sm text-text-secondary">No results found for "{query}"</div>
-                  ) : (
-                    Object.entries(
-                      results.reduce((acc, result) => {
-                        if (!acc[result.type]) acc[result.type] = [];
-                        acc[result.type].push(result);
-                        return acc;
-                      }, {} as Record<string, typeof results>)
-                    ).map(([groupType, groupResults]) => (
-                      <div key={groupType} className="mb-2">
-                        <div className="px-4 py-1.5 bg-surface/50 text-[10px] font-bold uppercase tracking-wider text-text-secondary border-y border-border/50">
-                          {groupType}
+              <div className="p-2 max-h-80 overflow-y-auto">
+                {isSearching ? (
+                  <p className="p-4 text-xs text-text-secondary text-center">Searching registered parcels and modules…</p>
+                ) : results.length > 0 ? (
+                  results.map((res) => {
+                    const Icon = getIcon(res.icon);
+                    return (
+                      <button
+                        key={res.id}
+                        type="button"
+                        onClick={() => handleSelectResult(res)}
+                        className="w-full flex items-center justify-between gap-3 p-3 rounded-xl hover:bg-surface/70 transition-colors text-left"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-text-primary truncate">{res.text}</p>
+                            <p className="text-xs text-text-secondary">{res.category}</p>
+                          </div>
                         </div>
-                        {groupResults.map((result, idx) => {
-                          const Icon = getIcon(result.iconType);
-                          return (
-                            <button key={idx} onClick={() => handleResultClick(result)} className="w-full flex items-center gap-3 px-4 py-3 hover:bg-surface/80 transition-colors text-left group">
-                              <div className={`p-2 rounded-lg ${result.highlight ? 'bg-primary/20 text-primary' : 'bg-surface text-text-secondary group-hover:text-primary group-hover:bg-primary/10'} transition-colors`}>
-                                <Icon className="w-4 h-4" />
-                              </div>
-                              <div className="flex-1">
-                                <h5 className={`text-sm font-bold ${result.highlight ? 'text-primary' : 'text-text-primary'}`}>{result.text}</h5>
-                                <p className="text-xs text-text-secondary font-medium">{result.desc}</p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))
-                  )}
-                </div>
-                
-                <div className="p-3 border-t border-white/5 bg-primary/5">
-                  <button onClick={() => {
-                    setIsOpen(false);
-                    window.dispatchEvent(new CustomEvent('open-ai-chat'));
-                  }} className="w-full flex items-center gap-2 justify-center py-1.5 text-xs font-bold text-primary hover:text-primary/80 transition-colors">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Ask AI about "{query}"
-                  </button>
-                </div>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <p className="p-4 text-xs text-text-secondary text-center">No matching parcels, crops, or modules found.</p>
+                )}
               </div>
             )}
           </div>

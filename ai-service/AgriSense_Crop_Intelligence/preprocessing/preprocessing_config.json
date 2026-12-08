@@ -1,0 +1,130 @@
+{
+  "random_seed": 42,
+  "temporal_cutoff_year": 2011,
+  "group_cv_key": "district_key",
+  "excluded_drive_file": "dataset4_irrigation_prediction.csv (1SdDhK_WSMzlCXihaWeF5SuNdanT2mnwv) - no crop/geography/date",
+  "anti_leakage_dropped_cols": [
+    "dominant_share",
+    "dominant_yield",
+    "top3_crops",
+    "crops_share_ge_10pct",
+    "n_crops",
+    "total_area_ha"
+  ],
+  "crop_metadata": {
+    "rice": {
+      "season": "Kharif",
+      "duration_days": 125,
+      "water_need_mm": 1200,
+      "water_class": "High"
+    },
+    "maize": {
+      "season": "Kharif",
+      "duration_days": 105,
+      "water_need_mm": 550,
+      "water_class": "Medium"
+    },
+    "ragi": {
+      "season": "Kharif",
+      "duration_days": 110,
+      "water_need_mm": 400,
+      "water_class": "Low"
+    },
+    "jowar": {
+      "season": "Rabi",
+      "duration_days": 115,
+      "water_need_mm": 450,
+      "water_class": "Low"
+    },
+    "bajra": {
+      "season": "Kharif",
+      "duration_days": 90,
+      "water_need_mm": 350,
+      "water_class": "Low"
+    },
+    "wheat": {
+      "season": "Rabi",
+      "duration_days": 120,
+      "water_need_mm": 480,
+      "water_class": "Medium"
+    },
+    "gram": {
+      "season": "Rabi",
+      "duration_days": 100,
+      "water_need_mm": 320,
+      "water_class": "Low"
+    },
+    "arhar/tur": {
+      "season": "Kharif",
+      "duration_days": 160,
+      "water_need_mm": 600,
+      "water_class": "Medium"
+    },
+    "moong(green gram)": {
+      "season": "Kharif",
+      "duration_days": 70,
+      "water_need_mm": 320,
+      "water_class": "Low"
+    },
+    "urad": {
+      "season": "Kharif",
+      "duration_days": 80,
+      "water_need_mm": 350,
+      "water_class": "Low"
+    },
+    "groundnut": {
+      "season": "Kharif",
+      "duration_days": 110,
+      "water_need_mm": 520,
+      "water_class": "Medium"
+    },
+    "soyabean": {
+      "season": "Kharif",
+      "duration_days": 100,
+      "water_need_mm": 500,
+      "water_class": "Medium"
+    },
+    "sunflower": {
+      "season": "Rabi",
+      "duration_days": 95,
+      "water_need_mm": 450,
+      "water_class": "Medium"
+    },
+    "cotton(lint)": {
+      "season": "Kharif",
+      "duration_days": 165,
+      "water_need_mm": 750,
+      "water_class": "Medium"
+    },
+    "sugarcane": {
+      "season": "Whole Year",
+      "duration_days": 330,
+      "water_need_mm": 1800,
+      "water_class": "High"
+    },
+    "onion": {
+      "season": "Rabi",
+      "duration_days": 120,
+      "water_need_mm": 600,
+      "water_class": "Medium"
+    },
+    "potato": {
+      "season": "Rabi",
+      "duration_days": 100,
+      "water_need_mm": 550,
+      "water_class": "Medium"
+    },
+    "rapeseed &mustard": {
+      "season": "Rabi",
+      "duration_days": 110,
+      "water_need_mm": 380,
+      "water_class": "Low"
+    },
+    "sesamum": {
+      "season": "Kharif",
+      "duration_days": 85,
+      "water_need_mm": 350,
+      "water_class": "Low"
+    }
+  }
+}

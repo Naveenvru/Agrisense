@@ -45,7 +45,7 @@ export class MarketController {
     private readonly marketService: MarketService,
     private readonly aiMlClient: AiMlServiceClient,
     private readonly geoBoundary: GeoBoundaryService,
-  ) {}
+  ) { }
 
   // -------------------------------------------------------------------------
   // GET /market/health
@@ -117,7 +117,24 @@ export class MarketController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Matching stored market prices, including source, retrieval, freshness and verification metadata. Empty array when no exact records match.',
+    description: 'Market prices returned.',
+    schema: {
+      example: [
+        {
+          commodity: 'Rice',
+          market: 'Bengaluru APMC',
+          district: 'Bengaluru Urban',
+          state: 'Karnataka',
+          date: '2026-06-26T00:00:00.000Z',
+          minPrice: 2200,
+          maxPrice: 2600,
+          modalPrice: 2400,
+          unit: 'Quintal',
+          source: 'agmarknet',
+          qualityScore: 100,
+        },
+      ],
+    },
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   async getPrices(@Query() query: QueryMarketDto, @Req() req: any) {
@@ -184,7 +201,7 @@ export class MarketController {
     if (![1, 7, 14, 30].includes(requestedHorizon)) {
       throw new BadRequestException('Forecast horizon must be one of 1, 7, 14, or 30 calendar days.');
     }
-    const history = await this.marketService.getForecastPriceHistory({
+    const history = await this.marketService.getForecastPriceHistoryForUser(req.user.id, {
       commodity,
       market,
       state: resolvedState,
@@ -207,9 +224,6 @@ export class MarketController {
       history: history.map((record) => ({
         date: new Date(record.date).toISOString().slice(0, 10),
         modalPrice: record.modalPrice,
-        source: record.source,
-        isVerified: record.isVerified === true,
-        provenanceTier: 'official',
       })),
     });
   }
@@ -228,7 +242,18 @@ export class MarketController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Matching provider-supplied arrival quantities. Empty array when no genuine arrival records match.',
+    description: 'Arrival data returned.',
+    schema: {
+      example: [
+        {
+          commodity: 'Onion',
+          market: 'Nashik APMC',
+          date: '2026-06-26T00:00:00.000Z',
+          arrivalQty: 6200,
+          unit: 'Quintal',
+        },
+      ],
+    },
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   async getArrivals(@Query() query: QueryMarketDto) {
@@ -238,8 +263,6 @@ export class MarketController {
       query.startDate ? new Date(query.startDate) : undefined,
       query.endDate ? new Date(query.endDate) : undefined,
       query.limit,
-      query.district,
-      query.state,
     );
   }
 
@@ -261,8 +284,6 @@ export class MarketController {
       query.market,
       query.period,
       query.limit,
-      query.district,
-      query.state,
     );
   }
 
@@ -276,11 +297,23 @@ export class MarketController {
     summary: 'Get price statistics (avg / min / max) via MongoDB aggregation',
     description:
       'Runs a MongoDB $group aggregation pipeline to compute average, minimum, and maximum ' +
-      'prices for one verified official series. Returns null when there is no unique matching unit, grade, variety, or location series.',
+      'prices for a commodity+market over a date range. No forecasting.',
   })
   @ApiResponse({
     status: 200,
-    description: 'Price statistics computed from matching stored market observations, or null when none match.',
+    description: 'Price statistics returned.',
+    schema: {
+      example: {
+        commodity: 'Rice',
+        market: 'Bengaluru APMC',
+        startDate: '2026-06-01T00:00:00.000Z',
+        endDate: '2026-06-26T00:00:00.000Z',
+        avgPrice: 2410.5,
+        minPrice: 2200,
+        maxPrice: 2600,
+        recordCount: 12,
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   async getPriceStats(@Query() query: PriceStatsDto) {
@@ -309,7 +342,12 @@ export class MarketController {
   })
   @ApiResponse({
     status: 200,
-    description: 'Arrival totals grouped by date and original unit. Empty array when no genuine arrivals match.',
+    description: 'Arrival totals returned.',
+    schema: {
+      example: [
+        { commodity: 'Onion', market: 'Nashik APMC', date: '2026-06-26T00:00:00.000Z', totalArrival: 6200, unit: 'Quintal' },
+      ],
+    },
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   async getArrivalTotals(@Query() query: PriceStatsDto) {

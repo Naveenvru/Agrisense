@@ -4,11 +4,31 @@ import { apiClient } from '@/lib/axios';
 import { Search, Loader2, ChevronDown } from 'lucide-react';
 import { PageTransition } from '@/components/common/PageTransition';
 
+interface MarketObservationSnippet {
+  date: string;
+  commodity?: string;
+  market?: string;
+  modalPrice?: number;
+  unit?: string;
+  source?: string;
+}
+
+interface ComparisonGroup {
+  location: string;
+  recordCount: number;
+  markets: string[];
+  firstObserved: MarketObservationSnippet | null;
+  lastObserved: MarketObservationSnippet | null;
+  observedChangePercent: number | null;
+  observedMinimum: number | null;
+  observedMaximum: number | null;
+}
+
 interface DecisionResult {
   traceId: string; status: string; intent?: string; commodity?: string; answer: string;
   dateRange?: { startDate: string; endDate: string };
-  comparisons?: Array<{ location: string; recordCount: number; markets: string[]; firstObserved: any; lastObserved: any; observedChangePercent: number | null; observedMinimum: number | null; observedMaximum: number | null }>;
-  evidence?: Array<{ location: string; records: any[] }>;
+  comparisons?: ComparisonGroup[];
+  evidence?: Array<{ location: string; records: MarketObservationSnippet[] }>;
   stages: Array<{ name: string; status: string; timestamp: string; inputs?: unknown; outputs?: unknown; dataSources?: string[]; ruleVersions?: string[] }>;
   limitations: string[];
 }
@@ -22,7 +42,10 @@ export function AiPage() {
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setLoading(true); setError(''); setResult(null);
     try { const { data } = await apiClient.post('/decision-center/query', { query }); setResult(data); }
-    catch (err: any) { setError(err.response?.data?.message || 'The analysis could not be completed.'); }
+    catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } }; message?: string };
+      setError(e?.response?.data?.message || e?.message || 'The analysis could not be completed.');
+    }
     finally { setLoading(false); }
   };
 

@@ -266,15 +266,28 @@ export class FarmService {
   }
 
   static async getParcels(farmId?: string): Promise<LandParcel[]> {
-    const parcels = await this.loadParcels();
-    const mapped = parcels.map((p: any) => ({
-      id: String(p.id), farmId: String(p.id), name: p.parcelName || `Parcel ${p.id}`,
-      area: farmArea(p.calculatedAreaAcres ?? p.areaAcres),
-      soilType: p.soilType || 'Unknown', irrigationType: p.irrigationType || 'Unknown',
-      currentCrop: p.additionalMetadata?.crop || undefined,
-      gpsCoordinates: hasCoordinates(p.latitude, p.longitude) ? { latitude: Number(p.latitude), longitude: Number(p.longitude) } : undefined,
-      healthStatus: 'Unknown',
-    } as LandParcel));
+    const [parcels, crops] = await Promise.all([
+      this.loadParcels(),
+      this.loadCrops().catch(() => []),
+    ]);
+    const mapped = parcels.map((p: any) => {
+      const current = crops.find(
+        (item: any) => String(item.parcelId) === String(p.id) && item.status === 'active',
+      );
+      return {
+        id: String(p.id),
+        farmId: String(p.id),
+        name: p.parcelName || `Parcel ${p.id}`,
+        area: farmArea(p.calculatedAreaAcres ?? p.areaAcres),
+        soilType: p.soilType || 'Unknown',
+        irrigationType: p.irrigationType || 'Unknown',
+        currentCrop: cropName(current) || p.additionalMetadata?.crop || undefined,
+        gpsCoordinates: hasCoordinates(p.latitude, p.longitude)
+          ? { latitude: Number(p.latitude), longitude: Number(p.longitude) }
+          : undefined,
+        healthStatus: 'Unknown',
+      } as LandParcel;
+    });
     return farmId ? mapped.filter((parcel: LandParcel) => parcel.farmId === farmId) : mapped;
   }
 

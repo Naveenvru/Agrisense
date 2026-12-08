@@ -1,7 +1,7 @@
 import axios from 'axios';
 
-// The base URL can be defined in .env as VITE_API_URL, defaulting to localhost:3000
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+// The base URL can be defined in .env as VITE_API_URL, defaulting to localhost:5000 for local development.
+export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 export const apiClient = axios.create({
   baseURL: API_URL,

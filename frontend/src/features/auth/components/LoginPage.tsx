@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/context/AuthContext';
-import { apiClient } from '@/lib/axios';
+import { apiClient, API_URL } from '@/lib/axios';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -58,8 +58,7 @@ export function LoginPage() {
   };
 
   const handleGoogleLogin = () => {
-    const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    window.location.href = `${apiBase}/auth/google`;
+    window.location.href = `${API_URL}/auth/google`;
   };
 
   return (

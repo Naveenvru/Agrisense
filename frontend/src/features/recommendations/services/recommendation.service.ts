@@ -18,11 +18,27 @@ export interface FarmerParcelSummary {
   longitude?: number | null;
 }
 
+interface RawOwnedParcel {
+  id: string | number;
+  parcelName?: string | null;
+  district?: string | null;
+  state?: string | null;
+  soilType?: string | null;
+  irrigationType?: string | null;
+  areaAcres?: number | string | null;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  additionalMetadata?: {
+    district?: string | null;
+    state?: string | null;
+  } | null;
+}
+
 class RecommendationService {
   async listOwnedParcels(): Promise<FarmerParcelSummary[]> {
     const res = await apiClient.get('/land-parcels');
-    const raw = res.data?.data ?? [];
-    return (Array.isArray(raw) ? raw : []).map((p: any) => ({
+    const raw: unknown = res.data?.data ?? [];
+    return (Array.isArray(raw) ? (raw as RawOwnedParcel[]) : []).map((p) => ({
       id: String(p.id),
       parcelName: p.parcelName || `Parcel #${p.id}`,
       district: p.district ?? p.additionalMetadata?.district ?? null,
@@ -48,7 +64,7 @@ class RecommendationService {
   }
 
   async getRun(runId: string): Promise<RecommendationRunResponse> {
-    const res = await apiClient.get(`/crop-recommendations/${runId}`);
+    const res = await apiClient.get(`/crop-recommendations/${encodeURIComponent(runId)}`);
     return res.data.data;
   }
 
@@ -59,7 +75,7 @@ class RecommendationService {
     decisionReason?: string;
     farmerNotes?: string;
   }): Promise<void> {
-    await apiClient.post(`/crop-recommendations/${params.runId}/feedback`, {
+    await apiClient.post(`/crop-recommendations/${encodeURIComponent(params.runId)}/feedback`, {
       cropId: params.cropId,
       decisionStatus: params.decisionStatus,
       decisionReason: params.decisionReason,

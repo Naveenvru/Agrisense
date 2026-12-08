@@ -10,7 +10,8 @@ export function QuickDiseaseScanSection() {
   const [isDragging, setIsDragging] = useState(false);
 
   const handleFile = (file: File) => {
-    if (!file.type.startsWith('image/')) return;
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(file.type) || file.size > 10 * 1024 * 1024) return;
     const reader = new FileReader();
     reader.onload = () => {
       navigate(ROUTES.DISEASE, { state: { preloadedImage: reader.result } });

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, Link } from 'react-router-dom';
+import { ROUTES } from '@/config/routes';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -81,14 +82,30 @@ export function DiseasePage() {
 
   useEffect(() => {
     if (location.state?.preloadedImage && !selectedImage) {
-      setSelectedImage(location.state.preloadedImage);
+      void compressImage(String(location.state.preloadedImage)).then((compressed) => {
+        setSelectedImage(compressed);
+      });
     }
-  }, [location.state]);
+  }, [location.state, selectedImage]);
 
   // Camera state
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    if (isCameraActive && videoRef.current && mediaStreamRef.current) {
+      videoRef.current.srcObject = mediaStreamRef.current;
+    }
+  }, [isCameraActive]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
 
   // File Upload Handler
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -97,7 +114,7 @@ export function DiseasePage() {
 
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!allowedTypes.includes(file.type) || file.size > 10 * 1024 * 1024) {
-      toast.error('Please select a valid image file (JPEG, PNG, WebP).');
+      toast.error('Please select a supported JPEG, PNG, or WebP image under 10 MB.');
       return;
     }
 
@@ -120,11 +137,9 @@ export function DiseasePage() {
       });
       mediaStreamRef.current = stream;
       setIsCameraActive(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-    } catch (err: any) {
-      toast.error('Unable to access camera. Please check camera permissions.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to access camera. Please check camera permissions.';
+      toast.error(msg);
       console.error('Camera access error:', err);
     }
   };
@@ -200,8 +215,9 @@ export function DiseasePage() {
       };
 
       setScanHistory((prev) => [historyItem, ...prev.slice(0, 5)]);
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || 'Failed to scan image. Please try again.';
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } }; message?: string };
+      const msg = e?.response?.data?.message || e?.message || 'Failed to scan image. Please try again.';
       toast.error(msg);
       console.error('Disease scan error:', err);
     } finally {
@@ -218,7 +234,7 @@ export function DiseasePage() {
         title="AI Disease Image Classification"
         description="The EfficientNet-B4 model screens for supported PlantVillage crop conditions. Uploaded images are sent to the AgriSense AI service only after you enable AI assistance; results are not a confirmed field diagnosis."
       />
-      {!aiEnabled && <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm text-text-primary">AI assistance is off. Enable it in <a className="font-semibold text-primary underline" href="/settings">Settings → AI Preferences</a> before starting a scan.</div>}
+      {!aiEnabled && <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm text-text-primary">AI assistance is off. Enable it in <Link className="font-semibold text-primary underline" to={ROUTES.SETTINGS}>Settings → AI Preferences</Link> before starting a scan.</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Image Input & Scanning Controls */}
@@ -455,7 +471,7 @@ export function DiseasePage() {
                       <CardDescription className="text-xs flex items-center gap-2 mt-0.5">
                         <span>Model <strong className="text-primary">{inference.architecture || inference.model_version.split(/[\\/]/).pop() || 'EfficientNetB4'}</strong></span>
                         <span>•</span>
-                        <span>{new Date().toLocaleTimeString()}</span>
+                        <span>Scanned at {new Date().toLocaleTimeString()} (local browser time)</span>
                       </CardDescription>
                     </div>
                   </div>

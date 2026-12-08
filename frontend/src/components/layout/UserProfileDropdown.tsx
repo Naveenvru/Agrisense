@@ -1,11 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
-import { User as UserIcon, Settings, Bell, HelpCircle, Moon, LogOut, ChevronDown, MapPin, Phone, Mail, FileText, Info } from 'lucide-react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { User as UserIcon, Settings, Bell, HelpCircle, LogOut, ChevronDown, MapPin, Phone, Mail, FileText } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
-import { useModal } from '@/components/providers/ModalProvider';
 import { apiClient } from '@/lib/axios';
 import { useTranslation } from 'react-i18next';
+import { formatAreaFromAcres } from '@/features/settings/services/account-preferences';
 
 export function UserProfileDropdown() {
   const { t } = useTranslation();
@@ -13,7 +13,6 @@ export function UserProfileDropdown() {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const { openModal } = useModal();
 
   const [profileStats, setProfileStats] = useState({
     phone: '',
@@ -23,7 +22,7 @@ export function UserProfileDropdown() {
     farmerId: ''
   });
 
-  const fetchProfileStats = async () => {
+  const fetchProfileStats = useCallback(async () => {
     try {
       const [profileRes, parcelsRes] = await Promise.allSettled([
         apiClient.get('/farmer-profile/me'),
@@ -67,33 +66,24 @@ export function UserProfileDropdown() {
     } catch (error) {
       console.error('Error fetching dropdown stats', error);
     }
-  };
-
-  useEffect(() => {
-    if (user) {
-      fetchProfileStats();
-    }
   }, [user]);
 
   useEffect(() => {
-    const handleUpdate = () => fetchProfileStats();
+    if (user) {
+      void fetchProfileStats();
+    }
+  }, [user, fetchProfileStats]);
+
+  useEffect(() => {
+    const handleUpdate = () => void fetchProfileStats();
     window.addEventListener('profile-updated', handleUpdate);
     return () => window.removeEventListener('profile-updated', handleUpdate);
-  }, []);
+  }, [fetchProfileStats]);
 
   const userName = user?.name || (user?.email ? user.email.split('@')[0] : t('Farmer'));
   const userInitials = userName.substring(0, 2).toUpperCase();
-  const userEmail = user?.email || "";
+  const userEmail = user?.email || '';
   const displayFarmerId = profileStats.farmerId || (user?.id ? `AGRI-${String(user.id).padStart(4, '0')}` : 'AGRI-0001');
-
-  const handleComingSoon = (feature: string) => {
-    setIsOpen(false);
-    openModal({
-      type: 'coming_soon',
-      title: 'Coming Soon',
-      message: `${feature} is currently in development and will be available in the next release.`
-    });
-  };
 
   const handleNav = (route: string) => {
     setIsOpen(false);
@@ -139,7 +129,7 @@ export function UserProfileDropdown() {
               </div>
               <div>
                 <h3 className="font-bold text-text-primary text-lg leading-tight">{userName}</h3>
-            <p className="text-xs font-medium text-success mb-1">{t('PRO Subscriber')}</p>
+                <p className="text-xs font-medium text-success mb-1 capitalize">{user?.role || t('Farmer')} Account</p>
                 <p className="text-[10px] text-text-secondary font-mono tracking-wider">ID: {displayFarmerId}</p>
               </div>
             </div>
@@ -168,7 +158,7 @@ export function UserProfileDropdown() {
             </div>
             <div className="p-3 text-center">
               <p className="text-xs text-text-secondary font-medium mb-0.5">{t('Total Area')}</p>
-              <p className="text-lg font-bold text-primary">{profileStats.totalArea} Ac</p>
+              <p className="text-lg font-bold text-primary">{formatAreaFromAcres(profileStats.totalArea)}</p>
             </div>
           </div>
 
@@ -187,19 +177,8 @@ export function UserProfileDropdown() {
               <HelpCircle className="w-4 h-4 text-info" /> {t('Help & Support')}
             </button>
             <div className="h-px bg-border my-1 mx-2"></div>
-            <button onClick={() => handleComingSoon('Privacy Policy')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors text-left">
-              <FileText className="w-4 h-4" /> {t('Privacy')}
-            </button>
-            <button onClick={() => handleComingSoon('About AgriSense')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors text-left">
-              <Info className="w-4 h-4" /> {t('About')}
-            </button>
-            <button onClick={() => handleComingSoon('Dark Mode Toggle')} className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors text-left">
-              <div className="flex items-center gap-3">
-                <Moon className="w-4 h-4" /> {t('Dark Mode')}
-              </div>
-              <div className="w-7 h-4 bg-primary/20 rounded-full relative flex items-center">
-                <div className="w-3 h-3 bg-primary rounded-full absolute right-0.5 shadow-sm"></div>
-              </div>
+            <button onClick={() => handleNav(ROUTES.SETTINGS)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors text-left">
+              <FileText className="w-4 h-4" /> {t('Privacy & Data')}
             </button>
           </div>
 

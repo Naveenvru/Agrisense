@@ -63,6 +63,17 @@ function formatFreshnessBadge(meta: EvidenceQualityMeta) {
   return 'bg-sky-500/15 text-sky-400 border-sky-500/30';
 }
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeResp = err as { response?: { data?: { message?: unknown } }; message?: unknown };
+    const apiMsg = maybeResp.response?.data?.message;
+    if (typeof apiMsg === 'string' && apiMsg.trim()) return apiMsg;
+    if (Array.isArray(apiMsg) && apiMsg.length > 0) return apiMsg.map(String).join(', ');
+    if (typeof maybeResp.message === 'string' && maybeResp.message.trim()) return maybeResp.message;
+  }
+  return fallback;
+}
+
 function ScoreBar({ label, score }: { label: string; score: number | null }) {
   return (
     <div className="space-y-1">
@@ -105,12 +116,17 @@ export function CropRecommendationPage() {
   const [showSoilCard, setShowSoilCard] = useState(false);
   const [shcPh, setShcPh] = useState('');
   const [shcCarbon, setShcCarbon] = useState('');
+  const [shcSoilType, setShcSoilType] = useState('');
+  const [shcN, setShcN] = useState('');
+  const [shcP, setShcP] = useState('');
+  const [shcK, setShcK] = useState('');
   const [shcLabName, setShcLabName] = useState('');
   const [shcSampledAt, setShcSampledAt] = useState('');
 
   const [loadingParcels, setLoadingParcels] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [historyWarning, setHistoryWarning] = useState<string | null>(null);
   const [run, setRun] = useState<RecommendationRunResponse | null>(null);
   const [history, setHistory] = useState<RecommendationHistorySummary[]>([]);
   const [showIneligible, setShowIneligible] = useState(false);
@@ -122,18 +138,27 @@ export function CropRecommendationPage() {
     (async () => {
       setLoadingParcels(true);
       try {
-        const [owned, pastRuns] = await Promise.all([
+        const [parcelsRes, historyRes] = await Promise.allSettled([
           recommendationService.listOwnedParcels(),
-          recommendationService.getHistory(undefined, 8).catch(() => []),
+          recommendationService.getHistory(undefined, 8),
         ]);
         if (!active) return;
-        setParcels(owned);
-        setHistory(pastRuns);
-        if (owned.length > 0) {
-          setSelectedParcelId((prev) => prev || owned[0].id);
+        if (parcelsRes.status === 'rejected') {
+          throw parcelsRes.reason;
         }
-      } catch (err: any) {
-        if (active) setError(err?.response?.data?.message || err?.message || 'Failed to load farm parcels.');
+        setParcels(parcelsRes.value);
+        if (historyRes.status === 'fulfilled') {
+          setHistory(historyRes.value);
+          setHistoryWarning(null);
+        } else {
+          setHistory([]);
+          setHistoryWarning('Past recommendation snapshots could not be loaded right now.');
+        }
+        if (parcelsRes.value.length > 0) {
+          setSelectedParcelId((prev) => prev || parcelsRes.value[0].id);
+        }
+      } catch (err: unknown) {
+        if (active) setError(extractErrorMessage(err, 'Failed to load farm parcels.'));
       } finally {
         if (active) setLoadingParcels(false);
       }
@@ -156,15 +181,27 @@ export function CropRecommendationPage() {
     setError(null);
     setAnalyzing(true);
     try {
-      const soilHealthCard =
-        showSoilCard && (shcPh.trim() || shcCarbon.trim() || shcLabName.trim())
-          ? {
-              pH: shcPh.trim() ? Number(shcPh) : undefined,
-              organicCarbonPct: shcCarbon.trim() ? Number(shcCarbon) : undefined,
-              labName: shcLabName.trim() || undefined,
-              sampledAt: shcSampledAt.trim() || undefined,
-            }
-          : undefined;
+      const hasSoilCardInputs =
+        showSoilCard &&
+        (shcPh.trim() ||
+          shcCarbon.trim() ||
+          shcSoilType.trim() ||
+          shcN.trim() ||
+          shcP.trim() ||
+          shcK.trim() ||
+          shcLabName.trim());
+      const soilHealthCard = hasSoilCardInputs
+        ? {
+            pH: shcPh.trim() ? Number(shcPh) : undefined,
+            organicCarbonPct: shcCarbon.trim() ? Number(shcCarbon) : undefined,
+            soilType: shcSoilType.trim() || undefined,
+            nitrogenKgHa: shcN.trim() ? Number(shcN) : undefined,
+            phosphorusKgHa: shcP.trim() ? Number(shcP) : undefined,
+            potassiumKgHa: shcK.trim() ? Number(shcK) : undefined,
+            labName: shcLabName.trim() || undefined,
+            sampledAt: shcSampledAt.trim() || undefined,
+          }
+        : undefined;
 
       const result = await recommendationService.analyzeParcel({
         parcelId: selectedParcelId,
@@ -179,12 +216,15 @@ export function CropRecommendationPage() {
       setRun(result);
       setFeedbackMap({});
       setSearchParams({ parcelId: selectedParcelId });
-      const refreshedHistory = await recommendationService.getHistory(undefined, 8).catch(() => history);
-      setHistory(refreshedHistory);
-    } catch (err: any) {
-      setError(
-        err?.response?.data?.message || err?.message || 'Unable to run agronomic recommendation analysis.',
-      );
+      try {
+        const refreshedHistory = await recommendationService.getHistory(undefined, 8);
+        setHistory(refreshedHistory);
+        setHistoryWarning(null);
+      } catch {
+        setHistoryWarning('Current analysis succeeded, but saved snapshot list could not be refreshed.');
+      }
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Unable to run agronomic recommendation analysis.'));
     } finally {
       setAnalyzing(false);
     }
@@ -196,9 +236,10 @@ export function CropRecommendationPage() {
     try {
       const loaded = await recommendationService.getRun(runId);
       setRun(loaded);
+      setFeedbackMap({});
       setSelectedParcelId(loaded.parcelId);
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Unable to load historical recommendation snapshot.');
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Unable to load historical recommendation snapshot.'));
     } finally {
       setAnalyzing(false);
     }
@@ -217,8 +258,8 @@ export function CropRecommendationPage() {
         decisionStatus: status,
       });
       setFeedbackMap((prev) => ({ ...prev, [candidate.cropId]: status }));
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Could not record farmer feedback.');
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Could not record farmer feedback.'));
     } finally {
       setSubmittingFeedbackId(null);
     }
@@ -375,8 +416,9 @@ export function CropRecommendationPage() {
         {showSoilCard && (
           <div className="rounded-xl bg-surface/60 border border-border p-4 grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="space-y-1">
-              <label className="text-xs text-text-secondary">Lab pH (0 - 14)</label>
+              <label htmlFor="shc-ph" className="text-xs text-text-secondary">Lab pH (0 - 14)</label>
               <input
+                id="shc-ph"
                 type="number"
                 step="0.1"
                 min="0"
@@ -388,8 +430,9 @@ export function CropRecommendationPage() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-text-secondary">Organic Carbon (%)</label>
+              <label htmlFor="shc-oc" className="text-xs text-text-secondary">Organic Carbon (%)</label>
               <input
+                id="shc-oc"
                 type="number"
                 step="0.01"
                 min="0"
@@ -401,8 +444,20 @@ export function CropRecommendationPage() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-text-secondary">Laboratory / KVK Name</label>
+              <label htmlFor="shc-soil-type" className="text-xs text-text-secondary">Soil Texture / Type</label>
               <input
+                id="shc-soil-type"
+                type="text"
+                placeholder="e.g. Red Loamy, Black Clay"
+                value={shcSoilType}
+                onChange={(e) => setShcSoilType(e.target.value)}
+                className="w-full h-9 rounded-lg bg-background border border-border px-3 text-sm text-text-primary"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="shc-lab-name" className="text-xs text-text-secondary">Laboratory / KVK Name</label>
+              <input
+                id="shc-lab-name"
                 type="text"
                 placeholder="e.g. Mandya Soil Lab"
                 value={shcLabName}
@@ -411,8 +466,51 @@ export function CropRecommendationPage() {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-xs text-text-secondary">Sampled Date</label>
+              <label htmlFor="shc-n" className="text-xs text-text-secondary">Available N (kg/ha)</label>
               <input
+                id="shc-n"
+                type="number"
+                step="1"
+                min="0"
+                max="2000"
+                placeholder="e.g. 240"
+                value={shcN}
+                onChange={(e) => setShcN(e.target.value)}
+                className="w-full h-9 rounded-lg bg-background border border-border px-3 text-sm text-text-primary"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="shc-p" className="text-xs text-text-secondary">Available P (kg/ha)</label>
+              <input
+                id="shc-p"
+                type="number"
+                step="1"
+                min="0"
+                max="1000"
+                placeholder="e.g. 28"
+                value={shcP}
+                onChange={(e) => setShcP(e.target.value)}
+                className="w-full h-9 rounded-lg bg-background border border-border px-3 text-sm text-text-primary"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="shc-k" className="text-xs text-text-secondary">Available K (kg/ha)</label>
+              <input
+                id="shc-k"
+                type="number"
+                step="1"
+                min="0"
+                max="3000"
+                placeholder="e.g. 195"
+                value={shcK}
+                onChange={(e) => setShcK(e.target.value)}
+                className="w-full h-9 rounded-lg bg-background border border-border px-3 text-sm text-text-primary"
+              />
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="shc-sampled" className="text-xs text-text-secondary">Sampled Date</label>
+              <input
+                id="shc-sampled"
                 type="date"
                 value={shcSampledAt}
                 onChange={(e) => setShcSampledAt(e.target.value)}
@@ -426,8 +524,46 @@ export function CropRecommendationPage() {
       {/* Results View */}
       {run && (
         <div className="space-y-6">
+          {(run.abstained || (run.missingInputs && run.missingInputs.length > 0)) && (
+            <div
+              role="status"
+              className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 space-y-2 text-sm text-text-primary"
+            >
+              <div className="flex items-center gap-2 font-semibold text-amber-300">
+                <ShieldAlert className="w-5 h-5 shrink-0" />
+                {run.abstained
+                  ? 'Recommendation Abstained — Insufficient Verified Parcel Inputs'
+                  : 'Partial Parcel Inputs — Review Missing Fields'}
+              </div>
+              {run.reason && <p className="text-xs text-text-secondary">{run.reason}</p>}
+              {run.missingInputs && run.missingInputs.length > 0 && (
+                <p className="text-xs text-amber-200">
+                  Missing inputs: {run.missingInputs.join(', ')}
+                </p>
+              )}
+              {run.requiredFarmerActions && run.requiredFarmerActions.length > 0 && (
+                <ul className="list-disc pl-5 text-xs text-text-secondary space-y-0.5">
+                  {run.requiredFarmerActions.map((action, idx) => (
+                    <li key={idx}>{action}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {/* Evidence Quality & Caveat Summary */}
           <div className="glass rounded-2xl border border-border p-5 space-y-4">
+            {run.scoringDisclaimer && (
+              <p className="text-xs text-text-secondary border-b border-border/50 pb-3">
+                <strong className="text-text-primary">Rules-First Scoring Notice:</strong>{' '}
+                {run.scoringDisclaimer}
+              </p>
+            )}
+            {run.topRankExplanation && (
+              <p className="text-xs text-primary/90 bg-primary/5 border border-primary/20 rounded-lg px-3 py-2">
+                {run.topRankExplanation}
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Layers className="w-5 h-5 text-primary" />
@@ -756,6 +892,11 @@ export function CropRecommendationPage() {
       )}
 
       {/* Historical Snapshot Runs */}
+      {historyWarning && (
+        <div role="status" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+          {historyWarning}
+        </div>
+      )}
       {history.length > 0 && (
         <div className="glass rounded-2xl border border-border p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-text-primary">

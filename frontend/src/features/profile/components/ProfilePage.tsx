@@ -3,7 +3,7 @@ import { useAuth } from '@/context/AuthContext';
 import { APP_LANGUAGES, APP_TRANSLATION_LANGUAGES, formatAreaFromAcres } from '@/features/settings/services/account-preferences';
 import { SectionHeader } from '@/components/common/SectionHeader';
 import { Button } from '@/components/ui/button';
-import { Camera, Mail, Phone, MapPin, Shield, Star, LayoutGrid, Clock, CreditCard, Droplet, TrendingUp, CheckCircle, AlertCircle } from 'lucide-react';
+import { Mail, Phone, MapPin, Shield, LayoutGrid, Clock, CreditCard, CheckCircle, AlertCircle } from 'lucide-react';
 import { apiClient } from '@/lib/axios';
 import { SkeletonCard } from '@/components/ui/skeleton-card';
 import { PageTransition } from '@/components/common/PageTransition';
@@ -13,7 +13,7 @@ export function ProfilePage() {
   
   const userName = user?.name || "Farmer";
   const userInitials = userName.substring(0, 2).toUpperCase();
-  const userEmail = user?.email || "farmer@agrisense.ai";
+  const userEmail = user?.email || 'Email not set';
   
   const [formData, setFormData] = useState({
     name: userName,
@@ -179,50 +179,12 @@ export function ProfilePage() {
               <div className="w-24 h-24 rounded-full bg-primary/20 flex items-center justify-center text-primary font-bold text-3xl border-4 border-background shadow-xl mx-auto">
                 {userInitials}
               </div>
-              <button className="absolute bottom-0 right-0 p-2 bg-primary text-primary-foreground rounded-full hover:scale-110 transition-transform shadow-lg">
-                <Camera className="w-4 h-4" />
-              </button>
             </div>
             <h2 className="text-xl font-bold text-text-primary">{formData.name}</h2>
-            <p className="text-sm text-text-secondary mt-1">PRO Subscriber</p>
+            <p className="text-sm text-text-secondary mt-1 capitalize">{user?.role || 'Farmer'} Account</p>
             <div className="flex items-center justify-center gap-2 mt-4 text-xs font-medium text-text-secondary bg-surface py-2 rounded-lg border border-border">
               <Shield className="w-3.5 h-3.5 text-success" />
-              {user?.googleId ? 'Connected via Google' : 'AgriSense Verified Account'}
-            </div>
-          </div>
-
-          <div className="glass hover-card rounded-xl p-6">
-            <h3 className="text-sm font-bold text-text-primary mb-4 flex items-center gap-2">
-              <Star className="w-4 h-4 text-warning" /> Achievements
-            </h3>
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                  <Star className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-text-primary">Early Adopter</p>
-                  <p className="text-xs text-text-secondary">Joined AgriSense platform</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                  <Droplet className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-text-primary">Smart Irrigation</p>
-                  <p className="text-xs text-text-secondary">Connected land parcels</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                  <TrendingUp className="w-4 h-4" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-text-primary">Precision Agronomy</p>
-                  <p className="text-xs text-text-secondary">AI harvest engine enabled</p>
-                </div>
-              </div>
+              {user?.googleId ? 'Connected via Google' : 'AgriSense Authenticated Account'}
             </div>
           </div>
           

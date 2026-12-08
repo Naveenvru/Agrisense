@@ -47,12 +47,61 @@ export function CalendarGrid({ tasks, viewMode }: CalendarGridProps) {
 
   const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-  if (viewMode !== 'month') {
+  if (viewMode === 'day') {
+    const todayStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const dayTasks = tasks.filter((t) => t.date === todayStr);
     return (
-      <Card className="glass border-dashed border-border/50">
-        <CardContent className="p-8 flex flex-col items-center justify-center text-center opacity-60">
-          <p className="text-text-primary font-medium">{viewMode.charAt(0).toUpperCase() + viewMode.slice(1)} View Pending</p>
-          <p className="text-sm text-text-secondary mt-1">Select Month view to see the heat calendar.</p>
+      <Card className="glass h-full">
+        <CardContent className="p-6 space-y-4">
+          <h3 className="font-heading font-semibold text-lg text-text-primary">
+            Today ({today.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })})
+          </h3>
+          {dayTasks.length === 0 ? (
+            <p className="text-sm text-text-secondary">No tasks scheduled for today.</p>
+          ) : (
+            <ul className="space-y-2">
+              {dayTasks.map((t) => (
+                <li key={t.id} className="rounded-lg border border-border bg-surface/50 p-3 text-sm flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-text-primary">{t.title}</p>
+                    <p className="text-xs text-text-secondary">{t.crop} · {t.parcelName}</p>
+                  </div>
+                  <span className="text-xs font-medium text-text-secondary">{t.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (viewMode === 'week') {
+    const start = new Date(today);
+    const end = new Date(today);
+    end.setDate(today.getDate() + 6);
+    const startStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+    const endStr = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+    const weekTasks = tasks.filter((t) => t.date >= startStr && t.date <= endStr).sort((a, b) => a.date.localeCompare(b.date));
+    return (
+      <Card className="glass h-full">
+        <CardContent className="p-6 space-y-4">
+          <h3 className="font-heading font-semibold text-lg text-text-primary">Next 7 Days</h3>
+          {weekTasks.length === 0 ? (
+            <p className="text-sm text-text-secondary">No tasks scheduled in the next 7 days.</p>
+          ) : (
+            <ul className="space-y-2">
+              {weekTasks.map((t) => (
+                <li key={t.id} className="rounded-lg border border-border bg-surface/50 p-3 text-sm flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-text-primary">{t.title}</p>
+                    <p className="text-xs text-text-secondary">{t.date} · {t.crop} · {t.parcelName}</p>
+                  </div>
+                  <span className="text-xs font-medium text-text-secondary">{t.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
     );

@@ -134,11 +134,11 @@ export function FarmPage() {
       );
     }
     
-    // Filters
+    // Filters based on real parcel & crop attributes
     if (activeFilter !== 'all') {
-      if (activeFilter === 'healthy') result = result.filter(f => f.overallHealthStatus === 'Healthy');
-      if (activeFilter === 'attention') result = result.filter(f => f.overallHealthStatus === 'Needs Attention' || f.overallHealthStatus === 'Medium Risk');
-      if (activeFilter === 'harvest') result = result.filter(f => f.growthStage === 'Harvest Ready');
+      if (activeFilter === 'active') result = result.filter(f => Boolean(f.currentCrop));
+      if (activeFilter === 'geolocated') result = result.filter(f => Boolean(f.gpsCoordinates));
+      if (activeFilter === 'boundary') result = result.filter(f => Boolean(f.boundaryGeoJson));
     }
     
     return result;
@@ -175,7 +175,7 @@ export function FarmPage() {
         
         <div className="relative z-10 space-y-2">
           <h1 className="text-3xl md:text-4xl font-heading font-bold text-text-primary">
-            👋 {t('Good Afternoon, {{name}}', { name: user?.name || 'Farmer' })}
+            👋 {t(new Date().getHours() < 12 ? 'Good Morning, {{name}}' : 'Good Afternoon, {{name}}', { name: user?.name || 'Farmer' })}
           </h1>
           <p className="text-text-secondary text-base md:text-lg max-w-xl">
             {t('Manage all your farms, parcels and crops from one intelligent workspace.')}

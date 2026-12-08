@@ -57,7 +57,7 @@ export function QuickStatsSection() {
   if (error) {
     return (
       <div className="col-span-full">
-        <ErrorState title="Failed to load quick stats" onRetry={loadData} />
+        <ErrorState title="Failed to load quick stats" message={error.message} onRetry={loadData} />
       </div>
     );
   }
