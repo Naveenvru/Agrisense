@@ -115,15 +115,26 @@ def health(request: Request):
     if os.getenv("BGE_M3_REQUIRED", "false").strip().lower() in {"1", "true", "yes", "on"}:
         required_checks.append(checks.get("bge_m3_rag"))
     dependencies_ready = all(value == "ready" for value in required_checks)
+    disease_info = DiseasePredictor.get_instance().get_model_info()
     return {
         "status": "online",
         "readiness": "ready" if dependencies_ready else "degraded",
         "checks": checks,
+        "disease_model": {
+            "process_running": disease_info["process_running"],
+            "artifact_exists": disease_info["artifact_exists"],
+            "artifact_checksum_verified": disease_info["artifact_checksum_verified"],
+            "model_status": disease_info["model_status"],
+            "model_loaded": disease_info["model_loaded"],
+            "inference_ready": disease_info["inference_ready"],
+            "unavailable_reason": disease_info["unavailable_reason"],
+        },
     }
 
 PUBLIC_PROBE_PATHS = {
     "/",
     "/health",
+    "/disease/health",
     "/api/rag/health",
     "/api/rag/models",
     "/api/rag/languages",

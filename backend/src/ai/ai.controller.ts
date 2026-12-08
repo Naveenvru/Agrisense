@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, NotFoundException, Optional, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -6,8 +7,11 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserSettings } from '../settings/user-settings.entity';
+import { FarmerCrop } from '../farmer-crops/farmer-crop.entity';
+import { EventBusService } from '../common/events/event-bus.service';
 import { AiGatewayService } from './ai-gateway.service';
 import { AiChatDto } from './dto/chat.dto';
+import { DetectDiseaseDto } from './dto/detect-disease.dto';
 import { AiMlServiceClient, ForecastRequestDto } from './ai-ml-service.client';
 import { ApplicationChatService } from './application-chat.service';
 
@@ -21,6 +25,8 @@ export class AiController {
     private readonly aiMlClient: AiMlServiceClient,
     private readonly applicationChat: ApplicationChatService,
     @InjectRepository(UserSettings) private readonly settings: Repository<UserSettings>,
+    @Optional() @InjectRepository(FarmerCrop) private readonly farmerCrops?: Repository<FarmerCrop>,
+    @Optional() private readonly eventBus?: EventBusService,
   ) {}
 
   @Get('health')
@@ -83,9 +89,44 @@ export class AiController {
   @Post('disease/detect')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Run EfficientNet-B4 foliar symptom classification and Grad-CAM on uploaded leaf' })
-  async detectDisease(@Req() req: any, @Body() body: { imageBase64: string; cropName?: string }) {
+  async detectDisease(@Req() req: any, @Body() dto: DetectDiseaseDto) {
     await this.resolveConsent(req.user.id);
-    const data = await this.aiMlClient.predictDisease(body.imageBase64, body.cropName);
+    let resolvedCropName = dto.cropName?.trim() || undefined;
+    if (dto.farmerCropId && this.farmerCrops && typeof this.farmerCrops.findOne === 'function') {
+      const fc = await this.farmerCrops.findOne({
+        where: { id: dto.farmerCropId },
+        relations: { parcel: { farmerProfile: true }, crop: true },
+      });
+      if (!fc) {
+        throw new NotFoundException(`Farmer crop #${dto.farmerCropId} not found.`);
+      }
+      if (req.user?.role !== 'admin' && fc.parcel?.farmerProfile?.userId !== req.user.id) {
+        throw new ForbiddenException('Not authorized to analyze images for this farmer crop.');
+      }
+      if (!resolvedCropName && fc.crop?.cropName) {
+        resolvedCropName = fc.crop.cropName;
+      }
+    }
+    const data = await this.aiMlClient.predictDisease(
+      dto.imageBase64,
+      resolvedCropName,
+      dto.generateGradcam ?? true,
+    );
+    if (this.eventBus) {
+      await this.eventBus.publish({
+        type: 'disease.detected',
+        id: randomUUID(),
+        source: 'AiController',
+        occurredAt: new Date(),
+        version: 1,
+        payload: {
+          userId: req.user.id,
+          farmerCropId: dto.farmerCropId,
+          cropName: resolvedCropName,
+          prediction: data,
+        },
+      });
+    }
     return { success: true, data };
   }
 

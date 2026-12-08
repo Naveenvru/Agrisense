@@ -1,17 +1,24 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, VerifyCallback } from 'passport-google-oauth20';
 import { ConfigService } from '@nestjs/config';
+import { isGoogleOAuthConfigured } from '../guards/google-login.guard';
 
 @Injectable()
 export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
+  readonly isConfigured: boolean;
+
   constructor(private configService: ConfigService) {
+    const clientID = configService.get<string>('auth.googleClientId')?.trim();
+    const clientSecret = configService.get<string>('auth.googleClientSecret')?.trim();
+    const configured = isGoogleOAuthConfigured(configService);
     super({
-      clientID: configService.get<string>('auth.googleClientId') || 'google-client-id-placeholder',
-      clientSecret: configService.get<string>('auth.googleClientSecret') || 'google-client-secret-placeholder',
+      clientID: clientID || 'unconfigured-google-client-id',
+      clientSecret: clientSecret || 'unconfigured-google-client-secret',
       callbackURL: configService.get<string>('auth.googleCallbackUrl') || 'http://localhost:5000/auth/google/callback',
       scope: ['email', 'profile'],
     });
+    this.isConfigured = configured;
   }
 
   async validate(
@@ -20,6 +27,12 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
     profile: any,
     done: VerifyCallback,
   ): Promise<any> {
+    if (!this.isConfigured) {
+      return done(
+        new ServiceUnavailableException('Google OAuth is not configured on this server.'),
+        false,
+      );
+    }
     const { id, name, emails, photos } = profile || {};
     const primaryEmail = emails?.[0];
     const email = primaryEmail?.value ? String(primaryEmail.value).trim() : '';

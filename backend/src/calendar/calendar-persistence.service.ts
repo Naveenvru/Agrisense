@@ -536,7 +536,7 @@ export class CalendarPersistenceService {
       request.status = 'committed';
       request.revisionId = revision.id;
       await requests.save(request);
-      if (operation !== 'complete' && isUpcoming(event.eventDate)) {
+      if (operation !== 'complete') {
         await this.enqueuePostCommitDigest(runner.manager, farmerId, revision.id, [event.id]);
       }
       await runner.commitTransaction();

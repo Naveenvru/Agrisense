@@ -79,6 +79,12 @@ export class CreateManualSoilLabDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(50)
+  nitrogenGPerKg?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
   @Max(2000)
   nitrogenKgHa?: number;
 

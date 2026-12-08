@@ -1,10 +1,11 @@
-import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class AnalyzeDiseaseDto {
   @ApiProperty({ description: 'Base64 encoded image string' })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(15_000_000)
   imageBase64: string;
 
   @ApiPropertyOptional({ description: 'MIME type of the image', example: 'image/jpeg' })

@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import UnidentifiedImageError
 from pydantic import BaseModel, Field
 
@@ -46,6 +46,50 @@ def get_model_info():
     return DiseasePredictor.get_instance().get_model_info()
 
 
+@router.get("/health")
+def get_disease_health():
+    info = DiseasePredictor.get_instance().get_model_info()
+    return {
+        "status": "ready" if info["inference_ready"] else "degraded",
+        "process_running": info["process_running"],
+        "artifact_exists": info["artifact_exists"],
+        "artifact_checksum_verified": info["artifact_checksum_verified"],
+        "model_status": info["model_status"],
+        "model_loaded": info["model_loaded"],
+        "inference_ready": info["inference_ready"],
+        "is_production_approved": info["is_production_approved"],
+        "unavailable_reason": info["unavailable_reason"],
+    }
+
+
+CROP_ALIASES = {
+    "corn": "corn maize",
+    "maize": "corn maize",
+    "corn maize": "corn maize",
+    "sweet corn": "corn maize",
+    "bell pepper": "pepper bell",
+    "capsicum": "pepper bell",
+    "pepper bell": "pepper bell",
+    "pepper": "pepper bell",
+    "sour cherry": "cherry",
+    "cherry including sour": "cherry",
+}
+
+
+def _normalize_crop_label(crop: str) -> str:
+    cleaned = " ".join("".join(ch.lower() if ch.isalnum() else " " for ch in crop).split())
+    return CROP_ALIASES.get(cleaned, cleaned)
+
+
+def _apply_crop_compatibility(result: Dict[str, Any], crop_name: Optional[str]) -> Dict[str, Any]:
+    if crop_name and _normalize_crop_label(result.get("predicted_crop", "")) != _normalize_crop_label(crop_name):
+        result["crop_compatibility"] = "mismatch"
+        result["uncertainty_advisory"] = "The predicted crop does not match the supplied crop. Verify the image and crop before acting."
+    else:
+        result["crop_compatibility"] = "matched_or_not_provided"
+    return result
+
+
 def _get_available_predictor() -> DiseasePredictor:
     predictor = DiseasePredictor.get_instance()
     if not predictor.model_loaded:
@@ -57,14 +101,18 @@ def _get_available_predictor() -> DiseasePredictor:
 
 
 @router.post("/predict")
-async def predict_crop_disease(file: UploadFile = File(...)):
+def predict_crop_disease(
+    file: UploadFile = File(...),
+    crop_name: Optional[str] = Form(default=None),
+    generate_gradcam: bool = Form(default=True),
+):
     """
     Accepts multipart leaf image upload and returns pathogen prediction + Grad-CAM heatmap.
     """
     if file.content_type not in ALLOWED_IMAGE_TYPES or Path(file.filename or "").suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Uploaded file must be a JPG, PNG, or WebP image")
 
-    image_bytes = await file.read()
+    image_bytes = file.file.read()
     if len(image_bytes) == 0:
         raise HTTPException(status_code=400, detail="Uploaded image file is empty")
     if len(image_bytes) > MAX_IMAGE_BYTES:
@@ -72,8 +120,8 @@ async def predict_crop_disease(file: UploadFile = File(...)):
 
     predictor = _get_available_predictor()
     try:
-        result = predictor.predict_image(image_bytes, top_k=3, generate_gradcam=True)
-        return result
+        result = predictor.predict_image(image_bytes, top_k=3, generate_gradcam=generate_gradcam)
+        return _apply_crop_compatibility(result, crop_name)
     except (UnidentifiedImageError, OSError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Uploaded file is not a readable image: {e}")
     except Exception as e:
@@ -89,8 +137,9 @@ def predict_crop_disease_base64(req: DiseasePredictRequest):
     try:
         raw_b64 = req.image_base64
         if "," in raw_b64:
-            raw_b64 = raw_b64.split(",")[1]
-        image_bytes = base64.b64decode(raw_b64, validate=True)
+            raw_b64 = raw_b64.split(",", 1)[1]
+        cleaned_b64 = "".join(raw_b64.split())
+        image_bytes = base64.b64decode(cleaned_b64, validate=True)
     except (binascii.Error, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Invalid base64 encoding: {e}")
     if not image_bytes:
@@ -101,12 +150,7 @@ def predict_crop_disease_base64(req: DiseasePredictRequest):
     predictor = _get_available_predictor()
     try:
         result = predictor.predict_image(image_bytes, top_k=3, generate_gradcam=req.generate_gradcam)
-        if req.crop_name and result.get("predicted_crop", "").casefold() != req.crop_name.casefold():
-            result["crop_compatibility"] = "mismatch"
-            result["uncertainty_advisory"] = "The predicted crop does not match the supplied crop. Verify the image and crop before acting."
-        else:
-            result["crop_compatibility"] = "matched_or_not_provided"
-        return result
+        return _apply_crop_compatibility(result, req.crop_name)
     except (UnidentifiedImageError, OSError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Uploaded file is not a readable image: {e}")
     except Exception as e:

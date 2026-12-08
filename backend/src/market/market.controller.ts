@@ -138,7 +138,15 @@ export class MarketController {
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   async getPrices(@Query() query: QueryMarketDto, @Req() req: any) {
-    return this.marketService.getPricesForUser(req.user.id, {
+    if (!query.startDate && !query.endDate) {
+      await this.marketService
+        .ensurePricesFreshForRegion(req.user.id, {
+          district: query.district,
+          state: query.state,
+        }, 5000)
+        .catch(() => {});
+    }
+    const baseRecords = await this.marketService.getPricesForUser(req.user.id, {
       commodity: query.commodity,
       market: query.market,
       district: query.district,
@@ -147,6 +155,32 @@ export class MarketController {
       endDate: query.endDate ? new Date(query.endDate) : undefined,
       limit: query.limit,
     });
+    const limit = query.limit ?? 100;
+    if (
+      !query.commodity &&
+      !query.market &&
+      !query.startDate &&
+      !query.endDate &&
+      query.state &&
+      baseRecords.length < Math.min(limit, 5)
+    ) {
+      const stateRecords = await this.marketService.getPricesForUser(req.user.id, {
+        state: query.state,
+        limit,
+      });
+      const seenIds = new Set(baseRecords.map((r: any) => String(r._id || `${r.market}|${r.commodity}|${r.date}`)));
+      const merged = [...baseRecords];
+      for (const rec of stateRecords) {
+        const key = String((rec as any)._id || `${rec.market}|${rec.commodity}|${rec.date}`);
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          merged.push(rec);
+          if (merged.length >= limit) break;
+        }
+      }
+      return merged;
+    }
+    return baseRecords;
   }
 
   // -------------------------------------------------------------------------

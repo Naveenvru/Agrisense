@@ -18,14 +18,15 @@ import socket
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 from typing import Any, AsyncGenerator, Dict, Generator, List, Optional
 
 from src.rag.safety import format_untrusted_retrieved_context, sanitize_untrusted_text
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-DEFAULT_MODEL = os.getenv("LLM_MODEL", "gemma3:4b")
+DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+DEFAULT_MODEL = os.getenv("OLLAMA_MODEL") or os.getenv("LLM_MODEL") or "gemma3:4b"
 
 
 class OllamaClient:
@@ -47,15 +48,15 @@ class OllamaClient:
 
         # Fast non-blocking socket probe to prevent Windows proxy lookup latency
         try:
-            port = 11434
-            if ":" in self.base_url.split("//")[-1]:
-                port = int(self.base_url.split(":")[-1].split("/")[0])
-            s = socket.create_connection(("127.0.0.1", port), timeout=1.0)
+            parsed = urllib.parse.urlparse(self.base_url)
+            host = parsed.hostname or "127.0.0.1"
+            port = parsed.port or (443 if parsed.scheme == "https" else 11434)
+            s = socket.create_connection((host, port), timeout=1.0)
             s.close()
         except Exception:
             res = {
                 "online": False,
-                "error": "Ollama daemon not running on localhost",
+                "error": f"Ollama daemon not reachable at {self.base_url}",
                 "target_model_available": False,
                 "target_model": self.model,
             }

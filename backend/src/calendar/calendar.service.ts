@@ -121,6 +121,7 @@ export class CalendarService {
       sourceModule: 'calendar-templates',
       reason: 'Loaded the verified crop calendar template for this crop cycle.',
       generationMethod: 'template',
+      notify: true,
       tasks,
     });
 

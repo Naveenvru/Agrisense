@@ -1,13 +1,17 @@
+import { randomUUID } from 'crypto';
 import {
   Injectable,
   Logger,
   NotFoundException,
   ForbiddenException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { WeatherMongoService } from '../mongodb/weather/weather-mongo.service';
 import { WeatherApiService } from './weather-api.service';
 import { AcquisitionLockService } from '../integrations/common/acquisition-lock.service';
+import { EventBusService } from '../common/events/event-bus.service';
 import { validateParcelCoordinates } from '../common/utils/coordinate-validator.util';
 import {
   aggregateWeatherByIstDay,
@@ -21,12 +25,17 @@ import {
   RegionalWeatherResponse,
 } from './interfaces/weather-response.interface';
 
-// Cache TTL constants
-const CURRENT_WEATHER_TTL_MINUTES = 30;
-const FORECAST_TTL_HOURS = 3;
+// Cache TTL defaults (overridable via env)
+const DEFAULT_CURRENT_WEATHER_TTL_MINUTES = 30;
+const DEFAULT_FORECAST_TTL_HOURS = 3;
+
+function readPositiveNumberEnv(key: string, fallback: number): number {
+  const raw = Number(process.env[key]);
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
 
 @Injectable()
-export class WeatherService {
+export class WeatherService implements OnModuleInit {
   private readonly logger = new Logger(WeatherService.name);
 
   constructor(
@@ -34,7 +43,34 @@ export class WeatherService {
     private readonly weatherMongoService: WeatherMongoService,
     private readonly weatherApiService: WeatherApiService,
     private readonly acquisitionLock: AcquisitionLockService,
+    @Optional() private readonly eventBus?: EventBusService,
   ) {}
+
+  onModuleInit(): void {
+    this.eventBus?.subscribe<{ userId?: string }>('user.authenticated', (event) => {
+      const userId = event.payload?.userId;
+      if (!userId) return;
+      void this.warmPrimaryParcelWeather(userId).catch((err) => {
+        this.logger.warn(`Login weather warm skipped for user=${userId}: ${err?.message || err}`);
+      });
+    });
+  }
+
+  private async warmPrimaryParcelWeather(userId: string): Promise<void> {
+    if (!this.dataSource || typeof this.dataSource.query !== 'function') return;
+    const rows = await this.dataSource.query(
+      `SELECT flp.id
+       FROM farmer_land_parcels flp
+       JOIN farmer_profiles fp ON fp.id = flp.farmer_profile_id
+       WHERE fp.user_id = $1
+         AND COALESCE(flp.location, flp.centroid) IS NOT NULL
+       ORDER BY flp.id ASC
+       LIMIT 1`,
+      [userId],
+    );
+    if (!rows?.length) return;
+    await this.getCurrentWeather(String(rows[0].id), userId);
+  }
 
   // ---------------------------------------------------------------------------
   // GET CURRENT WEATHER
@@ -44,6 +80,10 @@ export class WeatherService {
     parcelId: string,
     userId: string,
   ): Promise<CurrentWeatherResponse> {
+    const currentTtlMinutes = readPositiveNumberEnv(
+      'WEATHER_CURRENT_CACHE_TTL_MINUTES',
+      DEFAULT_CURRENT_WEATHER_TTL_MINUTES,
+    );
     const parcel = await this.getParcelWithOwnershipCheck(parcelId, userId);
     const { latitude, longitude } = parcel;
     const locationId = this.buildLocationId(latitude, longitude);
@@ -53,7 +93,7 @@ export class WeatherService {
 
     if (
       cached?.source === 'openweather'
-      && this.isCacheValid(cached.timestamp, CURRENT_WEATHER_TTL_MINUTES)
+      && this.isCacheValid(cached.timestamp, currentTtlMinutes)
     ) {
       this.logger.log(`Cache HIT for current weather | locationId=${locationId}`);
       return {
@@ -87,17 +127,29 @@ export class WeatherService {
       };
     }
 
-    // 2. Cache MISS — call OpenWeather API
+    // 2. Cache MISS — call OpenWeather API (with stale OpenWeather cache fallback on upstream failure)
     this.logger.log(`Cache MISS for current weather | locationId=${locationId}. Calling OpenWeather API...`);
-    const weatherData = await this.acquisitionLock.run(`weather:${locationId}:current`, async () => {
-      const current = await this.weatherMongoService.getLatestWeather(locationId);
-      if (
-        current?.source === 'openweather'
-        && this.isCacheValid(current.timestamp, CURRENT_WEATHER_TTL_MINUTES)
-      ) return current;
-      const fresh = await this.weatherApiService.fetchCurrentWeather(latitude, longitude);
-      return this.weatherMongoService.saveWeather({ ...fresh, locationId, weatherType: 'current' } as any);
-    });
+    let weatherData: any;
+    let usedStaleCache = false;
+    try {
+      weatherData = await this.acquisitionLock.run(`weather:${locationId}:current`, async () => {
+        const current = await this.weatherMongoService.getLatestWeather(locationId);
+        if (
+          current?.source === 'openweather'
+          && this.isCacheValid(current.timestamp, currentTtlMinutes)
+        ) return current;
+        const fresh = await this.weatherApiService.fetchCurrentWeather(latitude, longitude);
+        return this.weatherMongoService.saveWeather({ ...fresh, locationId, weatherType: 'current' } as any);
+      });
+    } catch (err: any) {
+      if (cached?.source === 'openweather') {
+        this.logger.warn(`OpenWeather current fetch failed (${err?.message}); returning stale cache for ${locationId}`);
+        weatherData = cached;
+        usedStaleCache = true;
+      } else {
+        throw err;
+      }
+    }
 
     this.logger.log(`Saved or reused weather record in MongoDB | locationId=${locationId}`);
 
@@ -125,9 +177,9 @@ export class WeatherService {
       weatherDescription: (weatherData as any).weatherDescription ?? weatherData.weatherCondition,
       weatherIcon: (weatherData as any).weatherIcon ?? '',
       visibility: (weatherData as any).visibility ?? 0,
-      source: weatherData.source === 'openweather' ? 'openweather' : 'cache',
+      source: usedStaleCache ? 'cache' : weatherData.source === 'openweather' ? 'openweather' : 'cache',
       dataClassification: 'current_observation',
-      freshnessStatus: this.isCacheValid(new Date(weatherData.timestamp), CURRENT_WEATHER_TTL_MINUTES) ? 'fresh' : 'stale',
+      freshnessStatus: !usedStaleCache && this.isCacheValid(new Date(weatherData.timestamp), currentTtlMinutes) ? 'fresh' : 'stale',
       sourceUrl: (weatherData as any).sourceUrl,
     };
   }
@@ -140,6 +192,10 @@ export class WeatherService {
     parcelId: string,
     userId: string,
   ): Promise<ForecastResponse> {
+    const forecastTtlHours = readPositiveNumberEnv(
+      'WEATHER_FORECAST_CACHE_TTL_HOURS',
+      DEFAULT_FORECAST_TTL_HOURS,
+    );
     const parcel = await this.getParcelWithOwnershipCheck(parcelId, userId);
     const { latitude, longitude } = parcel;
     const locationId = this.buildLocationId(latitude, longitude);
@@ -150,7 +206,7 @@ export class WeatherService {
       await this.weatherMongoService.getForecast(locationId, now),
     );
 
-    if (this.isForecastBatchFresh(cachedForecasts, FORECAST_TTL_HOURS, now)) {
+    if (this.isForecastBatchFresh(cachedForecasts, forecastTtlHours, now)) {
       this.logger.log(`Cache HIT for forecast | locationId=${locationId}`);
       const batchFetchedAt = this.resolveForecastBatchFetchedAt(cachedForecasts);
       return {
@@ -184,43 +240,60 @@ export class WeatherService {
 
     // 2. Cache MISS — fetch from OpenWeather under per-location lock and idempotently upsert slots
     this.logger.log(`Cache MISS for forecast | locationId=${locationId}. Calling OpenWeather API...`);
-    const forecastData = await this.acquisitionLock.run(`weather:${locationId}:forecast`, async () => {
-      const refreshedCheck = this.dedupeForecastSlots(
-        await this.weatherMongoService.getForecast(locationId, now),
-      );
-      if (this.isForecastBatchFresh(refreshedCheck, FORECAST_TTL_HOURS, now)) {
-        return refreshedCheck;
-      }
-
-      const fresh = await this.weatherApiService.fetchForecast(latitude, longitude);
-      const fetchedAt = new Date();
-      const stamped = fresh.map((item) => ({
-        ...item,
-        locationId,
-        fetchedAt: item.fetchedAt ?? fetchedAt,
-      }));
-      if (typeof this.weatherMongoService.saveForecastBatch === 'function') {
-        await this.weatherMongoService.saveForecastBatch(stamped);
-      } else {
-        for (const item of stamped) {
-          await this.weatherMongoService.saveForecast(item);
+    let usedStaleCache = false;
+    let forecastData: any[];
+    try {
+      forecastData = await this.acquisitionLock.run(`weather:${locationId}:forecast`, async () => {
+        const refreshedCheck = this.dedupeForecastSlots(
+          await this.weatherMongoService.getForecast(locationId, now),
+        );
+        if (this.isForecastBatchFresh(refreshedCheck, forecastTtlHours, now)) {
+          return refreshedCheck;
         }
+
+        const fresh = await this.weatherApiService.fetchForecast(latitude, longitude);
+        const fetchedAt = new Date();
+        const stamped = fresh.map((item) => ({
+          ...item,
+          locationId,
+          fetchedAt: item.fetchedAt ?? fetchedAt,
+        }));
+        if (typeof this.weatherMongoService.saveForecastBatch === 'function') {
+          await this.weatherMongoService.saveForecastBatch(stamped);
+        } else {
+          for (const item of stamped) {
+            await this.weatherMongoService.saveForecast(item);
+          }
+        }
+        return stamped;
+      });
+    } catch (err: any) {
+      const openWeatherCached = cachedForecasts.filter((f) => !f.source || f.source === 'openweather');
+      if (openWeatherCached.length > 0) {
+        this.logger.warn(`OpenWeather forecast fetch failed (${err?.message}); returning stale forecast cache for ${locationId}`);
+        forecastData = openWeatherCached;
+        usedStaleCache = true;
+      } else {
+        throw err;
       }
-      return stamped;
-    });
+    }
 
     const normalizedSlots = this.dedupeForecastSlots(forecastData);
     this.logger.log(`Stored ${normalizedSlots.length} forecast slots in MongoDB | locationId=${locationId}`);
+
+    if (!usedStaleCache && normalizedSlots.length > 0) {
+      await this.publishSevereForecastAlerts(userId, parcelId, normalizedSlots).catch(() => {});
+    }
 
     return {
       locationId,
       parcelId,
       latitude,
       longitude,
-      source: 'openweather',
+      source: usedStaleCache ? 'cache' : 'openweather',
       dataClassification: 'short_term_forecast',
       climatologyDisclaimer: '5-day / 3-hour short-term forecast is operational weather guidance, not seasonal climatology.',
-      freshnessStatus: 'fresh',
+      freshnessStatus: usedStaleCache ? 'stale' : 'fresh',
       fetchedAt: this.resolveForecastBatchFetchedAt(normalizedSlots),
       forecasts: normalizedSlots.map((f) => ({
         forecastDate: f.forecastDate,
@@ -310,9 +383,13 @@ export class WeatherService {
     if (!rows[0]) throw new NotFoundException('The selected administrative region is not available.');
     const region = rows[0];
     const locationId = `region:${region.regionId}`;
+    const currentTtlMinutes = readPositiveNumberEnv(
+      'WEATHER_CURRENT_CACHE_TTL_MINUTES',
+      DEFAULT_CURRENT_WEATHER_TTL_MINUTES,
+    );
     const cached = await this.weatherMongoService.getLatestWeather(locationId);
     const stale = cached?.source !== 'openweather'
-      || !this.isCacheValid(cached.timestamp, CURRENT_WEATHER_TTL_MINUTES);
+      || !this.isCacheValid(cached.timestamp, currentTtlMinutes);
     if (!stale) return this.toRegionalResponse(cached, region, false);
 
     try {
@@ -320,7 +397,7 @@ export class WeatherService {
         const current = await this.weatherMongoService.getLatestWeather(locationId);
         if (
           current?.source === 'openweather'
-          && this.isCacheValid(current.timestamp, CURRENT_WEATHER_TTL_MINUTES)
+          && this.isCacheValid(current.timestamp, currentTtlMinutes)
         ) return current;
         const weather = await this.weatherApiService.fetchCurrentWeather(
           Number(region.latitude),
@@ -432,6 +509,62 @@ export class WeatherService {
 
   private buildLocationId(latitude: number, longitude: number): string {
     return `${latitude.toFixed(4)}_${longitude.toFixed(4)}`;
+  }
+
+  private async publishSevereForecastAlerts(
+    userId: string,
+    parcelId: string,
+    slots: Array<{ forecastDate: Date; temperature: number; rainfall?: number; windSpeed?: number }>,
+  ): Promise<void> {
+    if (!this.eventBus) return;
+    const windowSlots = slots.slice(0, 8); // next ~24 hours
+    const maxTemp = Math.max(...windowSlots.map((s) => Number(s.temperature ?? -999)));
+    const maxWind = Math.max(...windowSlots.map((s) => Number(s.windSpeed ?? 0)));
+    const totalRain24h = windowSlots.reduce((sum, s) => sum + Number(s.rainfall ?? 0), 0);
+    const observedDateIst = toIstDateString(new Date());
+
+    const alerts: Array<{
+      alertType: 'heat_stress' | 'heavy_rain' | 'high_wind';
+      title: string;
+      message: string;
+    }> = [];
+    if (totalRain24h >= 35) {
+      alerts.push({
+        alertType: 'heavy_rain',
+        title: 'Heavy Rainfall Forecast',
+        message: `24h forecast rainfall reaches ${totalRain24h.toFixed(1)} mm for parcel #${parcelId}. Pause spraying/fertilizer application and check field drainage.`,
+      });
+    }
+    if (maxTemp >= 40) {
+      alerts.push({
+        alertType: 'heat_stress',
+        title: 'Heat Stress Advisory',
+        message: `Peak forecast temperature reaches ${maxTemp.toFixed(1)}°C for parcel #${parcelId}. Prioritize early-morning or evening irrigation.`,
+      });
+    }
+    if (maxWind >= 14) {
+      alerts.push({
+        alertType: 'high_wind',
+        title: 'High Wind Advisory',
+        message: `Forecast wind speed reaches ${maxWind.toFixed(1)} m/s for parcel #${parcelId}. Avoid foliar spraying drift.`,
+      });
+    }
+
+    for (const alert of alerts) {
+      await this.eventBus.publish({
+        type: 'weather.alert.triggered',
+        id: randomUUID(),
+        source: 'WeatherService',
+        occurredAt: new Date(),
+        version: 1,
+        payload: {
+          userId,
+          parcelId,
+          observedDateIst,
+          ...alert,
+        },
+      });
+    }
   }
 
   private isCacheValid(timestamp: Date, ttlMinutes: number): boolean {

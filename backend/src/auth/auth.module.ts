@@ -10,6 +10,7 @@ import { GoogleStrategy } from './strategies/google.strategy';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SettingsModule } from '../settings/settings.module';
 import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
+import { GoogleLoginGuard } from './guards/google-login.guard';
 
 @Module({
   imports: [
@@ -29,7 +30,7 @@ import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, GoogleStrategy, AuthRateLimitGuard],
-  exports: [AuthService, PassportModule, AuthRateLimitGuard],
+  providers: [AuthService, JwtStrategy, GoogleStrategy, AuthRateLimitGuard, GoogleLoginGuard],
+  exports: [AuthService, PassportModule, AuthRateLimitGuard, GoogleLoginGuard],
 })
 export class AuthModule {}

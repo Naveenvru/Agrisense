@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { MarketCollector } from '../collectors/market/market.collector';
 import { MarketNormalizationService } from './normalization/market-normalization.service';
 import { MarketQualityService } from './quality/market-quality.service';
@@ -6,6 +6,7 @@ import { MarketRepository } from './repository/market.repository';
 import { MarketAggregationService } from './aggregation/market-aggregation.service';
 import { COLLECTOR_CONSTANTS } from '../collectors/common/collector.constants';
 import { GeoBoundaryService } from '../geoboundary/geoboundary.service';
+import { EventBusService } from '../common/events/event-bus.service';
 import {
   MarketCollectParams,
   IMarketRawRecord,
@@ -41,8 +42,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * ✔ Invalid records rejected
  */
 @Injectable()
-export class MarketService {
+export class MarketService implements OnModuleInit {
   private readonly logger = new Logger(MarketService.name);
+  private readonly regionRefreshInFlight = new Map<string, Promise<void>>();
+  private readonly lastRegionRefreshAt = new Map<string, number>();
 
   constructor(
     private readonly collector: MarketCollector,
@@ -51,7 +54,132 @@ export class MarketService {
     private readonly repository: MarketRepository,
     private readonly aggregation: MarketAggregationService,
     private readonly geoBoundary: GeoBoundaryService,
+    @Optional() private readonly eventBus?: EventBusService,
   ) {}
+
+  onModuleInit(): void {
+    this.eventBus?.subscribe<{ userId?: string }>('user.authenticated', (event) => {
+      const userId = event.payload?.userId;
+      if (!userId) return;
+      void this.refreshPricesForUser(userId, { force: true }).catch((err) => {
+        this.logger.warn(`Login market refresh skipped for user=${userId}: ${err?.message || err}`);
+      });
+    });
+  }
+
+  async refreshPricesForUser(
+    userId: string,
+    options?: { force?: boolean; minCooldownMs?: number },
+  ): Promise<void> {
+    if (!this.geoBoundary || typeof this.geoBoundary.resolveForUser !== 'function') return;
+    let region: any;
+    try {
+      region = await this.geoBoundary.resolveForUser(userId);
+    } catch {
+      return;
+    }
+    const state = region?.stateName?.trim();
+    const district = region?.districtName?.trim();
+    if (!state && !district) return;
+    await this.refreshPricesForLocation(state, district, options);
+  }
+
+  async refreshPricesForLocation(
+    state?: string,
+    district?: string,
+    options?: { force?: boolean; minCooldownMs?: number },
+  ): Promise<void> {
+    if (!this.collector || typeof this.collector.collect !== 'function') return;
+    const cleanState = state?.trim() || undefined;
+    const cleanDistrict = district?.trim() || undefined;
+    if (!cleanState && !cleanDistrict) return;
+
+    const regionKey = `${(cleanState || '').toLowerCase()}:${(cleanDistrict || '').toLowerCase()}`;
+    const existing = this.regionRefreshInFlight.get(regionKey);
+    if (existing) {
+      await existing;
+      return;
+    }
+
+    const cooldownMs = options?.minCooldownMs ?? (options?.force ? 60_000 : 15 * 60_000);
+    const lastRun = this.lastRegionRefreshAt.get(regionKey) ?? 0;
+    if (Date.now() - lastRun < cooldownMs) {
+      return;
+    }
+
+    const run = (async () => {
+      try {
+        let collectedCount = 0;
+        if (cleanDistrict && cleanState) {
+          const districtRes = await this.collect({ state: cleanState, district: cleanDistrict, limit: 100 });
+          collectedCount += districtRes.stored.prices;
+        }
+        if (cleanState && collectedCount < 8) {
+          const stateRes = await this.collect({ state: cleanState, limit: 100 });
+          collectedCount += stateRes.stored.prices;
+        }
+        this.lastRegionRefreshAt.set(regionKey, Date.now());
+        this.logger.log(
+          `Location market refresh completed | state=${cleanState || 'any'} district=${cleanDistrict || 'any'} stored=${collectedCount}`,
+        );
+      } catch (err: any) {
+        this.logger.warn(
+          `Location market refresh failed | state=${cleanState || 'any'} district=${cleanDistrict || 'any'}: ${err?.message || err}`,
+        );
+      } finally {
+        this.regionRefreshInFlight.delete(regionKey);
+      }
+    })();
+
+    this.regionRefreshInFlight.set(regionKey, run);
+    await run;
+  }
+
+  async ensurePricesFreshForRegion(
+    userId: string,
+    selection: { district?: string; state?: string },
+    maxWaitMs = 5000,
+  ): Promise<void> {
+    if (!this.collector || typeof this.collector.collect !== 'function') return;
+    let state = selection.state?.trim() || undefined;
+    let district = selection.district?.trim() || undefined;
+    if (!state && !district) {
+      try {
+        const resolved = await this.geoBoundary.resolveForUser(userId);
+        state = resolved?.stateName?.trim() || undefined;
+        district = resolved?.districtName?.trim() || undefined;
+      } catch {
+        return;
+      }
+    }
+    if (!state && !district) return;
+
+    const regionKey = `${(state || '').toLowerCase()}:${(district || '').toLowerCase()}`;
+    let pending = this.regionRefreshInFlight.get(regionKey);
+    if (!pending) {
+      const existing = await this.repository.findPrices(undefined, undefined, undefined, undefined, 5, district, state);
+      const hasFreshOfficial = existing.some(
+        (rec) =>
+          rec.source === 'data_gov_in_agmarknet' &&
+          this.getFreshnessStatus(rec.date, Date.now()) === 'fresh',
+      );
+      if (hasFreshOfficial) return;
+      pending = this.refreshPricesForLocation(state, district, { minCooldownMs: 15 * 60_000 });
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        pending.catch(() => {}),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, maxWaitMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // Collect & Process Pipeline

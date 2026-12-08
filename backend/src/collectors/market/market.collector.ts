@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ICollector } from '../common/collector.interface';
 import { CollectorLogger } from '../common/collector-logger.service';
 import {
@@ -56,6 +57,7 @@ export class MarketCollector implements ICollector {
     private readonly dataGovAgmarknetDataSource: DataGovAgmarknetDataSource,
     private readonly collectorLogger: CollectorLogger,
     private readonly dataLakeService: DataLakeService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -67,7 +69,8 @@ export class MarketCollector implements ICollector {
     const requestedAt = new Date();
     const operation = params.operation ?? COLLECTOR_CONSTANTS.OPERATIONS.MARKET_PRICES;
 
-    const configuredSource = process.env.MARKET_DATA_SOURCE;
+    const configuredSource =
+      this.configService?.get<string>('MARKET_DATA_SOURCE') ?? process.env.MARKET_DATA_SOURCE;
     const source = configuredSource === 'mock'
       ? this.mockDataSource.sourceName
       : configuredSource === 'mandi-api'

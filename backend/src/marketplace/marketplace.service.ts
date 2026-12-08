@@ -457,6 +457,8 @@ export class MarketplaceService {
         farmerIds[0],
         'marketplace_new_order',
         `New marketplace order ${order.orderNumber}`,
+        `marketplace_new_order:${order.id}`,
+        { orderId: order.id, orderNumber: order.orderNumber },
       );
       return order;
     });
@@ -962,6 +964,8 @@ export class MarketplaceService {
         locked.farmerProfileId,
         'marketplace_order_cancelled',
         `Order ${locked.orderNumber} was cancelled`,
+        `marketplace_order_cancelled:${locked.id}`,
+        { orderId: locked.id, orderNumber: locked.orderNumber },
       );
       return locked;
     });
@@ -1030,18 +1034,28 @@ export class MarketplaceService {
   }
   private async enqueueNotification(
     manager: EntityManager,
-    userId: string,
+    farmerProfileId: string,
     type: string,
     message: string,
+    idempotencyKey?: string,
+    extraPayload: Record<string, unknown> = {},
   ) {
-    await manager.save(NotificationJob, {
-      userId,
-      notificationType: type,
-      scheduledAt: new Date(),
-      executionStatus: 'pending',
-      retryCount: 0,
-      idempotencyKey: `${type}:${userId}:${Date.now()}`,
-      attempts: [{ message }],
+    const profile = await manager.findOne(FarmerProfile, {
+      where: { id: farmerProfileId },
+      select: { id: true, userId: true },
     });
+    if (!profile?.userId) return;
+    await manager.query(
+      `INSERT INTO notification_jobs (
+         user_id, notification_type, scheduled_at, execution_status, retry_count, idempotency_key, attempts, payload
+       ) VALUES ($1, $2, NOW(), 'pending', 0, $3, '[]'::jsonb, $4::jsonb)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [
+        profile.userId,
+        type,
+        idempotencyKey || `${type}:${profile.userId}:${Date.now()}`,
+        JSON.stringify({ message, farmerProfileId, ...extraPayload }),
+      ],
+    );
   }
 }

@@ -44,6 +44,7 @@ import { NotificationConsent } from './notifications/notification-consent.entity
 import { NotificationJob } from './notifications/notification-job.entity';
 import { NotificationAttempt } from './notifications/notification-attempt.entity';
 import { NotificationsModule } from './notifications/notifications.module';
+import { EventsModule } from './common/events/events.module';
 import { DecisionTrace } from './decision-center/decision-trace.entity';
 import { DecisionCenterModule } from './decision-center/decision-center.module';
 import { GeneratedReport } from './reports/report.entity';
@@ -164,6 +165,7 @@ import {
     CropsModule,
     FarmerCropsModule,
     CalendarModule,
+    EventsModule,
     MongodbModule,
     WeatherModule,
     StorageModule,

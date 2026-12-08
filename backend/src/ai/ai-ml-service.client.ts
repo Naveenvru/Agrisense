@@ -1,10 +1,12 @@
 import {
   BadRequestException,
   ForbiddenException,
+  GatewayTimeoutException,
   HttpException,
   Injectable,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 
@@ -116,11 +118,13 @@ export class AiMlServiceClient {
 
   async checkHealth(): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/health`);
+      const res = await fetch(`${this.baseUrl}/health`, {
+        signal: AbortSignal.timeout(Number(process.env.AI_HEALTH_TIMEOUT_MS || 5000)),
+      });
       return await res.json();
     } catch (err: any) {
       this.logger.warn(`AI Service health check failed: ${err.message}`);
-      return { status: 'offline', error: err.message };
+      return { status: 'offline', readiness: 'degraded', error: err.message };
     }
   }
 
@@ -201,16 +205,22 @@ export class AiMlServiceClient {
     }
   }
 
-  async predictDisease(imageBase64: string, cropName?: string): Promise<DiseasePredictionDto> {
+  async predictDisease(
+    imageBase64: string,
+    cropName?: string,
+    generateGradcam = true,
+  ): Promise<DiseasePredictionDto> {
+    const timeoutMs = Number(process.env.AI_DISEASE_TIMEOUT_MS || 45000);
     try {
       const res = await fetch(`${this.baseUrl}/disease/predict/base64`, {
         method: 'POST',
         headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           image_base64: imageBase64,
-          generate_gradcam: true,
+          generate_gradcam: generateGradcam,
           crop_name: cropName,
         }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
         let detail = res.statusText;
@@ -219,6 +229,14 @@ export class AiMlServiceClient {
           if (errJson?.detail) detail = String(errJson.detail);
         } catch {}
 
+        if (res.status === 413) {
+          throw new PayloadTooLargeException(detail || 'Uploaded image must be 10 MB or smaller.');
+        }
+        if (res.status === 503) {
+          throw new ServiceUnavailableException(
+            detail || 'Disease detection AI service or model is currently unavailable.',
+          );
+        }
         if (res.status >= 400 && res.status < 500) {
           throw new BadRequestException(detail || `Invalid disease image request (HTTP ${res.status})`);
         }
@@ -230,6 +248,11 @@ export class AiMlServiceClient {
     } catch (err: any) {
       if (err instanceof HttpException) {
         throw err;
+      }
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        throw new GatewayTimeoutException(
+          `Disease detection AI service timed out after ${Math.round(timeoutMs / 1000)}s.`,
+        );
       }
       this.logger.error(`AI disease inference failed: ${err.message}`);
       throw new ServiceUnavailableException(

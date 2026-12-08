@@ -113,6 +113,15 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
         offset,
       };
 
+      if (page > 0) {
+        const delayMs = Number(
+          this.getConfig('DATA_GOV_IN_PAGE_DELAY_MS') ?? 150,
+        );
+        if (Number.isFinite(delayMs) && delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+
       const { data } = await this.http.get<DataGovResponse>(endpoint, { params: pageQuery });
       if (!Array.isArray(data?.records)) {
         throw new ProviderHttpError({

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  OnModuleInit,
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -9,6 +10,9 @@ import { ConfigService } from '@nestjs/config';
 import { BaseHttpClient } from '../integrations/common/base-http.client';
 import { CacheService } from '../integrations/common/cache.service';
 import { INTEGRATION_CONSTANTS } from '../integrations/common/integration.constants';
+import { IntegrationRegistry } from '../integrations/common/integration.registry';
+import { IIntegrationProvider } from '../integrations/common/provider.interface';
+import { ProviderHealthResult } from '../integrations/common/integration.types';
 import { ProviderHttpError } from '../integrations/common/provider-http.error';
 import { validateParcelCoordinates } from '../common/utils/coordinate-validator.util';
 import {
@@ -34,7 +38,8 @@ const SOILGRIDS_PROPERTIES = [
 ] as const;
 
 @Injectable()
-export class SoilGridsClient {
+export class SoilGridsClient implements OnModuleInit, IIntegrationProvider {
+  readonly providerName = INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS;
   private readonly logger = new Logger(SoilGridsClient.name);
   private readonly baseUrl: string;
   private readonly minIntervalMs: number;
@@ -45,6 +50,7 @@ export class SoilGridsClient {
     private readonly httpClient: BaseHttpClient,
     private readonly cache: CacheService,
     @Optional() private readonly configService?: ConfigService,
+    @Optional() private readonly registry?: IntegrationRegistry,
   ) {
     const rawBase =
       this.configService?.get<string>('SOILGRIDS_BASE_URL') ??
@@ -61,6 +67,50 @@ export class SoilGridsClient {
       Number.isFinite(rawInterval) && rawInterval >= 0
         ? rawInterval
         : DEFAULT_MIN_INTERVAL_MS;
+  }
+
+  onModuleInit(): void {
+    this.registry?.register(this.providerName, this);
+  }
+
+  async fetch<T = unknown>(params: Record<string, unknown>): Promise<T> {
+    const lat = Number(params.latitude ?? params.lat);
+    const lon = Number(params.longitude ?? params.lon);
+    return (await this.getDetailedProfile(lat, lon)) as unknown as T;
+  }
+
+  async authenticate(): Promise<void> {
+    // Public REST API — no credentials required.
+  }
+
+  async health(): Promise<ProviderHealthResult> {
+    const start = Date.now();
+    try {
+      this.enforceThrottleOrCooldown();
+      const url = new URL(`${this.baseUrl}/properties/query`);
+      url.searchParams.set('lat', '12.9716');
+      url.searchParams.set('lon', '77.5946');
+      url.searchParams.set('depth', SOILGRIDS_DEPTH);
+      url.searchParams.set('value', 'mean');
+      url.searchParams.set('property', 'phh2o');
+      const response = await this.performGet(url.toString(), 'health_check');
+      const hasLayers = Array.isArray(response?.data?.properties?.layers);
+      return {
+        provider: this.providerName,
+        healthy: hasLayers,
+        checkedAt: new Date(),
+        latencyMs: Date.now() - start,
+        message: hasLayers ? 'ISRIC SoilGrids v2.0 responding cleanly' : 'Missing soil property layers',
+      };
+    } catch (error: any) {
+      return {
+        provider: this.providerName,
+        healthy: false,
+        checkedAt: new Date(),
+        latencyMs: Date.now() - start,
+        message: error?.message || 'SoilGrids health probe failed',
+      };
+    }
   }
 
   async getProfile(latitude: number, longitude: number): Promise<SoilGridsProfile> {
@@ -155,9 +205,15 @@ export class SoilGridsClient {
   private async performGet(url: string, operation: string) {
     this.lastRequestAtMs = Date.now();
     try {
-      return await this.httpClient.get<SoilGridsResponse>(url, {
-        timeoutMs: 15_000,
-      });
+      return await this.httpClient.get<SoilGridsResponse>(
+        url,
+        {
+          provider: INTEGRATION_CONSTANTS.PROVIDERS.SOILGRIDS,
+          operation,
+          timeoutMs: 15_000,
+        },
+        { maxRetries: 0 },
+      );
     } catch (error: unknown) {
       if (error instanceof ProviderHttpError && error.statusCode === 429) {
         const cooldownMs = error.retryAfterMs && error.retryAfterMs > 0

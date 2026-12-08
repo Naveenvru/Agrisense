@@ -38,9 +38,61 @@ export class GeminiService {
     private calendarService: CalendarService,
   ) {
     this.primaryModel = this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.8-flash';
-    this.fallbackModel = this.configService.get<string>('GEMINI_FALLBACK_MODEL') || 'gemini-3.8-flash';
+    const configuredFallback = this.configService.get<string>('GEMINI_FALLBACK_MODEL') || '';
+    this.fallbackModel =
+      configuredFallback && configuredFallback !== this.primaryModel
+        ? configuredFallback
+        : this.primaryModel === 'gemini-flash-latest'
+          ? 'gemini-3.5-flash'
+          : 'gemini-flash-latest';
     this.liveSearchEnabled = this.configService.get<string>('GEMINI_LIVE_SEARCH_ENABLED') === 'true';
     this.initClient();
+  }
+
+  private getRequestTimeoutMs(): number {
+    const raw = Number(this.configService.get<string>('GEMINI_TIMEOUT_MS') || 25000);
+    return Number.isFinite(raw) && raw > 0 ? raw : 25000;
+  }
+
+  private async generateWithModelFallback(
+    client: GoogleGenAI,
+    contents: any,
+    config: Record<string, any>,
+    operation: string,
+  ): Promise<{ text: string; model: string }> {
+    const models =
+      this.fallbackModel && this.fallbackModel !== this.primaryModel
+        ? [this.primaryModel, this.fallbackModel]
+        : [this.primaryModel];
+    let lastErr: any;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      const timeoutMs = this.getRequestTimeoutMs();
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const response = await Promise.race([
+          client.models.generateContent({ model, contents, config }),
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(
+              () => reject(new Error(`Gemini ${operation} request timed out after ${timeoutMs}ms`)),
+              timeoutMs,
+            );
+            timeoutHandle.unref?.();
+          }),
+        ]);
+        return { text: response.text || '', model };
+      } catch (err: any) {
+        lastErr = err;
+        if (i < models.length - 1) {
+          this.logger.warn(
+            `Gemini ${operation} failed on ${model} (${err?.message}). Trying fallback ${models[i + 1]}...`,
+          );
+        }
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+      }
+    }
+    throw lastErr;
   }
 
   private initClient() {
@@ -93,16 +145,17 @@ export class GeminiService {
         : 'Market fields: commodity, variety, grade, market, state, district, minPrice, maxPrice, modalPrice, unit, observationDate.',
     ].filter(Boolean).join('\n');
     try {
-      const response = await client.models.generateContent({
-        model: this.primaryModel,
-        contents: prompt,
-        config: {
+      const { text, model } = await this.generateWithModelFallback(
+        client,
+        prompt,
+        {
           systemInstruction: `${AGRISENSE_SYSTEM_PROMPT}\nReturn only cited records found through live search grounding.`,
           tools: [{ googleSearch: {} }],
           responseMimeType: 'application/json',
-        } as any,
-      });
-      const parsed = JSON.parse(response.text || '{"records":[]}');
+        },
+        `grounded_${request.kind}`,
+      );
+      const parsed = JSON.parse(text || '{"records":[]}');
       const records = Array.isArray(parsed.records)
         ? parsed.records.filter((record: any) =>
           typeof record?.sourceUrl === 'string'
@@ -110,7 +163,7 @@ export class GeminiService {
           && Boolean(record.observedAt || record.observationDate || record.validAt),
         )
         : [];
-      return { records, model: this.primaryModel };
+      return { records, model };
     } catch (error: any) {
       this.logger.warn(`Grounded ${request.kind} retrieval failed: ${error?.message || error}`);
       throw new ServiceUnavailableException(`Live ${request.kind} retrieval is unavailable.`);
@@ -237,31 +290,22 @@ export class GeminiService {
     const systemInstruction = `${AGRISENSE_SYSTEM_PROMPT}\n${userContext}`;
 
     try {
-      let responseText = '';
-      let usedModel = this.primaryModel;
-
-      try {
-        const response = await client.models.generateContent({
-          model: this.primaryModel,
-          contents: dto.prompt,
-          config: {
-            systemInstruction,
-          },
-        });
-        responseText = response.text || '';
-      } catch (primaryErr: any) {
-        this.logger.warn(`Primary model ${this.primaryModel} failed (${primaryErr?.message}). Attempting fallback model ${this.fallbackModel}...`);
-        usedModel = this.fallbackModel;
-        const response = await client.models.generateContent({
-          model: this.fallbackModel,
-          contents: dto.prompt,
-          config: {
-            systemInstruction,
-          },
-        });
-        responseText = response.text || '';
-      }
-
+      const contents: any =
+        Array.isArray(dto.history) && dto.history.length > 0
+          ? [
+              ...dto.history
+                .filter((m) => m?.content && (m.role === 'user' || m.role === 'model'))
+                .slice(-10)
+                .map((m) => ({ role: m.role, parts: [{ text: String(m.content) }] })),
+              { role: 'user', parts: [{ text: dto.prompt }] },
+            ]
+          : dto.prompt;
+      const { text: responseText, model: usedModel } = await this.generateWithModelFallback(
+        client,
+        contents,
+        { systemInstruction },
+        'chat_response',
+      );
       const text = responseText || 'No output generated from Gemini AI.';
       return { text, model: usedModel };
     } catch (error: any) {
@@ -294,30 +338,12 @@ Instructions:
 `;
 
     try {
-      let responseText = '';
-      let usedModel = this.primaryModel;
-
-      try {
-        const response = await client.models.generateContent({
-          model: this.primaryModel,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-          },
-        });
-        responseText = response.text || '';
-      } catch (err: any) {
-        usedModel = this.fallbackModel;
-        const response = await client.models.generateContent({
-          model: this.fallbackModel,
-          contents: userPrompt,
-          config: {
-            systemInstruction,
-          },
-        });
-        responseText = response.text || '';
-      }
-
+      const { text: responseText, model: usedModel } = await this.generateWithModelFallback(
+        client,
+        userPrompt,
+        { systemInstruction },
+        'explain_context',
+      );
       const explanation = responseText || 'Unable to generate explanation.';
       return { explanation, model: usedModel };
     } catch (error: any) {
@@ -371,9 +397,6 @@ Provide an accurate, clear, and comprehensive plant pathology diagnostic report 
 `;
 
     try {
-      let responseText = '';
-      let usedModel = this.primaryModel;
-
       const contents: any = [
         {
           inlineData: {
@@ -384,24 +407,12 @@ Provide an accurate, clear, and comprehensive plant pathology diagnostic report 
         promptText,
       ];
 
-      try {
-        const response = await client.models.generateContent({
-          model: this.primaryModel,
-          contents,
-          config: { systemInstruction },
-        });
-        responseText = response.text || '';
-      } catch (primaryErr: any) {
-        this.logger.warn(`Primary model ${this.primaryModel} vision analysis failed (${primaryErr?.message}). Retrying fallback ${this.fallbackModel}...`);
-        usedModel = this.fallbackModel;
-        const response = await client.models.generateContent({
-          model: this.fallbackModel,
-          contents,
-          config: { systemInstruction },
-        });
-        responseText = response.text || '';
-      }
-
+      const { text: responseText, model: usedModel } = await this.generateWithModelFallback(
+        client,
+        contents,
+        { systemInstruction },
+        'disease_vision',
+      );
       const diagnosis = responseText || 'Unable to analyze image.';
       return { diagnosis, model: usedModel };
     } catch (error: any) {

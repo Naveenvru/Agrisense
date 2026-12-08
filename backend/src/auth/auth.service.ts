@@ -1,17 +1,13 @@
-import {
-  Injectable,
-  ConflictException,
-  UnauthorizedException,
-  BadRequestException,
-} from '@nestjs/common';
+import { Injectable, ConflictException, Optional, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { User, UserRole } from '../users/user.entity';
 import * as bcrypt from 'bcrypt';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EventBusService } from '../common/events/event-bus.service';
 
 @Injectable()
 export class AuthService {
@@ -24,7 +20,22 @@ export class AuthService {
     private usersService: UsersService,
     private jwtService: JwtService,
     private notificationsService: NotificationsService,
+    @Optional() private readonly eventBus?: EventBusService,
   ) {}
+
+  private notifyAuthenticated(user: User): void {
+    if (!this.eventBus) return;
+    void this.eventBus
+      .publish({
+        type: 'user.authenticated',
+        id: randomUUID(),
+        source: 'AuthService',
+        occurredAt: new Date(),
+        version: 1,
+        payload: { userId: user.id, role: user.role },
+      })
+      .catch(() => {});
+  }
 
   async register(registerDto: RegisterDto): Promise<Omit<User, 'passwordHash'>> {
     if (![UserRole.FARMER, UserRole.BUYER].includes(registerDto.role)) {
@@ -78,6 +89,7 @@ export class AuthService {
     }
 
     await this.usersService.updateLastLogin(user.id);
+    this.notifyAuthenticated(user);
 
     const payload = { sub: user.id, email: user.email, role: user.role, tokenVersion: user.tokenVersion ?? 0 };
     const { passwordHash: _, ...result } = user;
@@ -163,6 +175,7 @@ export class AuthService {
     }
 
     const { passwordHash: _passwordHash, ...safeUser } = user;
+    this.notifyAuthenticated(user);
     return {
       accessToken: this.generateToken(user).accessToken,
       user: safeUser,

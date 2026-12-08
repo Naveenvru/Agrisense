@@ -187,6 +187,7 @@ export class FarmerCropsService {
       sourceModule: 'crop-calendar-templates',
       reason: 'Loaded verified crop-template tasks because AI generation was unavailable.',
       generationMethod: 'template',
+      notify: true,
       tasks,
     });
     return result.added;

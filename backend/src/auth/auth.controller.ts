@@ -3,6 +3,7 @@ import {
   Post,
   Body,
   Get,
+  Optional,
   UseGuards,
   Req,
   HttpCode,
@@ -12,6 +13,7 @@ import {
   UnauthorizedException,
   BadRequestException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from './auth.service';
@@ -21,6 +23,10 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { UsersService } from '../users/users.service';
 import type { Response } from 'express';
 import { GoogleLinkGuard } from './guards/google-link.guard';
+import {
+  GoogleLoginGuard,
+  verifyAndConsumeOAuthLoginState,
+} from './guards/google-login.guard';
 import { SettingsService } from '../settings/settings.service';
 import { AuthRateLimit, AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
 
@@ -31,6 +37,7 @@ export class AuthController {
     private authService: AuthService,
     private usersService: UsersService,
     private settingsService: SettingsService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   @ApiOperation({ summary: 'Register a new farmer or buyer account' })
@@ -51,7 +58,7 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Initiate Google OAuth' })
-  @UseGuards(AuthRateLimitGuard, AuthGuard('google'))
+  @UseGuards(AuthRateLimitGuard, GoogleLoginGuard)
   @AuthRateLimit(15, 60_000)
   @Get('google')
   async googleAuth() {
@@ -59,8 +66,9 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Google OAuth callback' })
+  @UseGuards(AuthRateLimitGuard, AuthGuard('google'))
+  @AuthRateLimit(20, 60_000)
   @Get('google/callback')
-  @UseGuards(AuthGuard('google'))
   async googleAuthRedirect(@Req() req: any, @Res() res: Response) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -68,10 +76,17 @@ export class AuthController {
     const oauthUser = req.user;
     const state = req.query?.state;
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
-    if (state) {
-      await this.settingsService.completeGoogleLink(String(state), oauthUser.googleId);
+    if (typeof state === 'string' && /^[a-f0-9]{64}$/i.test(state)) {
+      await this.settingsService.completeGoogleLink(state, oauthUser.googleId);
       res.redirect(`${frontendUrl}/settings?google=connected`);
       return;
+    }
+
+    if (!verifyAndConsumeOAuthLoginState(state, this.configService)) {
+      throw new UnauthorizedException('Invalid or expired Google OAuth state.');
+    }
+    if (typeof res.clearCookie === 'function') {
+      res.clearCookie('agrisense_oauth_state');
     }
 
     if (!oauthUser?.email || !oauthUser?.emailVerified) {

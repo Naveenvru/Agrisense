@@ -61,6 +61,8 @@ class DiseasePredictor:
         self.model = None
         self.gradcam_model = None
         self.model_loaded = False
+        self.checksum_verified = False
+        self.is_production_approved = False
         self.load_error: Optional[str] = None
         self._tf: Any = None
         self._keras: Any = None
@@ -68,7 +70,9 @@ class DiseasePredictor:
         try:
             registration = self._load_approved_registration()
             self.model_record = registration
-            self.model_status = str(registration.get("status", "UNREGISTERED"))
+            raw_status = str(registration.get("status", "UNREGISTERED"))
+            self.is_production_approved = raw_status == "APPROVED" and approved_model_is_deployable(registration, self.model_root)
+            self.model_status = raw_status if self.is_production_approved else "CANDIDATE_OPT_IN"
             if model_path is None:
                 registered_path = (self.model_root / str(registration["artifact_path"])).resolve()
                 registered_path.relative_to(self.model_root.resolve())
@@ -77,6 +81,13 @@ class DiseasePredictor:
                 raise ValueError("An explicit disease model path must match the approved registry artifact path.")
             if registration.get("artifact_sha256") != MODEL_CHECKPOINT_SHA256:
                 raise ValueError("The approved registry SHA-256 does not match the pinned disease artifact.")
+            if not os.getenv("KERAS_HOME"):
+                keras_fallback = base_dir / ".keras_cache"
+                try:
+                    keras_fallback.mkdir(parents=True, exist_ok=True)
+                    os.environ["KERAS_HOME"] = str(keras_fallback)
+                except OSError:
+                    pass
             import tensorflow as tf
             import tf_keras as keras
 
@@ -88,6 +99,7 @@ class DiseasePredictor:
             actual_hash = self._sha256(self.model_path)
             if actual_hash != MODEL_CHECKPOINT_SHA256:
                 raise ValueError("The EfficientNet-B4 checkpoint SHA-256 does not match the pinned artifact.")
+            self.checksum_verified = True
 
             model = keras.models.load_model(
                 self.model_path,
@@ -170,6 +182,12 @@ class DiseasePredictor:
             "license": MODEL_LICENSE,
             "device": "CPU",
             "available": self.model_loaded,
+            "process_running": True,
+            "artifact_exists": self.model_path.is_file(),
+            "artifact_checksum_verified": self.checksum_verified,
+            "model_loaded": self.model_loaded,
+            "inference_ready": bool(self.model_loaded and self.model is not None),
+            "is_production_approved": self.is_production_approved,
             "unavailable_reason": None if self.model_loaded else (
                 self.load_error or "The pinned EfficientNet-B4 checkpoint could not be loaded or validated."
             ),
@@ -287,6 +305,14 @@ class DiseasePredictor:
         if not approved_model_is_deployable(registration, self.model_root):
             status = registration.get("status", "UNREGISTERED")
             self.model_status = str(status)
+            allow_candidate = os.getenv("AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL", "false").strip().lower() in {
+                "1", "true", "yes", "on",
+            }
+            if allow_candidate and status == "CANDIDATE" and registration.get("artifact_sha256") == MODEL_CHECKPOINT_SHA256:
+                logger.warning(
+                    "AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL is enabled: loading SHA-256 verified candidate disease model for non-production screening/testing."
+                )
+                return registration
             raise ValueError(f"Disease model status is {status}; verified APPROVED provenance is required.")
         return registration
 
@@ -304,11 +330,12 @@ class DiseasePredictor:
         if self.gradcam_model is None or self._tf is None:
             raise RuntimeError("Grad-CAM model is unavailable.")
         tf = self._tf
-        tensor = tf.convert_to_tensor(input_tensor)
-        with tf.GradientTape() as tape:
-            feature_maps, probabilities = self.gradcam_model(tensor, training=False)
-            class_score = probabilities[:, class_index]
-        gradients = tape.gradient(class_score, feature_maps)
+        with tf.device("/CPU:0"):
+            tensor = tf.convert_to_tensor(input_tensor)
+            with tf.GradientTape() as tape:
+                feature_maps, probabilities = self.gradcam_model(tensor, training=False)
+                class_score = probabilities[:, class_index]
+            gradients = tape.gradient(class_score, feature_maps)
         if gradients is None:
             raise RuntimeError("No gradients were produced for the selected class.")
 

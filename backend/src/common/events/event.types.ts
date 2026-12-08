@@ -26,6 +26,8 @@ export type DomainEventType =
   | 'harvest.delayed'
   | 'harvest.completed'
   | 'harvest.readiness.alert'
+  // Disease & Crop Health
+  | 'disease.detected'
   // Yield Intelligence (Phase 12)
   | 'yield.predicted'
   | 'yield.updated'
@@ -42,6 +44,8 @@ export type DomainEventType =
   | 'demand.updated'
   | 'demand.warning'
   | 'demand.completed'
+  // Auth & session
+  | 'user.authenticated'
   // System
   | 'system.data.cleanup.completed'
   | 'system.archive.completed';

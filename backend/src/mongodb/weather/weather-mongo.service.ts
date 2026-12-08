@@ -30,7 +30,11 @@ export class WeatherMongoService {
 
   async getLatestWeather(locationId: string): Promise<WeatherHistory | null> {
     return this.weatherHistoryModel
-      .findOne({ locationId })
+      .findOne({
+        locationId,
+        source: 'openweather',
+        $or: [{ weatherType: 'current' }, { weatherType: { $exists: false } }],
+      })
       .sort({ timestamp: -1 })
       .exec();
   }

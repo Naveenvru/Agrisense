@@ -84,6 +84,7 @@ export function DiseasePage() {
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [result, setResult] = useState<{ inference: DiseaseInference; notes: string } | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
 
   useEffect(() => {
@@ -130,6 +131,7 @@ export function DiseasePage() {
       const compressed = await compressImage(rawDataUrl);
       setSelectedImage(compressed);
       setResult(null);
+      setScanError(null);
     };
     reader.readAsDataURL(file);
   };
@@ -182,6 +184,7 @@ export function DiseasePage() {
   const clearSelection = () => {
     setSelectedImage(null);
     setResult(null);
+    setScanError(null);
     stopCamera();
   };
 
@@ -199,6 +202,7 @@ export function DiseasePage() {
     setIsScanning(true);
     setUploadProgress(0);
     setResult(null);
+    setScanError(null);
 
     try {
       const inference = await diseaseService.analyzeImage({
@@ -223,8 +227,12 @@ export function DiseasePage() {
 
       setScanHistory((prev) => [historyItem, ...prev.slice(0, 5)]);
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { message?: string } }; message?: string };
-      const msg = e?.response?.data?.message || e?.message || 'Failed to scan image. Please try again.';
+      const e = err as { response?: { data?: { message?: string | string[] } }; message?: string };
+      const rawMsg = e?.response?.data?.message;
+      const msg = Array.isArray(rawMsg)
+        ? rawMsg.join('; ')
+        : rawMsg || e?.message || 'Failed to scan image. Please try again.';
+      setScanError(msg);
       toast.error(msg);
       console.error('Disease scan error:', err);
     } finally {
@@ -440,6 +448,17 @@ export function DiseasePage() {
 
         {/* Right Column: Diagnostic Results & Pathology Report */}
         <div className="lg:col-span-7 space-y-6">
+          {scanError && !isScanning && (
+            <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-text-primary flex items-start justify-between gap-3">
+              <div>
+                <p className="font-semibold text-red-400">Disease detection request could not be completed</p>
+                <p className="mt-1 text-text-secondary">{scanError}</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => setScanError(null)}>
+                Dismiss
+              </Button>
+            </div>
+          )}
           {!result && !isScanning && (
             <Card className="glass border-dashed p-12 flex flex-col items-center justify-center text-center h-full min-h-[400px]">
               <div className="p-4 bg-primary/10 rounded-full mb-4 text-primary">
