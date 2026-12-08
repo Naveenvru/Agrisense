@@ -38,6 +38,7 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
   const [selectedLanguage, setSelectedLanguage] = useState('en');
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState<string>(() => `conv_${Date.now()}`);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { openModal } = useModal();
   const { user } = useAuth();
@@ -129,10 +130,13 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
     }]);
 
     try {
+      const scopedConvId = user?.id ? `user:${user.id}:${conversationId}` : conversationId;
       const result = await aiGatewayService.sendRagChat(
         trimmed,
         historyPayload,
-        selectedLanguage
+        selectedLanguage,
+        undefined,
+        scopedConvId
       );
 
       setChatHistory(prev => prev.map(msg => 
@@ -183,14 +187,29 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
       title: 'Clear Chat History',
       message: 'Are you sure you want to clear your conversation with AgriSense AI?',
       confirmText: 'Clear',
-      onConfirm: () => setChatHistory([])
+      onConfirm: async () => {
+        const scopedConvId = user?.id ? `user:${user.id}:${conversationId}` : conversationId;
+        try {
+          await aiGatewayService.deleteConversation(scopedConvId);
+        } catch {
+          // Proceed clearing local UI state even if session was not persisted remotely yet
+        }
+        setChatHistory([]);
+        setConversationId(`conv_${Date.now()}`);
+      }
     });
   };
 
-  // Simple Markdown Renderer
+  // HTML-escaped Markdown Renderer (prevents XSS from untrusted retrieved text)
+  const escapeHtml = (unsafe: string) =>
+    unsafe
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
   const renderMarkdown = (text: string) => {
     return text.split('\n').map((line, i) => {
-      let formattedLine = line.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+      const formattedLine = escapeHtml(line).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
       if (formattedLine.startsWith('### ')) {
         return <h4 key={i} className="text-sm font-bold text-primary mt-2 mb-1" dangerouslySetInnerHTML={{ __html: formattedLine.substring(4) }} />;
       }

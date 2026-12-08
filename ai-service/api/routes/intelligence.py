@@ -7,33 +7,22 @@ Endpoints for conversational assistance, ChromaDB semantic search, and bilingual
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from src.llm.provider import DeterministicAgronomicEngine, get_llm_provider
-from src.rag.agricultural_kb import AgriculturalRAG
+from api.routes.rag import get_chain as get_unified_chain, get_kb as get_unified_kb
 from src.reports.report_generator import BilingualReportGenerator
-from src.langchain_agents.agricultural_chain import AgriculturalLangChainAgent
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["Agricultural Intelligence & RAG"])
 
-_rag_instance: Optional[AgriculturalRAG] = None
-_chain_instance: Optional[AgriculturalLangChainAgent] = None
+
+def get_rag():
+    return get_unified_kb()
 
 
-def get_rag() -> AgriculturalRAG:
-    global _rag_instance
-    if _rag_instance is None:
-        _rag_instance = AgriculturalRAG()
-    return _rag_instance
-
-
-def get_chain() -> AgriculturalLangChainAgent:
-    global _chain_instance
-    if _chain_instance is None:
-        _chain_instance = AgriculturalLangChainAgent(rag_instance=get_rag())
-    return _chain_instance
+def get_chain():
+    return get_unified_chain()
 
 
 # --- Pydantic Schemas ---
@@ -77,12 +66,20 @@ class DiseaseReportRequest(BaseModel):
 
 # --- Endpoints ---
 @router.post("/rag/query")
-def query_agricultural_rag(req: RagQueryRequest):
-    rag = get_rag()
-    results = rag.query_knowledge(
+def query_agricultural_rag(
+    req: RagQueryRequest,
+    x_agrisense_user_id: Optional[str] = Header(default=None, alias="X-AgriSense-User-Id"),
+    x_agrisense_user_role: Optional[str] = Header(default=None, alias="X-AgriSense-User-Role"),
+):
+    kb = get_rag()
+    caller_id = x_agrisense_user_id if isinstance(x_agrisense_user_id, str) else None
+    caller_role = x_agrisense_user_role if isinstance(x_agrisense_user_role, str) else None
+    results = kb.query_knowledge(
         query_text=req.query,
         n_results=req.n_results,
         crop_filter=req.crop_filter,
+        caller_id=caller_id,
+        caller_role=caller_role,
     )
     return {
         "query": req.query,
@@ -93,23 +90,32 @@ def query_agricultural_rag(req: RagQueryRequest):
 
 
 @router.post("/chat")
-def agricultural_chat(req: ChatRequest):
+def agricultural_chat(
+    req: ChatRequest,
+    x_agrisense_user_id: Optional[str] = Header(default=None, alias="X-AgriSense-User-Id"),
+    x_agrisense_user_role: Optional[str] = Header(default=None, alias="X-AgriSense-User-Role"),
+):
     query_text = req.prompt or req.message or "Hello"
     chain = get_chain()
+    caller_id = x_agrisense_user_id if isinstance(x_agrisense_user_id, str) else None
+    caller_role = x_agrisense_user_role if isinstance(x_agrisense_user_role, str) else None
     result = chain.run(
         question=query_text,
         history=req.history,
         crop_filter=req.crop,
-        prefer_gemini=True,
+        language_override=req.language,
+        caller_id=caller_id,
+        caller_role=caller_role,
     )
     return {
-        "reply": result["text"],
+        "reply": result["reply"],
         "text": result["text"],
         "model": result["model"],
         "intent": result["intent"],
-        "language": req.language or "en",
+        "language": result.get("language", req.language or "en"),
         "citations": result["citations"],
         "matched_documents_count": result.get("matched_documents_count", 0),
+        "abstained": result.get("abstained", False),
     }
 
 

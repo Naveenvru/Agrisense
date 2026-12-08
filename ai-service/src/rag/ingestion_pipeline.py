@@ -6,14 +6,16 @@ Production ingestion pipeline supporting:
 - Semantic text chunking (500–800 words / tokens with configurable overlap)
 - Automatic language detection (Kannada, Hindi, English, etc.)
 - Metadata extraction (crop, category, topic, publisher, source)
-- Memory-safe batch upserting into ChromaDB 'agrisense_bge_m3_v1'
+- Memory-safe batch upserting into ChromaDB 'agrisense_bge_m3_v3'
 """
 
 import csv
+import hashlib
 import io
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -193,24 +195,58 @@ class DocumentIngestionPipeline:
         crop: Optional[str] = None,
         category: Optional[str] = None,
         language: Optional[str] = None,
+        owner_id: Optional[str] = None,
+        access_scope: str = "global",
+        allow_update: bool = True,
     ) -> Dict[str, Any]:
-        """Ingests raw text by chunking, annotating metadata, and storing in ChromaDB."""
-        if not content.strip():
+        """Ingests raw text with SHA-256 deduplication, chunk cleanup on update, timestamps, and access scope."""
+        normalized_content = (content or "").strip()
+        if not normalized_content:
             return {"success": False, "chunks_ingested": 0, "message": "Content is empty."}
 
+        scope = "farmer_private" if access_scope == "farmer_private" or (owner_id and access_scope != "global") else "global"
+        owner_str = str(owner_id or "")
+        content_sha256 = hashlib.sha256(normalized_content.encode("utf-8")).hexdigest()
+
+        existing_dups = self.kb.find_by_content_hash(content_sha256, access_scope=scope, owner_id=owner_str)
+        if existing_dups:
+            return {
+                "success": True,
+                "duplicate_skipped": True,
+                "document_id": existing_dups[0],
+                "title": title,
+                "chunks_ingested": 0,
+                "total_collection_count": self.kb.count(),
+                "message": "Duplicate document content already indexed in collection.",
+            }
+
         # Auto-infer missing metadata
-        inferred = infer_metadata(content, filename=title)
+        inferred = infer_metadata(normalized_content, filename=title)
         crop_final = crop or inferred["crop"]
         category_final = category or inferred["category"]
         lang_final = language or inferred["language"]
 
-        chunks = chunk_text(content, chunk_size=600, overlap=80)
-        base_id = re.sub(r"[^\w\-_]", "_", title.lower())[:40]
+        chunks = chunk_text(normalized_content, chunk_size=600, overlap=80)
+        base_id = re.sub(r"[^\w\-_]", "_", title.lower())[:32]
+        scope_prefix = f"u_{re.sub(r'[^\\w-]', '', owner_str)[:12]}_" if scope == "farmer_private" and owner_str else ""
+        doc_key = f"ingest_{scope_prefix}{base_id}"
 
+        # Clean up previous chunks for this same document key if updating so stale chunks never persist
+        if allow_update:
+            try:
+                existing_rows = self.kb.collection.get(where={"document_id": doc_key}, include=[])
+                old_ids = list(existing_rows.get("ids") or [])
+                if old_ids:
+                    self.kb.collection.delete(ids=old_ids)
+            except Exception:
+                pass
+
+        now_iso = datetime.now(timezone.utc).isoformat()
         ingested_count = 0
         for idx, chunk in enumerate(chunks):
-            chunk_id = f"ingest_{base_id}_{idx}"
+            chunk_id = f"{doc_key}_{idx}"
             metadata = {
+                "document_id": doc_key,
                 "title": f"{title} (Part {idx + 1}/{len(chunks)})",
                 "publisher": publisher,
                 "source_url": source_url,
@@ -220,16 +256,26 @@ class DocumentIngestionPipeline:
                 "language": lang_final,
                 "district": "",
                 "season": "",
+                "access_scope": scope,
+                "owner_id": owner_str,
+                "content_sha256": content_sha256,
+                "ingested_at": now_iso,
+                "updated_at": now_iso,
             }
             if self.kb.add_custom_document(doc_id=chunk_id, content=chunk, metadata=metadata):
                 ingested_count += 1
 
         return {
             "success": True,
+            "duplicate_skipped": False,
+            "document_id": doc_key,
             "title": title,
             "crop": crop_final,
             "category": category_final,
             "language": lang_final,
+            "access_scope": scope,
+            "owner_id": owner_str or None,
+            "content_sha256": content_sha256,
             "chunks_ingested": ingested_count,
             "total_collection_count": self.kb.count(),
         }

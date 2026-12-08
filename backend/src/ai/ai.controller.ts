@@ -29,13 +29,33 @@ export class AiController {
     return this.aiMlClient.checkHealth();
   }
 
+  private async resolveConsent(userId: string): Promise<{ aiEnabled: boolean; personalizationEnabled: boolean }> {
+    if (!this.settings || typeof this.settings.findOne !== 'function') {
+      return { aiEnabled: true, personalizationEnabled: false };
+    }
+    const settings = await this.settings.findOne({ where: { userId } });
+    if (settings && settings.aiAssistanceEnabled === false) {
+      throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
+    }
+    if (!settings) {
+      throw new ForbiddenException('AI assistance consent has not been enabled. Enable it in Settings > AI Preferences to continue.');
+    }
+    return {
+      aiEnabled: Boolean(settings.aiAssistanceEnabled),
+      personalizationEnabled: Boolean(settings.personalizedRecommendationsEnabled),
+    };
+  }
+
   @Post('chat')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Chat with AgriSense AI and retrieve verified commodity data when available' })
   async chat(@Req() req: any, @Body() dto: AiChatDto) {
-    const settings = await this.settings.findOne({ where: { userId: req.user.id } });
-    if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
-    const data = await this.applicationChat.answer(req.user.id, dto.prompt, dto.history);
+    const consent = await this.resolveConsent(req.user.id);
+    const data = await this.applicationChat.answer(req.user.id, dto.prompt, dto.history, {
+      conversationId: dto.conversationId,
+      includePersonalContext: consent.personalizationEnabled,
+      userRole: req.user.role,
+    });
     return { success: true, data };
   }
 
@@ -43,8 +63,7 @@ export class AiController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Retrieve multi-horizon machine learning price forecast from Python ML service' })
   async forecast(@Req() req: any, @Body() dto: ForecastRequestDto) {
-    const settings = await this.settings.findOne({ where: { userId: req.user.id } });
-    if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
+    await this.resolveConsent(req.user.id);
     const data = await this.aiMlClient.getForecast(dto);
     return { success: true, data };
   }
@@ -53,7 +72,11 @@ export class AiController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Query verified ICAR / agronomic documents via ChromaDB vector store' })
   async queryRag(@Req() req: any, @Body() body: { query: string; cropFilter?: string; nResults?: number }) {
-    const data = await this.aiMlClient.queryRag(body.query, body.cropFilter, body.nResults);
+    await this.resolveConsent(req.user.id);
+    const data = await this.aiMlClient.searchRag(body.query, body.nResults ?? 3, body.cropFilter, undefined, undefined, {
+      userId: req.user.id,
+      userRole: req.user.role,
+    });
     return { success: true, data };
   }
 
@@ -61,29 +84,38 @@ export class AiController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Run EfficientNet-B4 foliar symptom classification and Grad-CAM on uploaded leaf' })
   async detectDisease(@Req() req: any, @Body() body: { imageBase64: string; cropName?: string }) {
-    const settings = await this.settings.findOne({ where: { userId: req.user.id } });
-    if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
+    await this.resolveConsent(req.user.id);
     const data = await this.aiMlClient.predictDisease(body.imageBase64, body.cropName);
     return { success: true, data };
   }
 
-  // --- Offline Multilingual RAG Endpoints (Phase 7) ---
+  // --- Offline Multilingual RAG Endpoints (Phase 7 & 8) ---
 
   @Post('rag/chat')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Conversational offline RAG query grounded in BGE-M3 ChromaDB' })
+  @ApiOperation({ summary: 'Conversational RAG query grounded in unified ChromaDB with citations' })
   async chatRag(@Req() req: any, @Body() body: { message: string; conversationId?: string; history?: any[]; cropFilter?: string; categoryFilter?: string; language?: string }) {
-    const settings = await this.settings.findOne({ where: { userId: req.user.id } });
-    if (settings && settings.aiAssistanceEnabled === false) throw new ForbiddenException('AI assistance is turned off. Enable it in Settings > AI Preferences to continue.');
-    const data = await this.applicationChat.answer(req.user.id, body.message, body.history);
+    const consent = await this.resolveConsent(req.user.id);
+    const data = await this.applicationChat.answer(req.user.id, body.message, body.history, {
+      conversationId: body.conversationId,
+      includePersonalContext: consent.personalizationEnabled,
+      cropFilter: body.cropFilter,
+      categoryFilter: body.categoryFilter,
+      language: body.language,
+      userRole: req.user.role,
+    });
     return { success: true, data };
   }
 
   @Post('rag/search')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Raw semantic vector search across agrisense_bge_m3_v1' })
+  @ApiOperation({ summary: 'Raw semantic vector search across unified KB' })
   async searchRag(@Req() req: any, @Body() body: { query: string; nResults?: number; cropFilter?: string; categoryFilter?: string; languageFilter?: string }) {
-    const data = await this.aiMlClient.searchRag(body.query, body.nResults, body.cropFilter, body.categoryFilter, body.languageFilter);
+    await this.resolveConsent(req.user.id);
+    const data = await this.aiMlClient.searchRag(body.query, body.nResults, body.cropFilter, body.categoryFilter, body.languageFilter, {
+      userId: req.user.id,
+      userRole: req.user.role,
+    });
     return { success: true, data };
   }
 
@@ -119,5 +151,11 @@ export class AiController {
   @ApiOperation({ summary: 'Clear conversation memory session' })
   async deleteRagConversation(@Param('id') id: string, @Req() req: any) {
     return this.aiMlClient.deleteRagConversation(id, req.user.id, req.user.role);
+  }
+
+  @Delete('conversations/:id')
+  @ApiOperation({ summary: 'Clear AI conversation memory session' })
+  async deleteConversation(@Param('id') id: string, @Req() req: any) {
+    return this.deleteRagConversation(id, req);
   }
 }

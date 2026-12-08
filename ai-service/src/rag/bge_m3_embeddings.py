@@ -153,22 +153,64 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
         self,
         model_name: str = "BAAI/bge-m3",
         use_hf_if_available: bool = True,
-        batch_size: int = 8,
+        batch_size: int = 1,
     ):
         self.model_name = model_name
-        self.batch_size = max(1, min(batch_size, 16))
+        configured_batch_size = int(os.getenv("BGE_M3_BATCH_SIZE", str(batch_size)))
+        self.batch_size = max(1, min(configured_batch_size, 16))
         self.dimension = BGE_M3_DIMENSION
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.required = os.getenv("BGE_M3_REQUIRED", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        precision = os.getenv("BGE_M3_PRECISION", "float16").strip().lower()
+        precision_dtypes = {
+            "float16": torch.float16,
+            "float32": torch.float32,
+        }
+        if precision not in precision_dtypes:
+            raise ValueError("BGE_M3_PRECISION must be float16 or float32.")
+        self.precision = precision
+        self._torch_dtype = precision_dtypes[precision]
         self._hf_model = None
+        self.load_error: Optional[str] = None
         self._fallback_embedder = MultilingualDeterministicDenseEmbedder(dimension=self.dimension)
 
         # Attempt lazy initialization of sentence-transformers / transformers if permitted
         if use_hf_if_available and os.getenv("OFFLINE_MODE", "true").lower() != "strict_offline_no_hf":
             self._try_load_hf_model()
+        elif self.required:
+            raise RuntimeError(
+                "BGE-M3 is required but Hugging Face model loading is disabled."
+            )
 
-    @staticmethod
-    def name() -> str:
-        return "agrisense_bge_m3_v1"
+        if self.required and self._hf_model is None:
+            raise RuntimeError(
+                "BGE-M3 is required but the sentence-transformers model did not load."
+            )
+
+    @property
+    def active_backend(self) -> str:
+        return "sentence-transformers" if self._hf_model is not None else "deterministic_fallback"
+
+    @property
+    def is_neural_model(self) -> bool:
+        return self._hf_model is not None
+
+    @property
+    def provenance_label(self) -> str:
+        if self._hf_model is not None:
+            return f"{self.model_name} (neural 1024-dim dense)"
+        return f"Lexical N-Gram Hash Fallback ({self.dimension}-dim, non-neural; {self.model_name} unavailable)"
+
+    def name(self) -> str:
+        return (
+            "agrisense_bge_m3_sentence_transformers_v3"
+            if self.active_backend == "sentence-transformers"
+            else "agrisense_deterministic_multilingual_v1"
+        )
 
     def get_config(self) -> Dict[str, Any]:
         return {
@@ -180,20 +222,39 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
     def _try_load_hf_model(self):
         try:
             from sentence_transformers import SentenceTransformer  # type: ignore
+
             local_only = os.getenv("ALLOW_HF_DOWNLOAD", "false").lower() != "true"
             logger.info(f"Attempting to load {self.model_name} on {self.device} (local_files_only={local_only})...")
             self._hf_model = SentenceTransformer(
                 self.model_name,
                 device=self.device,
                 local_files_only=local_only,
+                model_kwargs={
+                    "torch_dtype": self._torch_dtype,
+                    "low_cpu_mem_usage": True,
+                },
             )
-            logger.info(f"Successfully loaded {self.model_name} into memory.")
-        except Exception as e:
+            self._hf_model.max_seq_length = min(
+                512,
+                int(getattr(self._hf_model, "max_seq_length", 512)),
+            )
             logger.info(
-                f"SentenceTransformer {self.model_name} not loaded ({e}). "
+                "Loaded %s with %s precision on %s.",
+                self.model_name,
+                self.precision,
+                self.device,
+            )
+        except Exception as error:
+            self._hf_model = None
+            self.load_error = f"{type(error).__name__}: {error}"
+            if self.required:
+                raise RuntimeError(
+                    f"Required embedding model {self.model_name} could not be loaded."
+                ) from error
+            logger.info(
+                f"SentenceTransformer {self.model_name} not loaded ({error}). "
                 "Operating with 1024-dim deterministic multilingual embedding engine."
             )
-            self._hf_model = None
 
     def __call__(self, input: Documents) -> Embeddings:
         """
@@ -212,8 +273,15 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
                     normalize_embeddings=True,
                 )
                 return [e.tolist() for e in embeddings]
-            except Exception as e:
-                logger.warning(f"Error in HF embedding inference: {e}. Falling back to deterministic engine.")
+            except Exception as error:
+                if self.required:
+                    raise RuntimeError(
+                        f"Required embedding model {self.model_name} failed during inference."
+                    ) from error
+                logger.warning(
+                    "Error in HF embedding inference: %s. Falling back to deterministic engine.",
+                    error,
+                )
 
         # Deterministic Multilingual 1024-dim Dense Embedder
         embeddings_list: List[List[float]] = []

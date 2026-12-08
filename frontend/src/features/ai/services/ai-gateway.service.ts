@@ -44,7 +44,8 @@ export const aiGatewayService = {
     message: string,
     history?: AiChatHistoryMessage[],
     language?: string,
-    cropFilter?: string
+    cropFilter?: string,
+    conversationId?: string
   ): Promise<AiChatResult> => {
     try {
       const response = await apiClient.post<any>('/ai/rag/chat', {
@@ -52,6 +53,7 @@ export const aiGatewayService = {
         history,
         language,
         cropFilter,
+        conversationId,
       });
       const d = response.data?.data || {};
       return {
@@ -71,6 +73,11 @@ export const aiGatewayService = {
         language: language || 'en',
       };
     }
+  },
+
+  deleteConversation: async (conversationId: string): Promise<void> => {
+    if (!conversationId) return;
+    await apiClient.delete(`/ai/rag/conversations/${encodeURIComponent(conversationId)}`);
   },
 
   getRagHealth: async () => {

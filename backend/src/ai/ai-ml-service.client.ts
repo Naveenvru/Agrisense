@@ -235,17 +235,40 @@ export class AiMlServiceClient {
     }
   }
 
-  async chat(prompt: string, history?: any[]): Promise<{ text: string; model: string; intent: string; citations?: any[]; language?: string }> {
+  async chat(
+    prompt: string,
+    history?: any[],
+    identity?: { userId?: string; userRole?: string; conversationId?: string },
+  ): Promise<{
+    text: string;
+    model: string;
+    intent: string;
+    citations?: any[];
+    language?: string;
+    abstained?: boolean;
+    fallbackUsed?: boolean;
+    fallbackReason?: string;
+  }> {
     try {
+      const headers = this.getServiceHeaders({
+        'Content-Type': 'application/json',
+        ...(identity?.userId ? { 'X-AgriSense-User-Id': identity.userId } : {}),
+        ...(identity?.userRole ? { 'X-AgriSense-User-Role': identity.userRole } : {}),
+      });
       // First attempt primary Offline Multilingual RAG endpoint
       const res = await fetch(`${this.baseUrl}/api/rag/chat`, {
         method: 'POST',
-        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
+        headers,
         body: JSON.stringify({
           message: prompt,
+          conversation_id: identity?.conversationId,
           history,
         }),
       });
+
+      if (res.status === 401 || res.status === 403) {
+        throw new ForbiddenException('Not authorized to access or update this conversation.');
+      }
 
       if (res.ok) {
         const d: any = await res.json();
@@ -255,13 +278,16 @@ export class AiMlServiceClient {
           intent: 'agricultural_rag_chat',
           citations: d.citations || [],
           language: d.language || 'en',
+          abstained: Boolean(d.abstained),
+          fallbackUsed: Boolean(d.fallback_used),
+          fallbackReason: d.fallback_reason,
         };
       }
 
       // Fallback to legacy microservice chat route
       const legacyRes = await fetch(`${this.baseUrl}/chat`, {
         method: 'POST',
-        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
+        headers,
         body: JSON.stringify({
           prompt,
           message: prompt,
@@ -280,8 +306,12 @@ export class AiMlServiceClient {
         intent: d.intent || 'agricultural_chat',
         citations: d.citations || [],
         language: d.language || 'en',
+        abstained: Boolean(d.abstained),
+        fallbackUsed: Boolean(d.fallback_used),
+        fallbackReason: d.fallback_reason,
       };
     } catch (err: any) {
+      if (err instanceof HttpException) throw err;
       this.logger.warn(`AI Chat request to microservice failed: ${err.message}`);
       throw new Error('AI chat is unavailable because no grounded AI provider returned a response.');
     }
@@ -296,11 +326,17 @@ export class AiMlServiceClient {
     cropFilter?: string;
     categoryFilter?: string;
     language?: string;
+    userId?: string;
+    userRole?: string;
   }): Promise<any> {
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/chat`, {
         method: 'POST',
-        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
+        headers: this.getServiceHeaders({
+          'Content-Type': 'application/json',
+          ...(payload.userId ? { 'X-AgriSense-User-Id': payload.userId } : {}),
+          ...(payload.userRole ? { 'X-AgriSense-User-Role': payload.userRole } : {}),
+        }),
         body: JSON.stringify({
           message: payload.message,
           conversation_id: payload.conversationId,
@@ -310,19 +346,34 @@ export class AiMlServiceClient {
           language: payload.language,
         }),
       });
+      if (res.status === 401 || res.status === 403) {
+        throw new ForbiddenException('Not authorized for this RAG conversation.');
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       return await res.json();
     } catch (err: any) {
+      if (err instanceof HttpException) throw err;
       this.logger.warn(`chatRag failed (${err.message})`);
       throw new Error('Offline RAG is unavailable because the AI service did not return a grounded response.');
     }
   }
 
-  async searchRag(query: string, nResults: number = 3, cropFilter?: string, categoryFilter?: string, languageFilter?: string): Promise<any> {
+  async searchRag(
+    query: string,
+    nResults: number = 3,
+    cropFilter?: string,
+    categoryFilter?: string,
+    languageFilter?: string,
+    identity?: { userId?: string; userRole?: string },
+  ): Promise<any> {
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/search`, {
         method: 'POST',
-        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
+        headers: this.getServiceHeaders({
+          'Content-Type': 'application/json',
+          ...(identity?.userId ? { 'X-AgriSense-User-Id': identity.userId } : {}),
+          ...(identity?.userRole ? { 'X-AgriSense-User-Role': identity.userRole } : {}),
+        }),
         body: JSON.stringify({
           query,
           n_results: nResults,
@@ -421,56 +472,5 @@ export class AiMlServiceClient {
       throw new ServiceUnavailableException(`AI RAG conversation delete failed (HTTP ${res.status}).`);
     }
     return await res.json();
-  }
-
-  private fallbackAgronomicChat(prompt: string): { text: string; model: string; intent: string; citations?: any[] } {
-    const trimmed = prompt.trim();
-    const norm = trimmed.toLowerCase();
-    const isKannada = /[\u0C80-\u0CFF]/.test(prompt);
-
-    // 1. Direct Greetings Recognition
-    if (/^(hi|hello|hey|heya|howdy|hola|greetings|namaskara|namaste|vannakkam|vanakkam|ನಮಸ್ಕಾರ|ಹಲೋ|ಹೇ|ಶುಭೋದಯ|नमस्ते|नमस्कार|हेलो|हाय|வணக்கம்)[\s!.,?]*$/i.test(norm) ||
-        (norm.split(/\s+/).length <= 2 && /^(hi|hello|hey|namaskara|ನಮಸ್ಕಾರ|ಹಲೋ)/i.test(norm))) {
-      const text = isKannada
-        ? `ನಮಸ್ಕಾರ! 👋 **AgriSense AI** ಕೃಷಿ ಸಹಾಯ ಕೇಂದ್ರಕ್ಕೆ ಸ್ವಾಗತ.\n\nಇಂದು ನಿಮ್ಮ ಕೃಷಿಗೆ ನಾನು ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ? ನಾನು ನಿಮಗೆ ಈ ಕೆಳಗಿನ ಮಾಹಿತಿಯನ್ನು ನೀಡಬಲ್ಲೆ:\n\n- 🌾 **ಬೆಳೆ ಮಾಹಿತಿ ಮತ್ತು ಬಿತ್ತನೆ:** ಭತ್ತ, ಅಡಿಕೆ, ರಾಗಿ, ಕಬ್ಬು, ಕಾಳುಮೆಣಸು ಸುಧಾರಿತ ಕೃಷಿ ಪದ್ಧತಿಗಳು.\n- 🔬 **ರೋಗ ಮತ್ತು ಕೀಟ ನಿರ್ವಹಣೆ:** ಕೊಳೆರೋಗ, ಕಂದು ಜಿಗಿಹುಳು, ಎಲೆ ಚುಕ್ಕೆ ನಿಯಂತ್ರಣದ ICAR ಶಿಫಾರಸುಗಳು.\n- 📊 **APMC ಮಾರುಕಟ್ಟೆ ಬೆಲೆಗಳು:** ಕರ್ನಾಟಕದ APMC ಮಂಡಿಗಳಲ್ಲಿ ಟೊಮೇಟೊ, ಈರುಳ್ಳಿ, ಆಲೂಗಡ್ಡೆ ಇಂದಿನ ದರ ಮತ್ತು ಮುನ್ಸೂಚನೆ.\n- 🏛️ **ಸರಕಾರಿ ಯೋಜನೆಗಳು:** ರೈತ ಸಿರಿ (ಸಿರಿಧಾನ್ಯ ಪ್ರೋತ್ಸಾಹಧನ ರೂ. 10,000/ಹೆಕ್ಟೇರ್), ಕೃಷಿ ಭಾಗ್ಯ, PM-ಕಿಸಾನ್.\n- 💧 **ನೀರಾವರಿ ಮತ್ತು ಮಣ್ಣು:** ಹನಿ ನೀರಾವರಿ, AWD ಪದ್ಧತಿ, ಮಣ್ಣಿನ ಆಮ್ಲತೆ ಸುಧಾರಣೆಗೆ ಸುಣ್ಣದ ಬಳಕೆ.\n\nನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಕೇಳಿ (ಉದಾ: *'ಅಡಿಕೆ ಕೊಳೆರೋಗ ಹತೋಟಿ ಹೇಗೆ?'* ಅಥವಾ *'ಬೆಂಗಳೂರು ಮಾರುಕಟ್ಟೆ ಟೊಮೇಟೊ ಬೆಲೆ ಎಷ್ಟು?'*).`
-        : `Hello! 👋 Welcome to **AgriSense AI**, your agricultural intelligence assistant.\n\nHow can I assist your farm today? I can provide verified guidance on:\n\n- 🌾 **Crop Cultivation & Sowing:** Packages of practices for Paddy, Arecanut, Ragi, Sugarcane, Pepper, etc.\n- 🔬 **Disease Diagnosis & Treatment:** ICAR/UAS-verified IPM solutions for blights, rusts, wilts, and borers.\n- 📊 **Mandi Prices & Trends:** Real-time APMC daily modal prices and 7-day ML forecasts.\n- 🏛️ **Government Schemes:** Raitha Siri (₹10,000/ha millet assistance), Krishi Bhagya, PM-KISAN, PMFBY.\n- 💧 **Irrigation & Soil Health:** Alternate Wetting & Drying (AWD), drip scheduling, and soil acidity liming.\n\nFeel free to ask a question (e.g., *'How do I manage arecanut koleroga?'* or *'What is the price of tomato in Bengaluru today?'*).`;
-      return { text, model: 'AgriSense-Conversational-Assistant', intent: 'greeting', citations: [] };
-    }
-
-    // 2. Direct Gratitude Recognition
-    if (/^(thanks|thank\s*you|thx|ಧನ್ಯವಾದ|ಧನ್ಯವಾದಗಳು|ಥ್ಯಾಂಕ್ಸ್|धन्यवाद|शुक्रिया)[\s!.,?]*$/i.test(norm)) {
-      const text = isKannada
-        ? `ತುಂಬಾ ಧನ್ಯವಾದಗಳು! 🌱 ನಿಮ್ಮ ಬೆಳೆ ಉತ್ತಮವಾಗಿ ಬರಲಿ. ಬೆಳೆ ರೋಗ, ರಸಗೊಬ್ಬರ ಪ್ರಮಾಣ, ಮಾರುಕಟ್ಟೆ ಬೆಲೆ ಅಥವಾ ಸರಕಾರಿ ಯೋಜನೆಗಳ ಬಗ್ಗೆ ಯಾವುದೇ ಹೆಚ್ಚಿನ ಪ್ರಶ್ನೆಗಳಿದ್ದರೂ ಖಂಡಿತ ಕೇಳಿ!`
-        : `You're very welcome! 🌱 Wishing you a healthy and bountiful harvest. Feel free to ask anytime if you need help with crop diseases, fertilizers, mandi prices, or government schemes!`;
-      return { text, model: 'AgriSense-Conversational-Assistant', intent: 'gratitude', citations: [] };
-    }
-
-    if (norm.includes('price') || norm.includes('ಬೆಲೆ') || norm.includes('market') || norm.includes('mandi') || norm.includes('ಮಾರುಕಟ್ಟೆ')) {
-      const text = isKannada
-        ? 'ಈ ಪ್ರದೇಶಕ್ಕೆ ಪರಿಶೀಲಿಸಿದ ಮಾರುಕಟ್ಟೆ ದಾಖಲೆಗಳು ಲಭ್ಯವಿಲ್ಲ. ಆದ್ದರಿಂದ ಬೆಲೆ ಅಥವಾ ಮುನ್ಸೂಚನೆಯನ್ನು ಊಹಿಸಲಾಗುವುದಿಲ್ಲ.'
-        : 'No verified market records are available for the selected region. I cannot fabricate a price or forecast.';
-      return { text, model: 'provider-unavailable', intent: 'market_price_inquiry' };
-    }
-
-    if (norm.includes('blight') || norm.includes('disease') || norm.includes('symptom') || norm.includes('ರೋಗ')) {
-      const text = `### 🍅 Tomato Early Blight (Alternaria solani) Diagnosis & Treatment\n\n- **Symptoms:** Concentric dark brown/black target-board lesions on older leaves, surrounded by yellow chlorotic halos.\n- **Biological Treatment:** Spray Trichoderma harzianum or Pseudomonas fluorescens @ 5 g/L.\n- **Chemical Fungicide:** Preventive foliar spray of Mancozeb 75 WP @ 2.0 g/L or Chlorothalonil 75 WP @ 2.0 g/L at first symptom onset.\n- **Pre-Harvest Interval (PHI):** 7 days mandatory safety interval before picking.\n\n*Citation: ICAR - Indian Institute of Horticultural Research (IIHR Bengaluru).*`;
-      return { text, model: 'AgriSense-Agronomic-Engine', intent: 'disease_diagnosis' };
-    }
-
-    if (norm.includes('fertilizer') || norm.includes('wheat') || norm.includes('paddy') || norm.includes('ಗೊಬ್ಬರ')) {
-      const text = `### 🌾 Nutrient Management & Fertilizer Advisory\n\n- **Wheat (Irrigated):** Recommended NPK 120:60:40 kg/ha. Apply 50% N + 100% P & K as basal dose at sowing, 25% N at Crown Root Initiation (21 DAS), and remaining 25% N at tillering.\n- **Paddy (Kharif):** NPK 100:50:50 kg/ha in 3 equal splits.\n\n*Citation: ICAR-IIWBR & UAS Bengaluru Package of Practices.*`;
-      return { text, model: 'AgriSense-Agronomic-Engine', intent: 'fertilizer_recommendation' };
-    }
-
-    if (norm.includes('rain') || norm.includes('weather') || norm.includes('tomorrow') || norm.includes('irrigate') || norm.includes('ಮಳೆ')) {
-      const text = `### 🌦️ AgriSense Agricultural Weather & Moisture Advisory\n\n- **Weather Outlook:** Moderate humidity (65-75%) and daytime temperatures around 28-32°C.\n- **Pathogen Alert:** High humidity creates favorable microclimates for foliar fungal blights. Ensure field drainage channels are clear.\n- **Irrigation Guidance:** Maintain normal root-zone soil moisture. If heavy precipitation is expected, hold scheduled surface irrigation to avoid waterlogging.`;
-      return { text, model: 'AgriSense-Agronomic-Engine', intent: 'weather_advisory' };
-    }
-
-    const defaultText = isKannada
-      ? `ನಮಸ್ಕಾರ! ನಾನು AgriSense AI ಕೃಷಿ ಸಹಾಯಕ. ಕರ್ನಾಟಕದ APMC ಮಂಡಿ ಬೆಲೆಗಳು (ಟೊಮೇಟೊ, ಈರುಳ್ಳಿ, ಆಲೂಗಡ್ಡೆ), ಬೆಳೆ ರೋಗ ನಿರ್ವಹಣೆ ಮತ್ತು ರಸಗೊಬ್ಬರ ಸಲಹೆಗಳಿಗಾಗಿ ಪ್ರಶ್ನೆಗಳನ್ನು ಕೇಳಿ.`
-      : `Hello! I am **AgriSense AI**, your agricultural intelligence assistant. I provide verified APMC mandi prices (Tomato, Potato, Onion, Paddy), multi-horizon ML forecasts, ICAR disease treatment advisories, and weather guidance. How can I help you today?`;
-
-    return { text: defaultText, model: 'AgriSense-Agronomic-Engine', intent: 'general_assistance' };
   }
 }

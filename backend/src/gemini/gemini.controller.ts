@@ -45,9 +45,8 @@ export class GeminiController {
   @HttpCode(HttpStatus.OK)
   async chat(@Req() req: any, @Body() dto: GeneratePromptDto) {
     await this.requireAiConsent(req.user.id);
-    // The farmer has explicitly asked a question while AI assistance is enabled; include
-    // their registered fields, crop cycles, calendar tasks, and manual observations.
-    const result = await this.geminiService.generateResponse(dto, req.user.id);
+    const contextId = await this.contextUserId(req.user.id);
+    const result = await this.geminiService.generateResponse(dto, contextId);
     return {
       success: true,
       data: result,
@@ -59,7 +58,8 @@ export class GeminiController {
   @HttpCode(HttpStatus.OK)
   async generate(@Req() req: any, @Body() dto: GeneratePromptDto) {
     await this.requireAiConsent(req.user.id);
-    const result = await this.geminiService.generateResponse(dto, req.user.id);
+    const contextId = await this.contextUserId(req.user.id);
+    const result = await this.geminiService.generateResponse(dto, contextId);
     return {
       success: true,
       data: result,

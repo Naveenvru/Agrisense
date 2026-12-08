@@ -122,6 +122,10 @@ export class GeminiService {
       region: Record<string, string | undefined>;
       commodity?: string;
     }): Promise<string> {
+      if (this.configService.get<string>('OLLAMA_ENABLED')?.toLowerCase() === 'false') {
+        return 'Ollama orchestration is disabled while the local BGE-M3 model is active.';
+      }
+
       const baseUrl = this.configService.get<string>('OLLAMA_BASE_URL') || 'http://127.0.0.1:11434';
       const model = this.configService.get<string>('OLLAMA_MODEL') || 'gemma3:4b';
       try {
@@ -143,8 +147,8 @@ export class GeminiService {
         if (!body.response) throw new Error('Ollama returned no retrieval plan');
         return body.response;
       } catch (error: any) {
-        this.logger.warn(`Ollama retrieval orchestration failed: ${error?.message || error}`);
-        throw new ServiceUnavailableException('Live retrieval is unavailable because Ollama orchestration failed.');
+        this.logger.warn(`Optional local Ollama retrieval planning skipped: ${error?.message || error}`);
+        return JSON.stringify({ sourceTypes: ['official'], freshnessHours: 24, fallback: 'ollama_unavailable' });
       }
   }
 
@@ -164,7 +168,7 @@ export class GeminiService {
 
       let contextStr = `\n--- AUTHENTICATED FARMER GROUND TRUTH CONTEXT ---\n`;
       contextStr += `- Farmer Name: ${user?.name || 'Farmer'}\n`;
-      if (user?.email) contextStr += `- Email: ${user.email}\n`;
+      // Phase 8 Privacy: never include farmer email addresses or credentials in LLM prompts.
       if (profile?.district || profile?.state || profile?.village) {
         contextStr += `- Profile Default Region: ${[profile.village, profile.district, profile.state].filter(Boolean).join(', ')}\n`;
       }

@@ -87,7 +87,7 @@ def run_benchmark():
     kb = BgeM3AgriculturalKB()
     chain = MultilingualAgriculturalChain(kb=kb)
     doc_count = kb.count()
-    print(f"ChromaDB Collection 'agrisense_bge_m3_v1' Documents: {doc_count}\n")
+    print(f"ChromaDB Collection '{kb.collection.name}' Documents: {doc_count}\n")
 
     latencies_kb = []
     latencies_chain = []

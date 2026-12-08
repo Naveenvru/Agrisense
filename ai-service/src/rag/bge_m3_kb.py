@@ -1,6 +1,6 @@
 """
-AgriSense AI Service — BGE-M3 Multilingual Knowledge Base (Collection: agrisense_bge_m3_v1)
-============================================================================================
+AgriSense AI Service — BGE-M3 Multilingual Knowledge Base
+=========================================================
 ChromaDB persistent collection utilizing 1024-dimensional multilingual embeddings.
 Covers 8 core agronomic categories:
 1. Crop Knowledge (Arecanut, Coconut, Paddy, Ragi, Coffee, Pepper, Sugarcane)
@@ -16,17 +16,23 @@ Preserves existing collections (such as 'agricultural_advisories') without colli
 """
 
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import chromadb
 from chromadb.config import Settings
 
-from src.rag.bge_m3_embeddings import BgeM3EmbeddingFunction, detect_language
+from src.rag.bge_m3_embeddings import BgeM3EmbeddingFunction, INDIAN_LANGUAGES, detect_language
 
 logger = logging.getLogger(__name__)
 
-COLLECTION_NAME = "agrisense_bge_m3_v1"
+COLLECTION_NAME = "agrisense_bge_m3_v3"
+FALLBACK_COLLECTION_NAME = "agrisense_bge_fallback_v1"
+LEGACY_COLLECTION_NAMES = (
+    "agrisense_bge_m3_v2",
+    "agrisense_bge_m3_v1",
+)
 
 # Comprehensive Curated Knowledge Base across 8 Categories (Bilingual: English, Kannada, Hindi)
 AUTHENTIC_AGRONOMIC_DOCUMENTS: List[Dict[str, Any]] = [
@@ -605,45 +611,151 @@ AUTHENTIC_AGRONOMIC_DOCUMENTS: List[Dict[str, Any]] = [
             "टमाटर तोड़ने से पूर्व कम से कम 7 दिनों का प्रतीक्षा काल (Pre-Harvest Interval - PHI) अवश्य रखें।"
         ),
     },
+    {
+        "id": "icar_potato_late_blight",
+        "title": "Advisory on Late Blight Management in Potato",
+        "publisher": "ICAR - Central Potato Research Institute (CPRI Shimla)",
+        "source_url": "https://cpri.icar.gov.in/late-blight-advisory",
+        "crop": "Potato",
+        "topic": "Disease Management",
+        "category": "Disease Management",
+        "language": "en",
+        "district": "Hassan, Chikkaballapura, Kolar, Belagavi",
+        "season": "Kharif & Rabi",
+        "content": (
+            "Late blight (Phytophthora infestans) in Potato is favored by relative humidity >90% and temperatures between 10-21 C. "
+            "Symptoms: Water-soaked irregular pale lesions that turn brown/black with white downy fungal growth on lower leaf surfaces. "
+            "Prophylactic: Plant certified disease-free seed tubers and apply preventive spray of Mancozeb @ 2.5 kg/ha before symptom emergence. "
+            "Curative: Spray Cymoxanil 8% + Mancozeb 64% WP @ 3 g/L or Dimethomorph 50% WP @ 1 g/L. Maintain 7-10 day PHI and dehaulm 10-12 days before harvest."
+        ),
+    },
+    {
+        "id": "icar_dogr_onion_storage",
+        "title": "Rabi Onion Curing, Neck Rot Prevention, and Scientific Storage",
+        "publisher": "ICAR - Directorate of Onion and Garlic Research (DOGR Pune)",
+        "source_url": "https://dogr.icar.gov.in/onion-storage",
+        "crop": "Onion",
+        "topic": "Post-Harvest Storage",
+        "category": "Crop Knowledge",
+        "language": "en",
+        "district": "Vijayapura, Gadag, Dharwad, Chitradurga",
+        "season": "Rabi",
+        "content": (
+            "Harvest Rabi Onion 1 week after 50% top-fall. Field-cure bulbs in windrows for 3-5 days followed by shade curing for 10-14 days leaving a 2-2.5 cm neck. "
+            "Recommended storage condition in ventilated structures: 25-30 C with 65-70% relative humidity to minimize black mould, sprouting, and storage neck rot."
+        ),
+    },
 ]
 
 
 class BgeM3AgriculturalKB:
     """
-    ChromaDB Persistent Knowledge Base for Collection: agrisense_bge_m3_v1.
+    ChromaDB Persistent Knowledge Base for Collection: agrisense_bge_m3_v3.
     Uses 1024-dimensional BgeM3EmbeddingFunction.
     """
 
-    def __init__(self, persist_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        persist_dir: Optional[Path] = None,
+        embedding_fn: Optional[BgeM3EmbeddingFunction] = None,
+    ):
         default_dir = Path(__file__).resolve().parents[2] / "chroma_db"
-        self.persist_dir = persist_dir or default_dir
+        self.persist_dir = Path(persist_dir) if persist_dir else default_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
         self.client = chromadb.PersistentClient(path=str(self.persist_dir))
-        self.embedding_fn = BgeM3EmbeddingFunction()
+        self.embedding_fn = embedding_fn or BgeM3EmbeddingFunction()
+        self.collection_name = (
+            COLLECTION_NAME
+            if self.embedding_fn.active_backend == "sentence-transformers"
+            else FALLBACK_COLLECTION_NAME
+        )
 
         self.collection = self.client.get_or_create_collection(
-            name=COLLECTION_NAME,
+            name=self.collection_name,
             embedding_function=self.embedding_fn,
             metadata={
                 "description": "AgriSense Offline Multilingual BGE-M3 Agricultural Knowledge Base",
-                "embedding_model": "BAAI/bge-m3",
+                "embedding_model": self.embedding_fn.model_name
+                if self.embedding_fn.active_backend == "sentence-transformers"
+                else "deterministic_multilingual_fallback",
+                "embedding_backend": self.embedding_fn.active_backend,
                 "dimension": 1024,
-                "version": "1.0",
+                "version": "3.0"
+                if self.embedding_fn.active_backend == "sentence-transformers"
+                else "fallback-1.0",
                 "hnsw:space": "cosine",
             },
         )
 
-        # Seed or sync documents if count is below authentic doc count
-        if self.collection.count() < len(AUTHENTIC_AGRONOMIC_DOCUMENTS):
-            self.seed_knowledge()
+        self._migrate_legacy_collections()
+        self.seed_knowledge()
+
+    def _migrate_legacy_collections(self) -> int:
+        migrated_ids = set(self.collection.get(include=[])["ids"])
+        migrated_count = 0
+        batch_size = 1
+        for collection_name in LEGACY_COLLECTION_NAMES:
+            try:
+                legacy = self.client.get_collection(name=collection_name)
+            except chromadb.errors.NotFoundError:
+                continue
+
+            for offset in range(0, legacy.count(), batch_size):
+                batch = legacy.get(
+                    limit=batch_size,
+                    offset=offset,
+                    include=["documents", "metadatas"],
+                )
+                ids = batch["ids"]
+                documents = batch["documents"]
+                metadatas = batch["metadatas"] or [{} for _ in ids]
+                if documents is None or any(document is None for document in documents):
+                    raise ValueError(
+                        f"Legacy RAG collection {collection_name!r} contains a document without text at offset {offset}."
+                    )
+                if len(documents) != len(ids) or len(metadatas) != len(ids):
+                    raise ValueError(
+                        f"Legacy RAG collection {collection_name!r} returned inconsistent data at offset {offset}."
+                    )
+
+                rows = [
+                    (doc_id, document, metadata or {})
+                    for doc_id, document, metadata in zip(ids, documents, metadatas)
+                    if doc_id not in migrated_ids
+                ]
+                if not rows:
+                    continue
+
+                self.collection.upsert(
+                    ids=[row[0] for row in rows],
+                    documents=[row[1] for row in rows],
+                    metadatas=[row[2] for row in rows],
+                )
+                migrated_ids.update(row[0] for row in rows)
+                migrated_count += len(rows)
+
+        if migrated_count:
+            logger.info(
+                "Re-embedded %s documents from preserved collection '%s' into '%s'.",
+                migrated_count,
+                ", ".join(LEGACY_COLLECTION_NAMES),
+                self.collection_name,
+            )
+        return migrated_count
 
     def seed_knowledge(self) -> int:
-        """Seeds curated authentic agronomic documents into agrisense_bge_m3_v1."""
-        ids = [doc["id"] for doc in AUTHENTIC_AGRONOMIC_DOCUMENTS]
-        documents = [doc["content"] for doc in AUTHENTIC_AGRONOMIC_DOCUMENTS]
-        metadatas = [
-            {
+        """Adds curated documents missing from the active embedding collection."""
+        existing_ids = set(self.collection.get(include=[])["ids"])
+        missing_docs = [
+            doc for doc in AUTHENTIC_AGRONOMIC_DOCUMENTS if doc["id"] not in existing_ids
+        ]
+        if not missing_docs:
+            return 0
+
+        ids = [doc["id"] for doc in missing_docs]
+        documents = [doc["content"] for doc in missing_docs]
+        metadatas = [{
                 "title": doc["title"],
                 "publisher": doc["publisher"],
                 "source_url": doc["source_url"],
@@ -654,11 +766,9 @@ class BgeM3AgriculturalKB:
                 "district": doc.get("district", ""),
                 "season": doc.get("season", ""),
             }
-            for doc in AUTHENTIC_AGRONOMIC_DOCUMENTS
-        ]
+            for doc in missing_docs]
 
-        # Upsert in batches of 8 for strict 16 GB RAM safety
-        batch_size = 8
+        batch_size = self.embedding_fn.batch_size
         for i in range(0, len(ids), batch_size):
             end_idx = i + batch_size
             self.collection.upsert(
@@ -668,7 +778,9 @@ class BgeM3AgriculturalKB:
             )
 
         logger.info(
-            f"Seeded {len(ids)} authentic agronomic documents into collection '{COLLECTION_NAME}'."
+            "Seeded %s authentic agronomic documents into collection '%s'.",
+            len(ids),
+            self.collection_name,
         )
         return len(ids)
 
@@ -679,11 +791,18 @@ class BgeM3AgriculturalKB:
         crop_filter: Optional[str] = None,
         category_filter: Optional[str] = None,
         language_filter: Optional[str] = None,
+        caller_id: Optional[str] = None,
+        caller_role: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
+        """Cross-lingual semantic retrieval with strict metadata and access-control filtering.
+
+        Never drops a ``where`` or caller isolation filter on error.
         """
-        Cross-lingual semantic retrieval using 1024-dimensional dense vectors.
-        """
-        where_conditions = []
+        total_docs = self.collection.count()
+        if total_docs == 0:
+            return []
+
+        where_conditions: List[Dict[str, Any]] = []
         if crop_filter:
             where_conditions.append({"crop": crop_filter})
         if category_filter:
@@ -691,24 +810,27 @@ class BgeM3AgriculturalKB:
         if language_filter:
             where_conditions.append({"language": language_filter})
 
+        is_admin = (caller_role or "").strip().lower() == "admin"
+        # Enforce strict access isolation unless caller is admin:
+        # allow global curated advisories (explicit access_scope='global') OR caller-owned private docs.
         where_filter = None
         if len(where_conditions) == 1:
             where_filter = where_conditions[0]
         elif len(where_conditions) > 1:
             where_filter = {"$and": where_conditions}
 
+        # Fetch a slightly wider window before access post-filtering so farmer-private docs of other users
+        # never crowd out global results while guaranteeing strict post-filter enforcement.
+        fetch_k = min(max(n_results * 3, n_results), total_docs, 30)
         try:
             results = self.collection.query(
                 query_texts=[query_text],
-                n_results=min(n_results, 10),
+                n_results=fetch_k,
                 where=where_filter,
             )
         except Exception as e:
-            logger.warning(f"ChromaDB query with filter failed ({e}), retrying without where filter.")
-            results = self.collection.query(
-                query_texts=[query_text],
-                n_results=min(n_results, 10),
-            )
+            logger.error("ChromaDB filtered query failed without relaxing filters: %s", e)
+            return []
 
         matched_docs: List[Dict[str, Any]] = []
         space = (self.collection.metadata or {}).get("hnsw:space", "l2")
@@ -719,6 +841,13 @@ class BgeM3AgriculturalKB:
                 results["ids"][0],
                 results.get("distances", [[0.0] * len(results["ids"][0])])[0],
             ):
+                meta = meta or {}
+                scope = str(meta.get("access_scope") or "global").lower()
+                owner = str(meta.get("owner_id") or "")
+                if not is_admin and scope == "farmer_private":
+                    if not caller_id or owner != str(caller_id):
+                        continue
+
                 d_val = float(dist) if dist is not None else 0.0
                 sim = 1.0 - d_val if space == "cosine" else 1.0 - (d_val / 2.0)
                 matched_docs.append({
@@ -732,12 +861,44 @@ class BgeM3AgriculturalKB:
                     "language": meta.get("language", "en"),
                     "district": meta.get("district", ""),
                     "season": meta.get("season", ""),
+                    "access_scope": scope,
+                    "owner_id": owner or None,
+                    "ingested_at": meta.get("ingested_at"),
+                    "updated_at": meta.get("updated_at"),
                     "content": doc,
                     "distance": d_val,
                     "relevance_score": round(max(0.0, min(1.0, sim)), 4),
                 })
 
-        return matched_docs
+        query_words = set("".join(ch if ch.isalnum() else " " for ch in query_text.lower()).split())
+        if query_words and matched_docs:
+            def _rank_key(item: Dict[str, Any]) -> float:
+                crop_tokens = [
+                    w for w in "".join(ch if ch.isalnum() else " " for ch in str(item.get("crop", "")).lower()).split()
+                    if len(w) >= 3 and w not in {"all", "crops", "general"}
+                ]
+                crop_match = bool(crop_tokens) and all(tok in query_words for tok in crop_tokens)
+                return float(item.get("relevance_score", 0.0)) + (0.12 if crop_match else 0.0)
+
+            matched_docs.sort(key=_rank_key, reverse=True)
+
+        return matched_docs[:n_results]
+
+    def find_by_content_hash(
+        self, content_sha256: str, access_scope: str = "global", owner_id: str = ""
+    ) -> List[str]:
+        """Returns matching document IDs for duplicate content prevention within the same scope/owner."""
+        try:
+            where_clauses: List[Dict[str, Any]] = [
+                {"content_sha256": content_sha256},
+                {"access_scope": access_scope},
+            ]
+            if access_scope == "farmer_private" and owner_id:
+                where_clauses.append({"owner_id": owner_id})
+            found = self.collection.get(where={"$and": where_clauses}, include=[])
+            return list(found.get("ids") or [])
+        except Exception:
+            return []
 
     def add_custom_document(
         self,
@@ -745,27 +906,71 @@ class BgeM3AgriculturalKB:
         content: str,
         metadata: Dict[str, Any],
     ) -> bool:
-        """Adds a single verified agronomic document chunk."""
+        """Adds or updates a single verified agronomic document chunk preserving timestamps & access scope."""
         try:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            clean_meta = {
+                **metadata,
+                "access_scope": str(metadata.get("access_scope") or "global"),
+                "owner_id": str(metadata.get("owner_id") or ""),
+                "ingested_at": str(metadata.get("ingested_at") or now_iso),
+                "updated_at": now_iso,
+            }
             self.collection.upsert(
                 ids=[doc_id],
                 documents=[content],
-                metadatas=[metadata],
+                metadatas=[clean_meta],
             )
             return True
         except Exception as e:
             logger.error(f"Failed to add document {doc_id}: {e}")
             return False
 
+    def delete_document(
+        self,
+        doc_id: str,
+        caller_id: Optional[str] = None,
+        is_admin: bool = False,
+    ) -> Dict[str, Any]:
+        """Deletes a document (or all chunks sharing doc_id prefix) with ownership verification."""
+        if not is_admin and not caller_id:
+            return {"success": False, "deleted": 0, "error": "Caller identity is required."}
+
+        all_rows = self.collection.get(include=["metadatas"])
+        ids = all_rows.get("ids") or []
+        metas = all_rows.get("metadatas") or [{} for _ in ids]
+
+        target_ids: List[str] = []
+        for item_id, meta in zip(ids, metas):
+            m = meta or {}
+            if item_id == doc_id or m.get("document_id") == doc_id or item_id.startswith(f"{doc_id}_"):
+                owner = str(m.get("owner_id") or "")
+                scope = str(m.get("access_scope") or "global")
+                if not is_admin:
+                    if scope != "farmer_private" or owner != str(caller_id):
+                        return {"success": False, "deleted": 0, "error": "Forbidden: cannot delete another owner or global document."}
+                target_ids.append(item_id)
+
+        if not target_ids:
+            return {"success": False, "deleted": 0, "error": "Document not found."}
+
+        self.collection.delete(ids=target_ids)
+        return {"success": True, "deleted": len(target_ids), "deleted_ids": target_ids}
+
     def count(self) -> int:
         return self.collection.count()
 
     def get_stats(self) -> Dict[str, Any]:
         return {
-            "collection_name": COLLECTION_NAME,
+            "collection_name": self.collection_name,
             "document_count": self.collection.count(),
             "dimension": 1024,
-            "embedding_model": "BAAI/bge-m3",
+            "embedding_model": self.embedding_fn.model_name
+            if self.embedding_fn.active_backend == "sentence-transformers"
+            else "deterministic_multilingual_fallback",
+            "embedding_backend": self.embedding_fn.active_backend,
+            "is_neural_model": self.embedding_fn.is_neural_model,
+            "provenance_label": self.embedding_fn.provenance_label,
             "categories": [
                 "Crop Knowledge",
                 "Fertilizer & Nutrient",

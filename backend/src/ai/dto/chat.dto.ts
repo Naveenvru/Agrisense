@@ -17,6 +17,11 @@ export class AiChatDto {
   prompt: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  conversationId?: string;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => AiHistoryMessageDto)
