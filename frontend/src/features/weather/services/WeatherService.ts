@@ -25,9 +25,9 @@ export interface CurrentObservation {
   pressure: number;
   weatherCondition: string;
   weatherDescription: string;
-  source: string;
+  source?: string;
   dataClassification?: 'current_observation';
-  freshnessStatus?: 'fresh' | 'stale';
+  freshnessStatus?: 'fresh' | 'stale' | 'unknown';
   sourceUrl?: string;
 }
 
@@ -49,10 +49,10 @@ export interface ForecastObservation {
 
 export interface ForecastResult {
   parcelId: string;
-  source: string;
+  source?: string;
   dataClassification: 'short_term_forecast';
   climatologyDisclaimer: string;
-  freshnessStatus: 'fresh' | 'stale';
+  freshnessStatus: 'fresh' | 'stale' | 'unknown';
   fetchedAt?: string;
   forecasts: ForecastObservation[];
 }
@@ -180,10 +180,10 @@ export class WeatherService {
     const { data } = await apiClient.get(`/weather/forecast/${encodeURIComponent(parcelId)}`);
     return {
       parcelId: String(data.parcelId || parcelId),
-      source: data.source || 'openweather',
+      source: data.source || undefined,
       dataClassification: 'short_term_forecast',
       climatologyDisclaimer: data.climatologyDisclaimer || 'Short-term 5-day weather forecast only; not a seasonal climatology baseline.',
-      freshnessStatus: data.freshnessStatus || 'fresh',
+      freshnessStatus: data.freshnessStatus || 'unknown',
       fetchedAt: data.fetchedAt,
       forecasts: Array.isArray(data.forecasts) ? data.forecasts : [],
     };

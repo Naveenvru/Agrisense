@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
@@ -219,11 +220,40 @@ function createMockApiResponse(urlStr, method) {
       },
     };
   }
+  if (p === '/ai/disease/detect' && method === 'POST') {
+    return {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          predicted_crop: 'Tomato',
+          predicted_condition: 'Early blight',
+          is_healthy: false,
+          confidence_score: 0.52,
+          confidence_tier: 'UNCERTAIN_LOW_CONFIDENCE',
+          uncertainty_advisory: 'Low model score; consult a local agricultural extension officer.',
+          requires_expert_verification: true,
+          crop_compatibility: 'matched_or_not_provided',
+          model_version: 'liriope/PlantDiseaseDetection@1f17a46',
+          architecture: 'EfficientNetB4',
+          model_limitations: 'PlantVillage screening only; not a field diagnosis.',
+          top_predictions: [{ raw_class: 'Tomato___Early_blight', crop: 'Tomato', condition: 'Early blight', is_healthy: false, confidence_score: 0.52 }],
+          gradcam_heatmap_base64: null,
+          gradcam_warning: null,
+        },
+      },
+    };
+  }
   return { status: 200, body: { data: [] } };
 }
 
 const executablePath = findBrowserExecutable();
 const { server, baseUrl } = await startStaticDistServer();
+const diseaseFixturePath = path.join(os.tmpdir(), `agrisense-phase9-leaf-${process.pid}.png`);
+fs.writeFileSync(
+  diseaseFixturePath,
+  Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7ZkAAAAASUVORK5CYII=', 'base64'),
+);
 const browser = await puppeteer.launch({
   executablePath,
   headless: 'new',
@@ -243,12 +273,27 @@ try {
   await page.setRequestInterception(true);
   page.on('request', (req) => {
     const url = req.url();
-    if (url.startsWith('http://localhost:5000') || url.startsWith('http://127.0.0.1:5000')) {
+    const parsedUrl = new URL(url);
+    const apiPrefixes = [
+      '/auth', '/settings', '/farmer-profile', '/geoboundary', '/land-parcels',
+      '/farmer-crops', '/calendar', '/crop-recommendations', '/weather', '/soil',
+      '/market', '/notifications', '/ai',
+    ];
+    const isSameOriginApiRequest = parsedUrl.origin === baseUrl && apiPrefixes.some(
+      (prefix) => parsedUrl.pathname === prefix || parsedUrl.pathname.startsWith(`${prefix}/`),
+    );
+    const isConfiguredApiOrigin = parsedUrl.origin === 'http://localhost:5000' || parsedUrl.origin === 'http://127.0.0.1:5000';
+    const isApiTransportRequest = req.resourceType() === 'xhr' || req.resourceType() === 'fetch';
+    if (isApiTransportRequest && (isSameOriginApiRequest || isConfiguredApiOrigin)) {
       const mocked = createMockApiResponse(url, req.method());
       return req.respond({
         status: mocked.status,
         contentType: 'application/json',
-        headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': '*',
+          'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+        },
         body: JSON.stringify(mocked.body),
       });
     }
@@ -275,16 +320,26 @@ try {
   await page.setViewport({ width: 1440, height: 900 });
   for (const item of routesToVerify) {
     await page.goto(`${baseUrl}${item.route}`, { waitUntil: 'networkidle0' });
-    await page.waitForFunction(
-      (needle) => document.body.innerText.includes(needle),
-      { timeout: 10000 },
-      item.assertText,
-    );
+    try {
+      await page.waitForFunction(
+        (needle) => document.body.innerText.includes(needle),
+        { timeout: 10000 },
+        item.assertText,
+      );
+    } catch (error) {
+      const visibleText = await page.evaluate(() => document.body.innerText.slice(0, 600));
+      throw new Error(`Route ${item.route} did not show "${item.assertText}". Current URL: ${page.url()}. Visible text: ${visibleText}. Browser errors: ${consoleErrors.join(' | ')}`, { cause: error });
+    }
+    await page.evaluate(async () => {
+      const localImages = Array.from(document.images).filter((img) => img.src.startsWith(window.location.origin));
+      localImages.forEach((img) => { img.loading = 'eager'; });
+      await Promise.all(localImages.map((img) => img.decode().catch(() => undefined)));
+    });
     const layoutMetrics = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
       brokenImages: Array.from(document.images)
-        .filter((img) => img.src && img.src.startsWith('http://127.0.0.1') && (!img.complete || img.naturalWidth === 0))
+        .filter((img) => img.src.startsWith(window.location.origin) && img.complete && img.naturalWidth === 0)
         .map((img) => img.src),
     }));
     assert.deepEqual(layoutMetrics.brokenImages, [], `Broken local assets on ${item.route}: ${layoutMetrics.brokenImages.join(', ')}`);
@@ -293,7 +348,6 @@ try {
 
   // 2. Interactive Crop Recommendation Analysis flow
   await page.goto(`${baseUrl}/recommendations`, { waitUntil: 'networkidle0' });
-  await page.click('button:has-text("Run Agronomic Analysis"), button');
   const recClicked = await page.evaluate(() => {
     const btns = Array.from(document.querySelectorAll('button'));
     const target = btns.find((b) => b.textContent?.includes('Run Agronomic Analysis'));
@@ -303,7 +357,21 @@ try {
   assert.ok(recClicked);
   await page.waitForFunction(() => document.body.innerText.includes('Ragi') && document.body.innerText.includes('UASB Ragi Package of Practices'), { timeout: 10000 });
 
-  // 3. Interactive AI Chat Drawer (citations + fallback notice + Kannada prompt)
+  // 3. Disease image selection, upload, and prediction result using a mocked API.
+  await page.goto(`${baseUrl}/disease`, { waitUntil: 'networkidle0' });
+  const imageInput = await page.$('#crop-photo-file');
+  assert.ok(imageInput, 'Disease image input is present');
+  await imageInput.uploadFile(diseaseFixturePath);
+  await page.waitForFunction(() => document.body.innerText.includes('Run Disease Detection Scan'), { timeout: 5000 });
+  const diseaseClicked = await page.evaluate(() => {
+    const target = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes('Run Disease Detection Scan'));
+    target?.click();
+    return Boolean(target);
+  });
+  assert.ok(diseaseClicked);
+  await page.waitForFunction(() => document.body.innerText.includes('Tomato') && document.body.innerText.includes('not calibrated field accuracy'), { timeout: 10000 });
+
+  // 4. Interactive AI Chat Drawer (sources + fallback notice)
   const openedAi = await page.evaluate(() => {
     const btns = Array.from(document.querySelectorAll('button'));
     const target = btns.find((b) => (b.getAttribute('aria-label') || b.textContent || '').toLowerCase().includes('ai') || b.textContent?.includes('Open AI Assistant'));
@@ -312,17 +380,29 @@ try {
   });
   if (openedAi) {
     await page.waitForFunction(() => document.body.innerText.includes('Grounded RAG'), { timeout: 5000 });
-    await page.evaluate(() => {
+    const promptClicked = await page.evaluate(() => {
       const promptBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('arecanut koleroga'));
       promptBtn?.click();
+      return Boolean(promptBtn);
     });
-    await page.waitForFunction(
-      () => document.body.innerText.includes('Verified Research Citations') && document.body.innerText.includes('Provider fallback active'),
-      { timeout: 8000 },
-    );
+    assert.ok(promptClicked, 'Suggested arecanut question is present');
+    try {
+      await page.waitForFunction(
+        () => {
+          const text = document.body.innerText.toLowerCase();
+          return text.includes('sources returned') && text.includes('backup response route');
+        },
+        { timeout: 8000 },
+      );
+    } catch (error) {
+      const visibleText = await page.evaluate(() => document.body.innerText.slice(-1000));
+      throw new Error(`Chat response did not show returned sources and fallback status. Visible text: ${visibleText}`, { cause: error });
+    }
+  } else {
+    throw new Error('AI assistant launcher was not found.');
   }
 
-  // 4. Mobile (390x844) responsive checks across key pages
+  // 5. Mobile (390x844) responsive checks across key pages
   await page.setViewport({ width: 390, height: 844 });
   for (const item of ['/dashboard', '/recommendations', '/weather', '/market', '/disease']) {
     await page.goto(`${baseUrl}${item}`, { waitUntil: 'networkidle0' });
@@ -339,10 +419,12 @@ try {
     desktopRoutesVerified: routesToVerify.length,
     mobileRoutesVerified: 5,
     interactiveRecTested: recClicked,
+    diseaseUploadTested: diseaseClicked,
     interactiveAiDrawerTested: openedAi,
     consoleErrorCount: consoleErrors.length,
   }));
 } finally {
   await browser.close();
   server.close();
+  fs.rmSync(diseaseFixturePath, { force: true });
 }

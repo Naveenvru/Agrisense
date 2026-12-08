@@ -160,6 +160,12 @@ export class MarketService {
         reason: 'Forecast endpoint did not return an eligible model prediction.',
       };
     } catch (err: unknown) {
+      const status = typeof err === 'object' && err !== null
+        ? (err as { response?: { status?: number } }).response?.status
+        : undefined;
+      // Preserve the shared client's session and authorization handling.
+      if (status === 401 || status === 403) throw err;
+
       let reason = 'No validated forecast model is available for this commodity/market selection.';
       if (typeof err === 'object' && err !== null) {
         const e = err as { response?: { data?: { message?: unknown; error?: { message?: unknown } } }; message?: unknown };

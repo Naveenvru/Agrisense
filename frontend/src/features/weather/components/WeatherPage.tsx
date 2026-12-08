@@ -340,7 +340,7 @@ export function WeatherPage() {
                   {formatTemperature(current.temperature)} · {current.weatherDescription}
                 </h2>
                 <p className="mt-2 text-xs text-text-secondary">
-                  Classification: {current.dataClassification || 'current_observation'} · Source: {current.source} · Observed{' '}
+                  Classification: {current.dataClassification || 'current_observation'} · Source: {current.source || 'Unavailable'} · Observed{' '}
                   {current.timestampIst || new Date(current.timestamp).toLocaleString(getCurrentLocale())}
                 </p>
               </div>
@@ -348,10 +348,16 @@ export function WeatherPage() {
                 className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${
                   current.freshnessStatus === 'stale'
                     ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
-                    : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
+                    : current.freshnessStatus === 'fresh'
+                      ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
+                      : 'border-border bg-surface text-text-secondary'
                 }`}
               >
-                {current.freshnessStatus === 'stale' ? 'Stale observation' : 'Fresh observation'}
+                {current.freshnessStatus === 'stale'
+                  ? 'Stale observation'
+                  : current.freshnessStatus === 'fresh'
+                    ? 'Fresh observation'
+                    : 'Freshness unavailable'}
               </span>
             </div>
             <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -380,7 +386,7 @@ export function WeatherPage() {
               </div>
               {forecast && (
                 <span className="text-xs text-text-secondary">
-                  {forecast.source} · {forecast.freshnessStatus}
+                  Source: {forecast.source || 'Unavailable'} · Freshness: {forecast.freshnessStatus}
                 </span>
               )}
             </div>
@@ -388,6 +394,9 @@ export function WeatherPage() {
             {forecast && (
               <>
                 <p className="text-xs text-text-secondary">{forecast.climatologyDisclaimer}</p>
+                <p className="text-[11px] text-text-secondary">
+                  Retrieved {forecast.fetchedAt ? new Date(forecast.fetchedAt).toLocaleString(getCurrentLocale()) : 'date unavailable'}
+                </p>
                 {forecast.forecasts.length === 0 ? (
                   <p className="text-sm text-text-secondary">No forecast intervals available for this parcel.</p>
                 ) : (

@@ -54,6 +54,7 @@ export function MarketPage() {
   const [arrivals, setArrivals] = useState<MarketArrivalRecord[]>([]);
   const [priceStats, setPriceStats] = useState<MarketPriceStats | null>(null);
   const [forecast, setForecast] = useState<MarketForecastResult | null>(null);
+  const [forecastError, setForecastError] = useState('');
   const [trendError, setTrendError] = useState('');
   const [arrivalError, setArrivalError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -70,6 +71,7 @@ export function MarketPage() {
     setArrivalError('');
     setPriceStats(null);
     setForecast(null);
+    setForecastError('');
 
     try {
       const result = await MarketService.getPrices(queryPayload);
@@ -122,6 +124,8 @@ export function MarketPage() {
 
         if (forecastRes.status === 'fulfilled') {
           setForecast(forecastRes.value);
+        } else {
+          setForecastError(extractApiError(forecastRes.reason, 'Forecast could not be loaded.'));
         }
       }
     } catch (err: unknown) {
@@ -315,14 +319,14 @@ export function MarketPage() {
       )}
 
       {/* Forecast Eligibility Section */}
-      {searched && !loading && !error && form.commodity?.trim() && form.market?.trim() && forecast && (
+      {searched && !loading && !error && form.commodity?.trim() && form.market?.trim() && (forecast || forecastError) && (
         <section className="glass rounded-xl border border-border p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <TrendingUp className="h-5 w-5 text-primary" />
               <h2 className="font-bold text-text-primary">7-Day Price Forecast (Separate from Historical Observations)</h2>
             </div>
-            {forecast.available ? (
+            {forecast?.available ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-400">
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Eligible Model: {forecast.data.modelId}
@@ -334,7 +338,9 @@ export function MarketPage() {
               </span>
             )}
           </div>
-          {forecast.available ? (
+          {forecastError ? (
+            <p role="status" className="text-xs text-text-secondary">{forecastError}</p>
+          ) : forecast?.available ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
               <div className="rounded-lg bg-surface/50 p-3">
                 <span className="text-xs text-text-secondary">Projected modal ({forecast.data.forecastTargetDate})</span>
@@ -363,7 +369,7 @@ export function MarketPage() {
               </div>
             </div>
           ) : (
-            <p className="text-xs text-text-secondary">{forecast.reason}</p>
+            <p className="text-xs text-text-secondary">{forecast?.reason || 'Forecast is unavailable.'}</p>
           )}
         </section>
       )}

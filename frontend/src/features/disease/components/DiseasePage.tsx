@@ -33,6 +33,11 @@ interface ScanHistoryItem {
   inference: DiseaseInference;
 }
 
+const SUPPORTED_CROPS = [
+  'Apple', 'Blueberry', 'Cherry', 'Corn (Maize)', 'Grape', 'Orange', 'Peach',
+  'Pepper (Bell)', 'Potato', 'Raspberry', 'Soybean', 'Squash', 'Strawberry', 'Tomato',
+];
+
 // Client-side image compression helper to ensure fast payload transmission
 const compressImage = (dataUrl: string, maxWidth = 1024, maxHeight = 1024): Promise<string> => {
   return new Promise((resolve) => {
@@ -77,6 +82,7 @@ export function DiseasePage() {
   const [cropName, setCropName] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
   const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [result, setResult] = useState<{ inference: DiseaseInference; notes: string } | null>(null);
   const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
 
@@ -191,13 +197,14 @@ export function DiseasePage() {
     }
 
     setIsScanning(true);
+    setUploadProgress(0);
     setResult(null);
 
     try {
       const inference = await diseaseService.analyzeImage({
         imageBase64: selectedImage,
         cropName: cropName.trim() || undefined,
-      });
+      }, setUploadProgress);
 
       const farmerNotes = notes.trim();
       setResult({ inference, notes: farmerNotes });
@@ -222,10 +229,13 @@ export function DiseasePage() {
       console.error('Disease scan error:', err);
     } finally {
       setIsScanning(false);
+      setUploadProgress(null);
     }
   };
 
-  const quickCrops = ['Rice', 'Wheat', 'Maize', 'Tomato', 'Potato', 'Cotton', 'Sugarcane', 'Chilli'];
+  const cropIsSupported = !cropName.trim() || SUPPORTED_CROPS.some(
+    (crop) => crop.toLowerCase() === cropName.trim().toLowerCase(),
+  );
   const inference = result?.inference;
 
   return (
@@ -234,6 +244,9 @@ export function DiseasePage() {
         title="AI Disease Image Classification"
         description="The EfficientNet-B4 model screens for supported PlantVillage crop conditions. Uploaded images are sent to the AgriSense AI service only after you enable AI assistance; results are not a confirmed field diagnosis."
       />
+      <div role="note" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-text-primary">
+        This model always selects from its 38 PlantVillage classes. It cannot reject non-leaf or unfamiliar images, so those inputs can receive misleading labels. Supported crops: {SUPPORTED_CROPS.join(', ')}.
+      </div>
       {!aiEnabled && <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm text-text-primary">AI assistance is off. Enable it in <Link className="font-semibold text-primary underline" to={ROUTES.SETTINGS}>Settings → AI Preferences</Link> before starting a scan.</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -353,13 +366,13 @@ export function DiseasePage() {
                   <Input
                     id="crop-name"
                     name="cropName"
-                    placeholder="e.g. Tomato, Paddy Rice, Chilli"
+                    placeholder="e.g. Tomato, Potato, Corn (Maize)"
                     value={cropName}
                     onChange={(e) => setCropName(e.target.value)}
                   />
                   {/* Quick crop chips */}
                   <div className="flex flex-wrap gap-1.5 mt-2">
-                    {quickCrops.map((crop) => (
+                    {SUPPORTED_CROPS.map((crop) => (
                       <button
                         key={crop}
                         type="button"
@@ -370,6 +383,11 @@ export function DiseasePage() {
                       </button>
                     ))}
                   </div>
+                  {!cropIsSupported && (
+                    <p role="status" className="mt-2 text-xs text-amber-300">
+                      “{cropName.trim()}” is not among this model’s supported crops. The classifier may still return a label; treat that result as unreliable.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -405,6 +423,17 @@ export function DiseasePage() {
                   </>
                 )}
               </Button>
+              {isScanning && uploadProgress !== null && (
+                <div role="status" aria-live="polite" className="space-y-1">
+                  <div className="flex justify-between text-xs text-text-secondary">
+                    <span>{uploadProgress < 100 ? `Uploading image · ${uploadProgress}%` : 'Image sent · waiting for model inference'}</span>
+                    {uploadProgress < 100 && <span>{uploadProgress}%</span>}
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-surface">
+                    <div className="h-full bg-primary transition-[width]" style={{ width: `${uploadProgress}%` }} />
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
@@ -500,6 +529,10 @@ export function DiseasePage() {
                     <p className="mt-1 font-semibold text-text-primary">{inference.is_healthy ? 'Healthy class' : 'Disease class'}</p>
                   </div>
                 </div>
+
+                <p className="rounded-lg border border-border bg-surface/40 p-3 text-xs text-text-secondary">
+                  Score is the model’s softmax output, not calibrated field accuracy or the probability that this diagnosis is correct.
+                </p>
 
                 {inference.requires_expert_verification && (
                   <div role="alert" className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-text-primary">

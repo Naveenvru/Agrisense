@@ -34,10 +34,16 @@ export const diseaseService = {
   analyzeImage: async (params: {
     imageBase64: string;
     cropName?: string;
-  }): Promise<DiseaseInference> => {
+  }, onUploadProgress?: (percent: number) => void): Promise<DiseaseInference> => {
     const response = await apiClient.post<DiseaseInferenceEnvelope>('/ai/disease/detect', {
       imageBase64: params.imageBase64,
       cropName: params.cropName,
+    }, {
+      onUploadProgress: (event) => {
+        if (event.total && onUploadProgress) {
+          onUploadProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        }
+      },
     });
     return response.data.data;
   },

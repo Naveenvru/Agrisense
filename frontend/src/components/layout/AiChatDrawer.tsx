@@ -56,17 +56,28 @@ const SUPPORTED_LANGUAGES = [
   { code: 'bn', label: 'বাংলা (Bengali)' },
 ];
 
+const createConversationId = () =>
+  `conv_${typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}_${Math.random().toString(36).slice(2)}`}`;
+
 export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
   const [message, setMessage] = useState('');
   const [activeTab, setActiveTab] = useState<'chat' | 'recommendations' | 'history' | 'quick'>('chat');
   const [selectedLanguage, setSelectedLanguage] = useState('en');
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [conversationId, setConversationId] = useState<string>(() => `conv_${Date.now()}`);
+  const [conversationId, setConversationId] = useState<string>(createConversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { openModal } = useModal();
   const { user } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    setChatHistory([]);
+    setMessage('');
+    setConversationId(createConversationId());
+  }, [user?.id]);
 
   // Prevent background scrolling when open
   useEffect(() => {
@@ -255,7 +266,7 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
           // Clear local view even if conversation had not persisted remotely yet
         }
         setChatHistory([]);
-        setConversationId(`conv_${Date.now()}`);
+        setConversationId(createConversationId());
       },
     });
   };
@@ -410,7 +421,7 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                     <p className="text-xs text-text-secondary mt-1 max-w-[320px] mx-auto">
                       {selectedLanguage === 'kn'
                         ? 'ಅಡಿಕೆ, ಭತ್ತ, ರಾಗಿ, ಕಬ್ಬು ಬೆಳೆಗಳ ರೋಗ, ಕೀಟ ನಿರ್ವಹಣೆ ಮತ್ತು ಸರಕಾರಿ ಯೋಜನೆಗಳ ಬಗ್ಗೆ ಕೇಳಿ.'
-                        : 'Grounded agricultural answers sourced from verified ICAR/UAS research documents. Unsupported topics abstain rather than guessing.'}
+                        : 'Answers may include retrieved sources. If no sources are shown, treat the response as unverified. Unsupported questions may be declined.'}
                     </p>
                   </div>
 
@@ -470,7 +481,7 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                               {msg.fallbackUsed && (
                                 <div className="flex items-start gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-[10px] text-sky-300">
                                   <Info className="h-3 w-3 mt-0.5 shrink-0" />
-                                  <span>Provider fallback active{msg.fallbackReason ? `: ${msg.fallbackReason}` : ''}</span>
+                                  <span>A backup response route was used. Check the cited sources before relying on this answer.</span>
                                 </div>
                               )}
                               <div>{msg.role === 'ai' ? renderMarkdown(msg.content) : msg.content}</div>
@@ -482,7 +493,7 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                       {msg.role === 'ai' && !msg.isTyping && msg.citations && msg.citations.length > 0 && (
                         <div className="mt-2 ml-9 max-w-[85%] bg-background/80 border border-border/80 rounded-xl p-2.5 shadow-xs">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-primary flex items-center gap-1 mb-1.5">
-                            <ShieldCheck className="w-3 h-3" /> Verified Research Citations ({msg.citations.length})
+                            <Info className="w-3 h-3" /> Sources returned ({msg.citations.length})
                           </p>
                           <div className="space-y-1.5">
                             {msg.citations.slice(0, 3).map((cite, cIdx) => (
@@ -495,7 +506,7 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="text-primary hover:underline shrink-0"
-                                      title="Open verified source"
+                                      title="Open source"
                                     >
                                       <ExternalLink className="w-3 h-3" />
                                     </a>
@@ -511,14 +522,15 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                         </div>
                       )}
 
+                      {msg.role === 'ai' && !msg.isTyping && (!msg.citations || msg.citations.length === 0) && !msg.abstained && (
+                        <p className="mt-2 ml-9 max-w-[85%] text-[10px] text-amber-300">
+                          No source citations were returned. Verify this response before acting on it.
+                        </p>
+                      )}
+
                       {msg.role === 'ai' && !msg.isTyping && (
                         <div className="flex items-center gap-2 mt-1 ml-9">
                           <span className="text-[10px] text-text-secondary">{msg.timestamp}</span>
-                          {msg.model && (
-                            <span className="text-[9px] text-text-secondary/70 bg-surface px-1.5 py-0.5 rounded border border-border/30">
-                              {msg.model}
-                            </span>
-                          )}
                           <button
                             type="button"
                             onClick={() => handleCopy(msg.id, msg.content)}

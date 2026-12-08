@@ -25,7 +25,12 @@ globalThis.window = {
   localStorage: globalThis.localStorage,
   location: { href: 'http://localhost:5173/', origin: 'http://localhost:5173' },
   matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+  dispatchEvent: (event) => {
+    if (event.type === 'agrisense:session-expired') globalThis.sessionExpiredEvents += 1;
+    return true;
+  },
 };
+globalThis.sessionExpiredEvents = 0;
 globalThis.document = {
   documentElement: { style: { setProperty: () => {} }, dataset: {}, lang: 'en', classList: { toggle: () => {} } },
   cookie: '',
@@ -109,6 +114,7 @@ describe('Phase 9 Frontend Service & Component Integration (Mocked Transport)', 
       assert.equal(seenAuth[0], 'Bearer jwt-phase9-token');
       await assert.rejects(() => apiClient.get('/protected-expired'));
       assert.equal(globalThis.localStorage.getItem('token'), null);
+      assert.equal(globalThis.sessionExpiredEvents, 1);
     } finally {
       restore();
     }
@@ -168,6 +174,9 @@ describe('Phase 9 Frontend Service & Component Integration (Mocked Transport)', 
       if (config.url === '/weather/current/p-1') {
         return { data: { parcelId: 'p-1', temperature: 28.5, feelsLike: 29, humidity: 65, rainfall: 0, windSpeed: 3.1, pressure: 1012, weatherCondition: 'Clouds', weatherDescription: 'scattered clouds', source: 'openweather', freshnessStatus: 'fresh', timestamp: '2026-12-08T08:00:00Z' } };
       }
+      if (config.url === '/weather/current/p-unknown-metadata') {
+        return { data: { parcelId: 'p-unknown-metadata', temperature: 28, timestamp: '2026-12-08T08:00:00Z' } };
+      }
       if (config.url === '/weather/forecast/p-1') {
         return { data: { parcelId: 'p-1', source: 'openweather', freshnessStatus: 'fresh', climatologyDisclaimer: '5-day forecast only.', forecasts: [{ forecastDate: '2026-12-09', temperature: 27, feelsLike: 28, humidity: 70, rainProbability: 30, rainfall: 1.2, windSpeed: 2.5, weatherCondition: 'Rain', weatherDescription: 'light rain', weatherIcon: '10d' }] } };
       }
@@ -201,6 +210,9 @@ describe('Phase 9 Frontend Service & Component Integration (Mocked Transport)', 
     try {
       const current = await WeatherService.getCurrentWeather('p-1');
       assert.equal(current.freshnessStatus, 'fresh');
+      const currentWithoutMetadata = await WeatherService.getCurrentWeather('p-unknown-metadata');
+      assert.equal(currentWithoutMetadata.source, undefined);
+      assert.equal(currentWithoutMetadata.freshnessStatus, undefined);
       const forecast = await WeatherService.getForecast('p-1');
       assert.equal(forecast.forecasts.length, 1);
       assert.match(forecast.climatologyDisclaimer, /5-day forecast/);
@@ -226,6 +238,11 @@ describe('Phase 9 Frontend Service & Component Integration (Mocked Transport)', 
         if (forecastMode === 'unavailable') {
           const err = new Error('Forecast unavailable');
           err.response = { status: 503, data: { message: 'Model registry missing verified baseline metrics.' } };
+          throw err;
+        }
+        if (forecastMode === 'expired') {
+          const err = new Error('Unauthorized');
+          err.response = { status: 401, data: { message: 'Token expired' } };
           throw err;
         }
         return {
@@ -267,14 +284,22 @@ describe('Phase 9 Frontend Service & Component Integration (Mocked Transport)', 
       if (available.available) {
         assert.equal(available.data.projectedPrice, 1910);
       }
+
+      forecastMode = 'expired';
+      const sessionEventsBeforeForecast = globalThis.sessionExpiredEvents;
+      await assert.rejects(() => MarketService.getForecast({ commodity: 'Tomato', market: 'Bengaluru' }));
+      assert.equal(globalThis.localStorage.getItem('token'), null);
+      assert.equal(globalThis.sessionExpiredEvents, sessionEventsBeforeForecast + 1);
     } finally {
       restore();
     }
   });
 
   test('Phase 7: diseaseService submits imageBase64 and preserves confidence calibration fields', async () => {
+    const uploadProgress = [];
     const restore = installMockAdapter(async (config) => {
       assert.equal(config.url, '/ai/disease/detect');
+      config.onUploadProgress?.({ loaded: 50, total: 100 });
       return {
         data: {
           success: true,
@@ -301,9 +326,13 @@ describe('Phase 9 Frontend Service & Component Integration (Mocked Transport)', 
     });
 
     try {
-      const pred = await diseaseService.analyzeImage({ imageBase64: 'data:image/jpeg;base64,abc', cropName: 'Tomato' });
+      const pred = await diseaseService.analyzeImage(
+        { imageBase64: 'data:image/jpeg;base64,abc', cropName: 'Tomato' },
+        (percent) => uploadProgress.push(percent),
+      );
       assert.equal(pred.confidence_tier, 'UNCERTAIN_LOW_CONFIDENCE');
       assert.equal(pred.requires_expert_verification, true);
+      assert.deepEqual(uploadProgress, [50]);
     } finally {
       restore();
     }

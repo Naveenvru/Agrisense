@@ -55,6 +55,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    const onSessionExpired = () => {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      setUser(null);
+      navigate(ROUTES.LOGIN, { replace: true });
+    };
+    window.addEventListener('agrisense:session-expired', onSessionExpired);
+    return () => window.removeEventListener('agrisense:session-expired', onSessionExpired);
+  }, [navigate]);
+
+  useEffect(() => {
     applyAccountPreferences(getAccountPreferencesFromStorage());
     const onSystemThemeChange = () => {
       if (getAccountPreferencesFromStorage().theme === 'system') applyAccountPreferences(getAccountPreferencesFromStorage());
@@ -85,7 +96,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     initializeAuth();
-    return () => media.removeEventListener('change', onSystemThemeChange);
+    return () => {
+      media.removeEventListener('change', onSystemThemeChange);
+    };
   }, []);
 
   const login = (token: string, user: User) => {
