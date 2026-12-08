@@ -28,6 +28,9 @@ describe('MlMarketSignalAdapter & CropRecommendationOrchestrator', () => {
     const series = Array.from({ length: 35 }, (_, i) => ({
       date: `2026-11-${String((i % 28) + 1).padStart(2, '0')}`,
       modalPrice: 2900 + i,
+      source: 'data_gov_in_agmarknet',
+      isVerified: true as const,
+      provenanceTier: 'official' as const,
     }));
 
     const signal = await adapter.getShortTermPriceSignal({

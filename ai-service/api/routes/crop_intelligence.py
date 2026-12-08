@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from src.crop_intelligence.ranking_engine import (
     BASE_DIR,
     generate_ranked_recommendations,
+    missing_required_crop_intelligence_artifacts,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,11 +40,12 @@ class CropIntelligenceRequest(BaseModel):
 
 @router.get("/health")
 def crop_intelligence_health():
-    meta_path = BASE_DIR / "model_metadata.json"
+    missing = missing_required_crop_intelligence_artifacts()
     eval_path = BASE_DIR / "reports" / "evaluation" / "evaluation_report.json"
     return {
-        "status": "operational" if meta_path.exists() else "models_not_trained",
-        "artifacts_ready": meta_path.exists(),
+        "status": "operational" if not missing else "artifacts_missing",
+        "artifacts_ready": not missing,
+        "missing_artifacts": missing,
         "evaluation_ready": eval_path.exists(),
     }
 
@@ -58,11 +60,11 @@ def get_evaluation_summary():
 
 @router.post("/recommend")
 def recommend_crops(req: CropIntelligenceRequest):
-    meta_path = BASE_DIR / "model_metadata.json"
-    if not meta_path.exists():
+    missing = missing_required_crop_intelligence_artifacts()
+    if missing:
         raise HTTPException(
             status_code=503,
-            detail="Trained Crop Intelligence models are not yet exported. Run training pipeline first.",
+            detail="Required Crop Intelligence artifacts are missing: " + ", ".join(missing),
         )
     try:
         return generate_ranked_recommendations(req.model_dump())

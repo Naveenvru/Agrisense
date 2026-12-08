@@ -46,27 +46,44 @@ async def lifespan(app: FastAPI):
     Preloads disease model weights and ChromaDB collections into RAM.
     """
     logger.info("Initializing AgriSense AI Microservice...")
+    app.state.health_checks = {
+        "disease_model": "loading",
+        "agricultural_rag": "loading",
+        "bge_m3_rag": "loading",
+    }
 
     # 1. Preload Disease Vision Model
     try:
         predictor = DiseasePredictor.get_instance()
         if predictor.model_loaded:
+            app.state.health_checks["disease_model"] = "ready"
             logger.info("EfficientNet-B4 disease model is ready on CPU.")
         else:
+            app.state.health_checks["disease_model"] = "unavailable"
             logger.error(
                 "EfficientNet-B4 disease model is unavailable; disease inference endpoints will return 503."
             )
     except Exception as e:
+        app.state.health_checks["disease_model"] = "unavailable"
         logger.warning(f"Disease Vision Model initialization notice: {e}")
 
-    # 2. Preload ChromaDB Vector Knowledge Base
+    # 2. Preload the local ChromaDB knowledge bases independently so health
+    #    reports identify which optional retrieval backend failed.
     try:
         rag = AgriculturalRAG()
         logger.info(f"ChromaDB Vector Store loaded ({rag.collection.count()} advisories)")
+        app.state.health_checks["agricultural_rag"] = "ready"
+    except Exception as e:
+        app.state.health_checks["agricultural_rag"] = "unavailable"
+        logger.warning(f"Agricultural ChromaDB initialization notice: {e}")
+
+    try:
         bge_kb = BgeM3AgriculturalKB()
         logger.info(f"BGE-M3 Multilingual Vector Store loaded ({bge_kb.count()} advisories)")
+        app.state.health_checks["bge_m3_rag"] = "ready"
     except Exception as e:
-        logger.warning(f"ChromaDB initialization notice: {e}")
+        app.state.health_checks["bge_m3_rag"] = "unavailable"
+        logger.warning(f"BGE-M3 ChromaDB initialization notice: {e}")
 
     logger.info("AgriSense AI Microservice initialization complete.")
     yield
@@ -79,6 +96,29 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+
+
+@app.get("/health", tags=["Health"])
+def health(request: Request):
+    """Report process liveness separately from model/vector-store readiness."""
+    checks = getattr(
+        request.app.state,
+        "health_checks",
+        {
+            "disease_model": "not_checked",
+            "agricultural_rag": "not_checked",
+            "bge_m3_rag": "not_checked",
+        },
+    )
+    required_checks = [checks.get("disease_model"), checks.get("agricultural_rag")]
+    if os.getenv("BGE_M3_REQUIRED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+        required_checks.append(checks.get("bge_m3_rag"))
+    dependencies_ready = all(value == "ready" for value in required_checks)
+    return {
+        "status": "online",
+        "readiness": "ready" if dependencies_ready else "degraded",
+        "checks": checks,
+    }
 
 PUBLIC_PROBE_PATHS = {
     "/",

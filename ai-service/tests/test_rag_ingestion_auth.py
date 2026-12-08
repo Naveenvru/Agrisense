@@ -54,7 +54,11 @@ def test_ai_service_operational_endpoints_require_service_token(monkeypatch):
     monkeypatch.setenv("AI_SERVICE_AUTH_TOKEN", "test-service-secret")
     client = TestClient(app)
 
-    assert client.get("/health").status_code == 200
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "online"
+    assert health.json()["readiness"] in {"ready", "degraded"}
+    assert "disease_model" in health.json()["checks"]
     assert client.post("/api/rag/search", json={"query": "tomato"}).status_code == 401
     assert client.post("/chat", json={"prompt": "hi"}).status_code == 401
     assert client.post("/forecast", json={}).status_code == 401

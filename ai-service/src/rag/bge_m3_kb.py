@@ -819,56 +819,83 @@ class BgeM3AgriculturalKB:
         elif len(where_conditions) > 1:
             where_filter = {"$and": where_conditions}
 
-        # Fetch a slightly wider window before access post-filtering so farmer-private docs of other users
-        # never crowd out global results while guaranteeing strict post-filter enforcement.
+        # Fetch a wider general window before access post-filtering so farmer-private docs
+        # of other users do not crowd out global results.
         fetch_k = min(max(n_results * 3, n_results), total_docs, 30)
         try:
-            results = self.collection.query(
-                query_texts=[query_text],
-                n_results=fetch_k,
-                where=where_filter,
-            )
+            query_results = [
+                self.collection.query(
+                    query_texts=[query_text],
+                    n_results=fetch_k,
+                    where=where_filter,
+                )
+            ]
+            # A bounded global candidate window can omit the caller's own private
+            # documents when many global or other-tenant documents rank higher.
+            # Query the caller-owned partition directly, then retain the post-filter
+            # below as a second isolation check.
+            if caller_id and not is_admin:
+                owned_conditions = [
+                    {"access_scope": "farmer_private"},
+                    {"owner_id": str(caller_id)},
+                ]
+                if where_filter is not None:
+                    owned_conditions.insert(0, where_filter)
+                query_results.append(
+                    self.collection.query(
+                        query_texts=[query_text],
+                        n_results=min(max(n_results, 1), total_docs),
+                        where={"$and": owned_conditions},
+                    )
+                )
         except Exception as e:
             logger.error("ChromaDB filtered query failed without relaxing filters: %s", e)
             return []
 
         matched_docs: List[Dict[str, Any]] = []
         space = (self.collection.metadata or {}).get("hnsw:space", "l2")
-        if results["documents"] and results["documents"][0]:
+        candidate_rows: Dict[str, tuple[Any, Any, str, Any]] = {}
+        for results in query_results:
+            if not results["documents"] or not results["documents"][0]:
+                continue
+            distances = results.get("distances", [[0.0] * len(results["ids"][0])])[0]
             for doc, meta, doc_id, dist in zip(
                 results["documents"][0],
                 results["metadatas"][0],
                 results["ids"][0],
-                results.get("distances", [[0.0] * len(results["ids"][0])])[0],
+                distances,
             ):
-                meta = meta or {}
-                scope = str(meta.get("access_scope") or "global").lower()
-                owner = str(meta.get("owner_id") or "")
-                if not is_admin and scope == "farmer_private":
-                    if not caller_id or owner != str(caller_id):
-                        continue
+                candidate_rows.setdefault(doc_id, (doc, meta, doc_id, dist))
 
-                d_val = float(dist) if dist is not None else 0.0
-                sim = 1.0 - d_val if space == "cosine" else 1.0 - (d_val / 2.0)
-                matched_docs.append({
-                    "id": doc_id,
-                    "title": meta.get("title", ""),
-                    "publisher": meta.get("publisher", ""),
-                    "source_url": meta.get("source_url", ""),
-                    "crop": meta.get("crop", ""),
-                    "topic": meta.get("topic", ""),
-                    "category": meta.get("category", ""),
-                    "language": meta.get("language", "en"),
-                    "district": meta.get("district", ""),
-                    "season": meta.get("season", ""),
-                    "access_scope": scope,
-                    "owner_id": owner or None,
-                    "ingested_at": meta.get("ingested_at"),
-                    "updated_at": meta.get("updated_at"),
-                    "content": doc,
-                    "distance": d_val,
-                    "relevance_score": round(max(0.0, min(1.0, sim)), 4),
-                })
+        for doc, meta, doc_id, dist in candidate_rows.values():
+            meta = meta or {}
+            scope = str(meta.get("access_scope") or "global").lower()
+            owner = str(meta.get("owner_id") or "")
+            if not is_admin and scope == "farmer_private":
+                if not caller_id or owner != str(caller_id):
+                    continue
+
+            d_val = float(dist) if dist is not None else 0.0
+            sim = 1.0 - d_val if space == "cosine" else 1.0 - (d_val / 2.0)
+            matched_docs.append({
+                "id": doc_id,
+                "title": meta.get("title", ""),
+                "publisher": meta.get("publisher", ""),
+                "source_url": meta.get("source_url", ""),
+                "crop": meta.get("crop", ""),
+                "topic": meta.get("topic", ""),
+                "category": meta.get("category", ""),
+                "language": meta.get("language", "en"),
+                "district": meta.get("district", ""),
+                "season": meta.get("season", ""),
+                "access_scope": scope,
+                "owner_id": owner or None,
+                "ingested_at": meta.get("ingested_at"),
+                "updated_at": meta.get("updated_at"),
+                "content": doc,
+                "distance": d_val,
+                "relevance_score": round(max(0.0, min(1.0, sim)), 4),
+            })
 
         query_words = set("".join(ch if ch.isalnum() else " " for ch in query_text.lower()).split())
         if query_words and matched_docs:

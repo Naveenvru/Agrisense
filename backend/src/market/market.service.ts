@@ -329,6 +329,24 @@ export class MarketService {
     return selected.slice(-60);
   }
 
+  /**
+   * Resolve the requesting farmer's state when the caller did not provide one,
+   * then return the same verified public market series used by forecasts.
+   * Market observations are shared data and are not farmer-owned records.
+   */
+  async getForecastPriceHistoryForUser(
+    userId: string,
+    query: { commodity: string; market: string; state?: string; district?: string },
+  ): Promise<IMarketPrice[]> {
+    let state = query.state?.trim();
+    if (!state) {
+      const region = await this.geoBoundary.resolveForUser(userId);
+      state = region.stateName?.trim();
+    }
+    if (!state) return [];
+    return this.getForecastPriceHistory({ ...query, state });
+  }
+
   private getFreshnessStatus(date: Date, now: number): 'fresh' | 'aging' | 'stale' | 'unknown' {
     const observedAt = new Date(date).getTime();
     if (!Number.isFinite(observedAt) || observedAt > now) return 'unknown';

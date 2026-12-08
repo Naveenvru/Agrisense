@@ -7,6 +7,9 @@ import authConfig from './config/auth.config';
 import integrationsConfig, { resolveBackendEnvPaths } from './config/integrations.config';
 import mongodbConfig from './mongodb/config/mongodb.config';
 import notificationsConfig from './config/notifications.config';
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
+import { HealthController } from './health/health.controller';
 import { MongodbModule } from './mongodb/mongodb.module';
 import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
@@ -172,5 +175,7 @@ import {
     CropRecommendationsModule,
     ParcelFeaturesModule,
   ],
+  controllers: [AppController, HealthController],
+  providers: [AppService],
 })
 export class AppModule {}

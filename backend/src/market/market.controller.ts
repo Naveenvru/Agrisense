@@ -224,6 +224,9 @@ export class MarketController {
       history: history.map((record) => ({
         date: new Date(record.date).toISOString().slice(0, 10),
         modalPrice: record.modalPrice,
+        source: record.source,
+        isVerified: record.isVerified === true,
+        provenanceTier: 'official' as const,
       })),
     });
   }

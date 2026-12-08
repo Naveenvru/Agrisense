@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-OUT_NB = Path("ai-service/notebooks/AgriSense_Crop_Intelligence_Colab.ipynb")
-OUT_NB.parent.mkdir(parents=True, exist_ok=True)
+OUT_NB = (
+    Path(__file__).resolve().parents[1]
+    / "notebooks"
+    / "AgriSense_Crop_Intelligence_Colab.ipynb"
+)
 
 
 def md_cell(text: str) -> dict:
@@ -435,5 +438,14 @@ notebook = {
     "nbformat_minor": 4,
 }
 
-OUT_NB.write_text(json.dumps(notebook, indent=1), encoding="utf-8")
-print(f"Created Colab notebook: {OUT_NB} ({len(cells)} cells)")
+def build_notebook(output_path: Path = OUT_NB) -> Path:
+    """Write the generated notebook to an explicit path and return it."""
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(notebook, indent=1), encoding="utf-8")
+    return output_path
+
+
+if __name__ == "__main__":
+    output = build_notebook()
+    print(f"Created Colab notebook: {output} ({len(cells)} cells)")

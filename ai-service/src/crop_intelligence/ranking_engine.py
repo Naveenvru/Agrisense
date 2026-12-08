@@ -34,8 +34,29 @@ DEFAULT_RANKING_WEIGHTS = {
 }
 
 
+def missing_required_crop_intelligence_artifacts() -> List[str]:
+    required_paths = [
+        BASE_DIR / "model_metadata.json",
+        PREP_DIR / "feature_schema.json",
+        PREP_DIR / "preprocessing_config.json",
+        MODEL_DIR / "crop_recommendation" / "crop_recommendation_model.pkl",
+        MODEL_DIR / "crop_yield" / "crop_yield_model.pkl",
+        MODEL_DIR / "fertilizer" / "fertilizer_model.pkl",
+        MODEL_DIR / "irrigation" / "irrigation_model.pkl",
+        PROC_DIR / "district_crop_historical_facts.parquet",
+        PROC_DIR / "india_crop_recommendation_features.parquet",
+    ]
+    return [str(path.relative_to(BASE_DIR)) for path in required_paths if not path.is_file()]
+
+
 @lru_cache(maxsize=1)
 def load_crop_intelligence_bundle() -> Dict[str, Any]:
+    missing = missing_required_crop_intelligence_artifacts()
+    if missing:
+        raise FileNotFoundError(
+            "Required crop intelligence artifacts are missing: " + ", ".join(missing)
+        )
+
     schema = json.loads((PREP_DIR / "feature_schema.json").read_text(encoding="utf-8"))
     prep_cfg = json.loads((PREP_DIR / "preprocessing_config.json").read_text(encoding="utf-8"))
     model_meta = json.loads((BASE_DIR / "model_metadata.json").read_text(encoding="utf-8"))

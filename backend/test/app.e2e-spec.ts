@@ -23,6 +23,16 @@ describe('AppController (e2e)', () => {
       .expect('Hello World!');
   });
 
+  it('/health (GET) reports PostgreSQL and MongoDB readiness', () => {
+    return request(app.getHttpServer())
+      .get('/health')
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.status).toBe('ready');
+        expect(body.checks).toEqual({ postgres: 'up', mongodb: 'up' });
+      });
+  });
+
   afterEach(async () => {
     await app.close();
   });

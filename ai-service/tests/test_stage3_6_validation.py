@@ -24,6 +24,11 @@ class TestStage36Validation(unittest.TestCase):
         cls.repo_root = Path(__file__).resolve().parents[2]
         cls.reports_dir = cls.repo_root / "ai-service" / "reports" / "stage3_6"
         cls.outputs_dir = cls.repo_root / "ai-service" / "data" / "features" / "stage3_6-arrivals-v1"
+        if not cls.reports_dir.exists() and not cls.outputs_dir.exists():
+            raise unittest.SkipTest(
+                "Stage 3.6 validation requires generated report and feature outputs, "
+                "which are not included in a clean checkout."
+            )
 
     def test_01_all_required_reports_exist(self):
         """Verifies presence and non-emptiness of all required Stage 3.6 reports."""
