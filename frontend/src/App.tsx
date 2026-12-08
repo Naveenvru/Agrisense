@@ -27,6 +27,7 @@ import { SettingsPage } from '@/features/settings/components/SettingsPage';
 import { ProfilePage } from '@/features/profile/components/ProfilePage';
 import { NotificationsPage } from '@/features/notifications/components/NotificationsPage';
 import { HelpPage } from '@/features/help/components/HelpPage';
+import { DocumentsPage } from '@/features/documents/components/DocumentsPage';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -58,6 +59,7 @@ function App() {
               <Route path={ROUTES.AI} element={<AiPage />} />
               <Route path={ROUTES.DISEASE} element={<DiseasePage />} />
               <Route path={ROUTES.REPORTS} element={<ReportsPage />} />
+              <Route path={ROUTES.DOCUMENTS} element={<DocumentsPage />} />
               <Route path={ROUTES.SETTINGS} element={<SettingsPage />} />
               <Route path={ROUTES.PROFILE} element={<ProfilePage />} />
               <Route path={ROUTES.NOTIFICATIONS} element={<NotificationsPage />} />

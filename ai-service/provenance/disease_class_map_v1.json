@@ -1,0 +1,272 @@
+{
+  "class_count": 38,
+  "classes": [
+    {
+      "condition": "Apple Scab",
+      "crop": "Apple",
+      "index": 0,
+      "is_healthy": false,
+      "label": "Apple___Apple_scab"
+    },
+    {
+      "condition": "Black Rot",
+      "crop": "Apple",
+      "index": 1,
+      "is_healthy": false,
+      "label": "Apple___Black_rot"
+    },
+    {
+      "condition": "Cedar Apple Rust",
+      "crop": "Apple",
+      "index": 2,
+      "is_healthy": false,
+      "label": "Apple___Cedar_apple_rust"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Apple",
+      "index": 3,
+      "is_healthy": true,
+      "label": "Apple___healthy"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Blueberry",
+      "index": 4,
+      "is_healthy": true,
+      "label": "Blueberry___healthy"
+    },
+    {
+      "condition": "Powdery Mildew",
+      "crop": "Cherry",
+      "index": 5,
+      "is_healthy": false,
+      "label": "Cherry_(including_sour)___Powdery_mildew"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Cherry",
+      "index": 6,
+      "is_healthy": true,
+      "label": "Cherry_(including_sour)___healthy"
+    },
+    {
+      "condition": "Cercospora Gray Leaf Spot",
+      "crop": "Corn (Maize)",
+      "index": 7,
+      "is_healthy": false,
+      "label": "Corn_(maize)___Cercospora_leaf_spot Gray_leaf_spot"
+    },
+    {
+      "condition": "Common Rust",
+      "crop": "Corn (Maize)",
+      "index": 8,
+      "is_healthy": false,
+      "label": "Corn_(maize)___Common_rust_"
+    },
+    {
+      "condition": "Northern Leaf Blight",
+      "crop": "Corn (Maize)",
+      "index": 9,
+      "is_healthy": false,
+      "label": "Corn_(maize)___Northern_Leaf_Blight"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Corn (Maize)",
+      "index": 10,
+      "is_healthy": true,
+      "label": "Corn_(maize)___healthy"
+    },
+    {
+      "condition": "Black Rot",
+      "crop": "Grape",
+      "index": 11,
+      "is_healthy": false,
+      "label": "Grape___Black_rot"
+    },
+    {
+      "condition": "Esca (Black Measles)",
+      "crop": "Grape",
+      "index": 12,
+      "is_healthy": false,
+      "label": "Grape___Esca_(Black_Measles)"
+    },
+    {
+      "condition": "Leaf Blight",
+      "crop": "Grape",
+      "index": 13,
+      "is_healthy": false,
+      "label": "Grape___Leaf_blight_(Isariopsis_Leaf_Spot)"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Grape",
+      "index": 14,
+      "is_healthy": true,
+      "label": "Grape___healthy"
+    },
+    {
+      "condition": "Citrus Greening (HLB)",
+      "crop": "Orange",
+      "index": 15,
+      "is_healthy": false,
+      "label": "Orange___Haunglongbing_(Citrus_greening)"
+    },
+    {
+      "condition": "Bacterial Spot",
+      "crop": "Peach",
+      "index": 16,
+      "is_healthy": false,
+      "label": "Peach___Bacterial_spot"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Peach",
+      "index": 17,
+      "is_healthy": true,
+      "label": "Peach___healthy"
+    },
+    {
+      "condition": "Bacterial Spot",
+      "crop": "Pepper (Bell)",
+      "index": 18,
+      "is_healthy": false,
+      "label": "Pepper,_bell___Bacterial_spot"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Pepper (Bell)",
+      "index": 19,
+      "is_healthy": true,
+      "label": "Pepper,_bell___healthy"
+    },
+    {
+      "condition": "Early Blight",
+      "crop": "Potato",
+      "index": 20,
+      "is_healthy": false,
+      "label": "Potato___Early_blight"
+    },
+    {
+      "condition": "Late Blight",
+      "crop": "Potato",
+      "index": 21,
+      "is_healthy": false,
+      "label": "Potato___Late_blight"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Potato",
+      "index": 22,
+      "is_healthy": true,
+      "label": "Potato___healthy"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Raspberry",
+      "index": 23,
+      "is_healthy": true,
+      "label": "Raspberry___healthy"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Soybean",
+      "index": 24,
+      "is_healthy": true,
+      "label": "Soybean___healthy"
+    },
+    {
+      "condition": "Powdery Mildew",
+      "crop": "Squash",
+      "index": 25,
+      "is_healthy": false,
+      "label": "Squash___Powdery_mildew"
+    },
+    {
+      "condition": "Leaf Scorch",
+      "crop": "Strawberry",
+      "index": 26,
+      "is_healthy": false,
+      "label": "Strawberry___Leaf_scorch"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Strawberry",
+      "index": 27,
+      "is_healthy": true,
+      "label": "Strawberry___healthy"
+    },
+    {
+      "condition": "Bacterial Spot",
+      "crop": "Tomato",
+      "index": 28,
+      "is_healthy": false,
+      "label": "Tomato___Bacterial_spot"
+    },
+    {
+      "condition": "Early Blight",
+      "crop": "Tomato",
+      "index": 29,
+      "is_healthy": false,
+      "label": "Tomato___Early_blight"
+    },
+    {
+      "condition": "Late Blight",
+      "crop": "Tomato",
+      "index": 30,
+      "is_healthy": false,
+      "label": "Tomato___Late_blight"
+    },
+    {
+      "condition": "Leaf Mold",
+      "crop": "Tomato",
+      "index": 31,
+      "is_healthy": false,
+      "label": "Tomato___Leaf_Mold"
+    },
+    {
+      "condition": "Septoria Leaf Spot",
+      "crop": "Tomato",
+      "index": 32,
+      "is_healthy": false,
+      "label": "Tomato___Septoria_leaf_spot"
+    },
+    {
+      "condition": "Two-Spotted Spider Mite",
+      "crop": "Tomato",
+      "index": 33,
+      "is_healthy": false,
+      "label": "Tomato___Spider_mites Two-spotted_spider_mite"
+    },
+    {
+      "condition": "Target Spot",
+      "crop": "Tomato",
+      "index": 34,
+      "is_healthy": false,
+      "label": "Tomato___Target_Spot"
+    },
+    {
+      "condition": "Yellow Leaf Curl Virus",
+      "crop": "Tomato",
+      "index": 35,
+      "is_healthy": false,
+      "label": "Tomato___Tomato_Yellow_Leaf_Curl_Virus"
+    },
+    {
+      "condition": "Mosaic Virus",
+      "crop": "Tomato",
+      "index": 36,
+      "is_healthy": false,
+      "label": "Tomato___Tomato_mosaic_virus"
+    },
+    {
+      "condition": "Healthy",
+      "crop": "Tomato",
+      "index": 37,
+      "is_healthy": true,
+      "label": "Tomato___healthy"
+    }
+  ],
+  "schema_version": "plantvillage-class-map-v1"
+}

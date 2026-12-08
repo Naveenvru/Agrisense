@@ -17,8 +17,10 @@ environment:
   mixed_precision: true
 
 storage:
-  drive_root: "/content/drive/MyDrive/AgriSense_ML"
-  local_staging_root: "/content/runtime_data"
+  # Local portable defaults. In Colab, mount private Drive and set these roots
+  # through AGRISENSE_ARTIFACT_ROOT / AGRISENSE_LOCAL_STAGING_ROOT.
+  drive_root: "./artifacts/agrisense"
+  local_staging_root: "./.agrisense-runtime"
   use_local_staging: true
   directories:
     - "datasets/stage3_features"

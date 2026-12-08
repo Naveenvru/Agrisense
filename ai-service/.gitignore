@@ -34,6 +34,8 @@ wandb/
 mlruns/
 lightning_logs/
 checkpoints/
+.agrisense-runtime/
+artifacts/agrisense/
 data/
 csv/
 reports/
@@ -48,6 +50,8 @@ models/stage*/
 
 # Testing & Coverage
 .pytest_cache/
+.a10_06_pytest/
+.a10_06_fixtures/
 .coverage
 .coverage.*
 htmlcov/

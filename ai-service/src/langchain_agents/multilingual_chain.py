@@ -367,6 +367,10 @@ class MultilingualAgriculturalChain:
                 "crop": d["crop"],
                 "category": d.get("category", ""),
                 "relevance_score": d.get("relevance_score", 0.0),
+                "source_type": d.get("source_type"),
+                "document_id": d.get("document_id"),
+                "page_number": d.get("page_number"),
+                "section_heading": d.get("section_heading"),
                 "ingested_at": d.get("ingested_at"),
                 "updated_at": d.get("updated_at"),
             }

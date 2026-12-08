@@ -56,6 +56,13 @@ export class CalendarController {
     return { data: events, count: events.length };
   }
 
+  @ApiOperation({ summary: 'List immutable crop-calendar revisions and their change evidence' })
+  @Get('crop-cycles/:farmerCropId/revisions')
+  async findCropCycleRevisions(@Param('farmerCropId') farmerCropId: string, @Req() req: any) {
+    const revisions = await this.calendarService.findRevisions(farmerCropId, req.user.id);
+    return { data: revisions, count: revisions.length };
+  }
+
   @ApiOperation({ summary: 'Get specific calendar event' })
   @ApiParam({ name: 'id', description: 'ID of the calendar event', example: '3' })
   @Get('events/:id')
@@ -69,8 +76,8 @@ export class CalendarController {
   @ApiOperation({ summary: 'Complete a specific calendar event' })
   @ApiParam({ name: 'id', description: 'ID of the calendar event', example: '3' })
   @Patch('events/:id/complete')
-  async completeEvent(@Param('id') id: string, @Req() req: any) {
-    const event = await this.calendarService.complete(id, req.user.id);
+  async completeEvent(@Param('id') id: string, @Req() req: any, @Body() body?: { evidenceNote?: string }) {
+    const event = await this.calendarService.complete(id, req.user.id, body?.evidenceNote);
     return {
       message: 'Event marked as completed',
       data: event,

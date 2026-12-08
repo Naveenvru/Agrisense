@@ -22,10 +22,16 @@ describe('CropCycleAgronomyService', () => {
   const crop = { id: 'crop-1', cropName: 'Tomato', durationDays: 90 };
 
   function createService(existingEvents: any[] = []) {
-    const eventsRepository: any = {
-      find: jest.fn().mockResolvedValue(existingEvents),
-      create: jest.fn((event) => event),
-      save: jest.fn().mockImplementation(async (events) => events),
+    const calendarPersistence: any = {
+      readState: jest.fn().mockResolvedValue({ revision: 4, events: existingEvents }),
+      applyTasks: jest.fn().mockResolvedValue({
+        added: 1,
+        superseded: 0,
+        revisionNumber: 5,
+        revisionId: 'revision-5',
+        duplicate: false,
+        unchanged: false,
+      }),
     };
     const weatherService: any = {
       getWeatherHistory: jest.fn().mockResolvedValue({
@@ -46,9 +52,9 @@ describe('CropCycleAgronomyService', () => {
       new Fao56IrrigationEngine(),
       new AdaptiveCalendarEngine(),
       { findOne: jest.fn().mockResolvedValue(crop) } as any,
-      eventsRepository,
+      calendarPersistence,
     );
-    return { service, weatherService, eventsRepository };
+    return { service, weatherService, calendarPersistence };
   }
 
   it('returns observed phenology and forecast-based irrigation screening', async () => {
@@ -75,17 +81,19 @@ describe('CropCycleAgronomyService', () => {
       isCompleted: true,
       isCancelled: false,
     };
-    const { service, eventsRepository } = createService([completedEvent]);
+    const { service, calendarPersistence } = createService([completedEvent]);
 
     const result = await service.applyAdaptiveCalendar('cycle-1', 'user-1');
 
     expect(result.added).toBeGreaterThan(0);
-    expect(eventsRepository.save).toHaveBeenCalledWith(
-      expect.arrayContaining([
+    expect(calendarPersistence.applyTasks).toHaveBeenCalledWith(expect.objectContaining({
+      expectedRevision: 4,
+      mode: 'append',
+      tasks: expect.arrayContaining([
         expect.objectContaining({ generatedByWeather: true, generatedByAi: false }),
       ]),
-    );
+      notify: true,
+    }));
     expect(completedEvent.isCompleted).toBe(true);
-    expect(eventsRepository.delete).toBeUndefined();
   });
 });

@@ -1,7 +1,7 @@
 """Phase 4 Crop Recommendation Dataset Audit & Optional ML Promotion Evaluator.
 
 Implements:
-1. Programmatic audit of candidate datasets (D:\\mpmc notes\\... when accessible).
+1. Programmatic audit of candidate datasets (optional externally configured candidate datasets).
 2. Chronological & District-Held-Out evaluation framework comparing candidate
    classifiers (RandomForest / LightGBM) against a District-Season Popularity Baseline.
 3. Strict promotion gate: ML is NEVER promoted unless a verified dataset exists
@@ -11,6 +11,7 @@ Implements:
 from __future__ import annotations
 
 import json
+import os
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,10 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 from sklearn.preprocessing import OneHotEncoder
+
+
+def _configured_dataset_reference(variable: str) -> str:
+    return os.getenv(variable) or f"${{{variable}}}"
 
 
 def district_season_popularity_baseline_predict(
@@ -187,21 +192,21 @@ def evaluate_ml_ranker_with_temporal_and_district_splits(
 
 
 def write_verified_candidate_dataset_audit_report(output_path: Path) -> Path:
-    """Persist verified findings for the 7 candidate datasets in D:\\mpmc notes\\..."""
+    """Persist verified findings for the 7 candidate datasets in optional externally configured candidate datasets"""
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "promotion_decision": {
             "ml_crop_recommendation_promoted": False,
             "primary_engine": "Deterministic Agronomic Rules-First Engine v2.1.0",
             "reason": (
-                "All 7 inspected external candidate datasets under D:\\mpmc notes fail geographic, temporal, "
+                "The inspected external candidate datasets fail geographic, temporal, "
                 "authenticity, or target-validity requirements for Karnataka parcel-level crop recommendation."
             ),
         },
         "datasets": [
             {
                 "id": "dataset1",
-                "path": r"D:\mpmc notes\dataset1\Dataset",
+                "path": _configured_dataset_reference("AGRISENSE_DISEASE_DATASET_ROOT"),
                 "type": "image_directory",
                 "file_count": 35749,
                 "verdict": "UNSUITABLE_FOR_CROP_RECOMMENDATION",
@@ -209,7 +214,7 @@ def write_verified_candidate_dataset_audit_report(output_path: Path) -> Path:
             },
             {
                 "id": "dataset2",
-                "path": r"D:\mpmc notes\dataset2\crop_yield.csv",
+                "path": _configured_dataset_reference("AGRISENSE_CROP_AUDIT_DATASET2_ROOT"),
                 "size_bytes": 93408015,
                 "rows": 1000000,
                 "columns": 10,
@@ -222,7 +227,7 @@ def write_verified_candidate_dataset_audit_report(output_path: Path) -> Path:
             },
             {
                 "id": "dataset3",
-                "path": r"D:\mpmc notes\dataset3\irrigation_prediction.csv",
+                "path": _configured_dataset_reference("AGRISENSE_CROP_AUDIT_DATASET3_ROOT"),
                 "size_bytes": 1199515,
                 "rows": 10000,
                 "columns": 20,
@@ -234,7 +239,7 @@ def write_verified_candidate_dataset_audit_report(output_path: Path) -> Path:
             },
             {
                 "id": "dataset4",
-                "path": r"D:\mpmc notes\dataset4\Fertilizer Prediction.csv",
+                "path": _configured_dataset_reference("AGRISENSE_CROP_AUDIT_DATASET4_ROOT"),
                 "size_bytes": 3868731,
                 "rows": 100000,
                 "columns": 9,
@@ -246,7 +251,7 @@ def write_verified_candidate_dataset_audit_report(output_path: Path) -> Path:
             },
             {
                 "id": "dataset5",
-                "path": r"D:\mpmc notes\dataset5\Crop_recommendation.csv",
+                "path": _configured_dataset_reference("AGRISENSE_CROP_AUDIT_DATASET5_ROOT"),
                 "size_bytes": 149263,
                 "rows": 2200,
                 "columns": 10,
@@ -258,7 +263,7 @@ def write_verified_candidate_dataset_audit_report(output_path: Path) -> Path:
             },
             {
                 "id": "dataset7_train_and_test",
-                "path": r"D:\mpmc notes\dataset7\agricultural_yield_train.csv & agricultural_yield_test.csv",
+                "path": _configured_dataset_reference("AGRISENSE_CROP_AUDIT_DATASET7_ROOT"),
                 "size_bytes": 1899595,
                 "rows": {"train": 16000, "test": 4000},
                 "columns": 7,

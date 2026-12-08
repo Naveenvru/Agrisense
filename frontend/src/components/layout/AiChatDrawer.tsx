@@ -513,9 +513,16 @@ export function AiChatDrawer({ isOpen, onClose }: AiChatDrawerProps) {
                                   )}
                                 </div>
                                 <div className="text-[10px] text-primary/90 flex items-center justify-between mt-0.5">
-                                  <span>{cite.publisher}</span>
+                                  <span>{cite.source_type === 'farmer_document' ? 'Your uploaded document' : cite.publisher}</span>
                                   {cite.crop && <span className="bg-primary/10 px-1 rounded">{cite.crop}</span>}
                                 </div>
+                                {cite.source_type === 'farmer_document' && (cite.page_number || cite.section_heading) && (
+                                  <p className="mt-1 text-[10px] text-text-secondary">
+                                    {cite.page_number ? `Page ${cite.page_number}` : ''}
+                                    {cite.page_number && cite.section_heading ? ' · ' : ''}
+                                    {cite.section_heading || ''}
+                                  </p>
+                                )}
                               </div>
                             ))}
                           </div>

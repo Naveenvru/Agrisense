@@ -8,7 +8,7 @@
 import * as path from 'path';
 
 /** Absolute path to the project root storage directory */
-export const STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
+export const STORAGE_ROOT = path.resolve(process.env.AGRISENSE_STORAGE_ROOT || path.resolve(process.cwd(), 'storage'));
 
 export const STORAGE_CONSTANTS = {
   // ---------------------------------------------------------------------------
@@ -41,6 +41,7 @@ export const STORAGE_CONSTANTS = {
     GOVERNMENT: 'government',
     SOIL: 'soil',
     SENSOR: 'sensor',
+    DOCUMENTS: 'documents',
   },
 
   // ---------------------------------------------------------------------------
@@ -51,6 +52,8 @@ export const STORAGE_CONSTANTS = {
     MAX_FILE_SIZE_BYTES: 50 * 1024 * 1024,
     /** Maximum files per directory before archiving is triggered */
     MAX_FILES_PER_DIR: 10_000,
+    /** Hard ceiling for farmer document uploads; deployments may lower it. */
+    MAX_PRIVATE_DOCUMENT_SIZE_BYTES: 10 * 1024 * 1024,
   },
 
   // ---------------------------------------------------------------------------

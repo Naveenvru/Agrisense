@@ -101,7 +101,10 @@ def agricultural_chat(
     caller_role = x_agrisense_user_role if isinstance(x_agrisense_user_role, str) else None
     result = chain.run(
         question=query_text,
-        history=req.history,
+        # Client-provided chat history has no verified owner. The RAG chain
+        # receives no history here; the /api/rag/chat route uses its own
+        # owner-checked server-side conversation store.
+        history=None,
         crop_filter=req.crop,
         language_override=req.language,
         caller_id=caller_id,

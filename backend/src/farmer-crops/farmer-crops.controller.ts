@@ -91,11 +91,11 @@ export class FarmerCropsController {
     };
   }
 
-  @ApiOperation({ summary: 'Regenerate upcoming crop calendar tasks with Gemini using saved field conditions' })
+  @ApiOperation({ summary: 'Regenerate upcoming crop calendar tasks with the configured AI providers using saved field conditions' })
   @Post(':id/calendar/regenerate')
   async regenerateCalendar(@Param('id') id: string, @Req() req: any) {
     const result = await this.farmerCropsService.regenerateCalendar(id, req.user.id);
-    return { message: result.updated ? 'Crop calendar updated with Gemini' : 'Crop calendar was not updated', data: result };
+    return { message: result.updated ? 'Crop calendar updated with the configured AI provider' : 'Crop calendar was not updated', data: result };
   }
 
   @ApiOperation({ summary: 'Update specific farmer crop' })

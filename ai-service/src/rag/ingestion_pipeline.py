@@ -128,6 +128,43 @@ def chunk_text(
     return chunks if chunks else [text]
 
 
+def chunk_private_document_page(
+    text: str,
+    chunk_size: int = 600,
+    overlap: int = 80,
+) -> List[str]:
+    """Chunk a page while bounding even a single unusually long paragraph."""
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", text or "") if part.strip()]
+    chunks: List[str] = []
+    current: List[str] = []
+    current_words = 0
+
+    def flush() -> None:
+        nonlocal current, current_words
+        if current:
+            chunks.append("\n\n".join(current))
+            current = []
+            current_words = 0
+
+    for paragraph in paragraphs:
+        words = paragraph.split()
+        if len(words) > chunk_size:
+            flush()
+            step = max(1, chunk_size - overlap)
+            start = 0
+            while start < len(words):
+                chunks.append(" ".join(words[start:start + chunk_size]))
+                start += step
+            continue
+        if current and current_words + len(words) > chunk_size:
+            flush()
+        current.append(paragraph)
+        current_words += len(words)
+
+    flush()
+    return chunks
+
+
 class DocumentIngestionPipeline:
     """
     Manages loading, chunking, and indexing external documents into AgriSense RAG.
@@ -135,6 +172,184 @@ class DocumentIngestionPipeline:
 
     def __init__(self, kb: Optional[BgeM3AgriculturalKB] = None):
         self.kb = kb or BgeM3AgriculturalKB()
+
+    def index_private_document(
+        self,
+        document_id: str,
+        owner_id: str,
+        title: str,
+        pages: List[Dict[str, Any]],
+        extraction_version: str,
+    ) -> Dict[str, Any]:
+        """Index a verified server-owned document with staged, fail-closed visibility."""
+        if not re.fullmatch(r"[0-9a-fA-F-]{36}", str(document_id or "")):
+            raise ValueError("document_id must be a server-generated UUID")
+        owner = str(owner_id or "").strip()
+        if not owner:
+            raise ValueError("Authenticated farmer identity is required")
+        if not pages:
+            raise ValueError("Extracted document pages are required")
+
+        chunks: List[Dict[str, Any]] = []
+        for page in pages:
+            page_text = str(page.get("text") or "").strip()
+            if not page_text:
+                continue
+            page_number = page.get("page_number")
+            if page_number is not None:
+                try:
+                    page_number = int(page_number)
+                except (TypeError, ValueError):
+                    page_number = None
+                if page_number is not None and page_number < 1:
+                    page_number = None
+            section = str(page.get("section_heading") or "").strip()[:160]
+            for part_index, content in enumerate(chunk_private_document_page(page_text, chunk_size=600, overlap=80)):
+                if content.strip():
+                    chunks.append({
+                        "content": content,
+                        "page_number": page_number,
+                        "section_heading": section,
+                        "page_part": part_index,
+                    })
+        if not chunks:
+            raise ValueError("Document extraction produced no indexable text")
+
+        full_text = "\n".join(str(page.get("text") or "") for page in pages)
+        content_hash = hashlib.sha256(full_text.encode("utf-8")).hexdigest()
+        version_hash = hashlib.sha256(
+            f"{extraction_version}:{content_hash}".encode("utf-8")
+        ).hexdigest()[:16]
+        owner_hash = hashlib.sha256(owner.encode("utf-8")).hexdigest()[:24]
+        vector_ids = [
+            f"farmer_doc_{owner_hash}_{document_id.lower()}_{version_hash}_{index}"
+            for index in range(len(chunks))
+        ]
+        now_iso = datetime.now(timezone.utc).isoformat()
+        embedding_model = str(getattr(self.kb.embedding_fn, "model_name", "bge-m3-or-deterministic-fallback"))
+        staged_metadata: List[Dict[str, Any]] = []
+        for index, chunk in enumerate(chunks):
+            metadata: Dict[str, Any] = {
+                "document_id": document_id.lower(),
+                "chunk_id": vector_ids[index],
+                "title": str(title or "Farmer document")[:255],
+                "publisher": "Farmer-uploaded private document",
+                "source_url": "",
+                "crop": "General",
+                "category": "Farmer Document",
+                "topic": "Farmer Document",
+                "language": detect_language(chunk["content"][:1000]),
+                "access_scope": "unverified",
+                "owner_id": owner,
+                "farmer_id": owner,
+                "visibility": "unverified",
+                "index_state": "staged",
+                "source_type": "farmer_document",
+                "schema_version": "2",
+                "extraction_version": str(extraction_version or "unknown")[:40],
+                "embedding_model": embedding_model[:120],
+                "content_sha256": hashlib.sha256(chunk["content"].encode("utf-8")).hexdigest(),
+                "chunk_index": index,
+                "ingested_at": now_iso,
+                "updated_at": now_iso,
+            }
+            if chunk["page_number"] is not None:
+                metadata["page_number"] = chunk["page_number"]
+            if chunk["section_heading"]:
+                metadata["section_heading"] = chunk["section_heading"]
+            staged_metadata.append(metadata)
+
+        # The first write remains invisible to RAG. Only after every chunk exists
+        # do we hide the previous version and publish the new one as private.
+        self.kb.collection.upsert(
+            ids=vector_ids,
+            documents=[chunk["content"] for chunk in chunks],
+            metadatas=staged_metadata,
+        )
+        stored = self.kb.collection.get(ids=vector_ids, include=["metadatas"])
+        if len(stored.get("ids") or []) != len(vector_ids):
+            raise RuntimeError("Not all document chunks were persisted")
+
+        previous = self.kb.collection.get(
+            where={"$and": [
+                {"document_id": document_id.lower()},
+                {"owner_id": owner},
+                {"source_type": "farmer_document"},
+            ]},
+            include=["metadatas"],
+        )
+        old_ids = [item for item in (previous.get("ids") or []) if item not in set(vector_ids)]
+        try:
+            if old_ids:
+                old_metadata = previous.get("metadatas") or []
+                old_by_id = {
+                    item_id: dict(metadata or {})
+                    for item_id, metadata in zip(previous.get("ids") or [], old_metadata)
+                }
+                self.kb.collection.update(
+                    ids=old_ids,
+                    metadatas=[{
+                        **old_by_id.get(item_id, {}),
+                        "access_scope": "unverified",
+                        "visibility": "unverified",
+                        "index_state": "superseded",
+                        "updated_at": now_iso,
+                    } for item_id in old_ids],
+                )
+            self.kb.collection.update(
+                ids=vector_ids,
+                metadatas=[{
+                    **dict(metadata or {}),
+                    "access_scope": "farmer_private",
+                    "visibility": "private",
+                    "index_state": "ready",
+                    "updated_at": now_iso,
+                } for metadata in (stored.get("metadatas") or [])],
+            )
+        except Exception:
+            # Best-effort rollback to an excluded state; unknown/staged metadata is
+            # never treated as public by the A10-04 query path.
+            try:
+                self.kb.collection.update(
+                    ids=vector_ids,
+                    metadatas=[{**item, "access_scope": "unverified", "visibility": "unverified", "index_state": "staged"} for item in staged_metadata],
+                )
+            except Exception:
+                logger.exception("Could not quarantine partially activated document vectors %s", document_id)
+            raise
+
+        if old_ids:
+            try:
+                self.kb.collection.delete(ids=old_ids)
+            except Exception:
+                logger.warning("Superseded document chunks remain stored but excluded for document %s", document_id)
+
+        return {
+            "success": True,
+            "document_id": document_id.lower(),
+            "chunks_indexed": len(vector_ids),
+            "embedding_model": embedding_model,
+            "extraction_version": str(extraction_version or "unknown"),
+            "content_sha256": content_hash,
+        }
+
+    def delete_private_document(self, document_id: str, owner_id: str) -> Dict[str, Any]:
+        """Delete only this farmer's staged or active chunks for this document ID."""
+        owner = str(owner_id or "").strip()
+        if not owner:
+            raise ValueError("Authenticated farmer identity is required")
+        found = self.kb.collection.get(
+            where={"$and": [
+                {"document_id": str(document_id).lower()},
+                {"owner_id": owner},
+                {"source_type": "farmer_document"},
+            ]},
+            include=[],
+        )
+        ids = list(found.get("ids") or [])
+        if ids:
+            self.kb.collection.delete(ids=ids)
+        return {"success": True, "document_id": str(document_id).lower(), "deleted_chunks": len(ids)}
 
     def load_file_content(self, file_path: Path) -> str:
         """Reads plain text, CSV, PDF, or DOCX safely."""
@@ -204,8 +419,12 @@ class DocumentIngestionPipeline:
         if not normalized_content:
             return {"success": False, "chunks_ingested": 0, "message": "Content is empty."}
 
-        scope = "farmer_private" if access_scope == "farmer_private" or (owner_id and access_scope != "global") else "global"
-        owner_str = str(owner_id or "")
+        scope = (access_scope or "").strip().lower()
+        if scope not in {"global", "farmer_private"}:
+            raise ValueError("access_scope must be either global or farmer_private")
+        owner_str = str(owner_id or "").strip() if scope == "farmer_private" else ""
+        if scope == "farmer_private" and not owner_str:
+            raise ValueError("owner_id is required for farmer_private document ingestion")
         content_sha256 = hashlib.sha256(normalized_content.encode("utf-8")).hexdigest()
 
         existing_dups = self.kb.find_by_content_hash(content_sha256, access_scope=scope, owner_id=owner_str)
@@ -228,13 +447,21 @@ class DocumentIngestionPipeline:
 
         chunks = chunk_text(normalized_content, chunk_size=600, overlap=80)
         base_id = re.sub(r"[^\w\-_]", "_", title.lower())[:32]
-        scope_prefix = f"u_{re.sub(r'[^\\w-]', '', owner_str)[:12]}_" if scope == "farmer_private" and owner_str else ""
+        owner_key = hashlib.sha256(owner_str.encode("utf-8")).hexdigest()[:20]
+        scope_prefix = f"u_{owner_key}_" if scope == "farmer_private" else ""
         doc_key = f"ingest_{scope_prefix}{base_id}"
 
         # Clean up previous chunks for this same document key if updating so stale chunks never persist
         if allow_update:
             try:
-                existing_rows = self.kb.collection.get(where={"document_id": doc_key}, include=[])
+                existing_rows = self.kb.collection.get(
+                    where={"$and": [
+                        {"document_id": doc_key},
+                        {"access_scope": scope},
+                        {"owner_id": owner_str},
+                    ]},
+                    include=[],
+                )
                 old_ids = list(existing_rows.get("ids") or [])
                 if old_ids:
                     self.kb.collection.delete(ids=old_ids)
@@ -258,6 +485,8 @@ class DocumentIngestionPipeline:
                 "season": "",
                 "access_scope": scope,
                 "owner_id": owner_str,
+                "source_type": "ingested_document",
+                "schema_version": "2",
                 "content_sha256": content_sha256,
                 "ingested_at": now_iso,
                 "updated_at": now_iso,

@@ -51,7 +51,7 @@ export class AiController {
   @ApiOperation({ summary: 'Chat with AgriSense AI and retrieve verified commodity data when available' })
   async chat(@Req() req: any, @Body() dto: AiChatDto) {
     const consent = await this.resolveConsent(req.user.id);
-    const data = await this.applicationChat.answer(req.user.id, dto.prompt, dto.history, {
+    const data = await this.applicationChat.answer(req.user.id, dto.prompt, undefined, {
       conversationId: dto.conversationId,
       includePersonalContext: consent.personalizationEnabled,
       userRole: req.user.role,
@@ -96,7 +96,7 @@ export class AiController {
   @ApiOperation({ summary: 'Conversational RAG query grounded in unified ChromaDB with citations' })
   async chatRag(@Req() req: any, @Body() body: { message: string; conversationId?: string; history?: any[]; cropFilter?: string; categoryFilter?: string; language?: string }) {
     const consent = await this.resolveConsent(req.user.id);
-    const data = await this.applicationChat.answer(req.user.id, body.message, body.history, {
+    const data = await this.applicationChat.answer(req.user.id, body.message, undefined, {
       conversationId: body.conversationId,
       includePersonalContext: consent.personalizationEnabled,
       cropFilter: body.cropFilter,
@@ -125,7 +125,7 @@ export class AiController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Ingest agronomic text documents into agrisense_bge_m3_v1 collection' })
   async ingestRag(@Req() req: any, @Body() body: { title: string; content: string; publisher?: string; sourceUrl?: string; crop?: string; category?: string; language?: string }) {
-    const data = await this.aiMlClient.ingestRag(body);
+    const data = await this.aiMlClient.ingestRag(body, { userId: req.user.id, userRole: req.user.role });
     return { success: true, data };
   }
 

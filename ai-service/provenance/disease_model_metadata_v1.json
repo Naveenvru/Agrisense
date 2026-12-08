@@ -1,0 +1,40 @@
+{
+  "architecture": "EfficientNetB4",
+  "artifact_path": "disease/plant_disease_efficientnetb4.h5",
+  "artifact_root_env": "AGRISENSE_DISEASE_MODEL_ROOT",
+  "artifact_sha256": "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed",
+  "artifact_size_bytes": 98030480,
+  "class_map_ref": "provenance/disease_class_map_v1.json",
+  "class_map_sha256": "da71d762ccc0d7bf5b76f07bf537459751459447d0f52c260496de48fd858ee0",
+  "dataset_id": "plantvillage_upstream_training_source",
+  "dataset_manifest_ref": "provenance/datasets/disease_model_upstream_training_source_v1.json",
+  "dataset_version": "unspecified-at-upstream-training-time",
+  "evaluation": {
+    "limitation": "The pinned source evaluates a validation generator; no independent test evidence was established.",
+    "reported_metric": "97.66% model-card accuracy claim",
+    "verified": false
+  },
+  "framework": "TensorFlow / tf-keras; exact training runtime not preserved",
+  "input": {
+    "color_space": "RGB",
+    "normalization": "EfficientNet model's embedded rescaling layer",
+    "pixel_range": [
+      0,
+      255
+    ],
+    "preprocessing_version": "plantvillage-efficientnetb4-rgb-nearest-380-v1",
+    "resize": "PIL nearest-neighbor",
+    "shape": [
+      380,
+      380,
+      3
+    ]
+  },
+  "license": "MIT (upstream model repository metadata)",
+  "model_id": "plantvillage-efficientnetb4-upstream-v1",
+  "model_name": "PlantVillage EfficientNet-B4",
+  "model_version": "liriope/PlantDiseaseDetection@1f17a46cdcb990f46d63b4874b953ade84e2c726",
+  "schema_version": "agrisense-disease-artifact-metadata-v1",
+  "status": "CANDIDATE",
+  "task": "disease_detection"
+}

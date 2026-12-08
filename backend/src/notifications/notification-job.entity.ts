@@ -11,6 +11,7 @@ export class NotificationJob {
   @Column({ name: 'retry_count', type: 'int', default: 0 }) retryCount: number;
   @Column({ name: 'idempotency_key', type: 'varchar', length: 200 }) idempotencyKey: string;
   @Column({ name: 'attempts', type: 'jsonb', default: () => "'[]'::jsonb" }) attempts: unknown[];
+  @Column({ type: 'jsonb', default: () => "'{}'::jsonb" }) payload: Record<string, unknown>;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt: Date;
 }

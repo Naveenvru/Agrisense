@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "migrations": [
+    { "id": "01_extensions", "filename": "01_extensions.sql", "dependsOn": [] },
+    { "id": "02_enums", "filename": "02_enums.sql", "dependsOn": ["01_extensions"] },
+    { "id": "03_tables", "filename": "03_tables.sql", "dependsOn": ["01_extensions", "02_enums"] },
+    { "id": "04_constraints", "filename": "04_constraints.sql", "dependsOn": ["03_tables"] },
+    { "id": "05_indexes", "filename": "05_indexes.sql", "dependsOn": ["04_constraints"] },
+    { "id": "06_marketplace_transactions", "filename": "06_marketplace_transactions.sql", "dependsOn": ["05_indexes"] },
+    {
+      "id": "06_seed_data",
+      "filename": "06_seed_data.sql",
+      "dependsOn": ["05_indexes"],
+      "optionalSeed": true,
+      "description": "Legacy demo fixtures with fixed IDs and sample credentials; excluded unless explicitly requested."
+    },
+    { "id": "07_add_google_auth_to_users", "filename": "07_add_google_auth_to_users.sql", "dependsOn": ["03_tables"] },
+    { "id": "07_marketplace_fulfilment", "filename": "07_marketplace_fulfilment.sql", "dependsOn": ["06_marketplace_transactions"] },
+    { "id": "08_notifications", "filename": "08_notifications.sql", "dependsOn": ["03_tables"] },
+    { "id": "09_calendar_event_lifecycle", "filename": "09_calendar_event_lifecycle.sql", "dependsOn": ["03_tables"] },
+    { "id": "09_decision_traces", "filename": "09_decision_traces.sql", "dependsOn": ["03_tables"] },
+    { "id": "10_reports", "filename": "10_reports.sql", "dependsOn": ["03_tables"] },
+    { "id": "11_account_settings", "filename": "11_account_settings.sql", "dependsOn": ["03_tables"] },
+    { "id": "12_gis_farm_parcels", "filename": "12_gis_farm_parcels.sql", "dependsOn": ["01_extensions", "03_tables"], "transactionEnvelope": true },
+    { "id": "13_satellite_vegetation", "filename": "13_satellite_vegetation.sql", "dependsOn": ["12_gis_farm_parcels"], "transactionEnvelope": true },
+    { "id": "14_crop_condition_observations", "filename": "14_crop_condition_observations.sql", "dependsOn": ["03_tables"] },
+    { "id": "15_calendar_condition_reviews", "filename": "15_calendar_condition_reviews.sql", "dependsOn": ["14_crop_condition_observations"] },
+    { "id": "16_ai_crop_calendar", "filename": "16_ai_crop_calendar.sql", "dependsOn": ["03_tables"] },
+    { "id": "17_seed_calendar_templates", "filename": "17_seed_calendar_templates.sql", "dependsOn": ["03_tables"] },
+    { "id": "18_backfill_crop_calendars", "filename": "18_backfill_crop_calendars.sql", "dependsOn": ["17_seed_calendar_templates"] },
+    { "id": "19_administrative_boundaries", "filename": "19_administrative_boundaries.sql", "dependsOn": ["01_extensions", "12_gis_farm_parcels"], "transactionEnvelope": true },
+    { "id": "20_crop_recommendation_system", "filename": "20_crop_recommendation_system.sql", "dependsOn": ["19_administrative_boundaries"], "transactionEnvelope": true },
+    { "id": "21_seed_crop_agronomic_profiles", "filename": "21_seed_crop_agronomic_profiles.sql", "dependsOn": ["20_crop_recommendation_system"], "transactionEnvelope": true },
+    { "id": "22_crop_recommendation_phase4_enhancements", "filename": "22_crop_recommendation_phase4_enhancements.sql", "dependsOn": ["20_crop_recommendation_system"], "transactionEnvelope": true },
+    { "id": "23_parcel_soil_weather_features", "filename": "23_parcel_soil_weather_features.sql", "dependsOn": ["20_crop_recommendation_system"], "transactionEnvelope": true },
+    { "id": "27_transactional_calendar_revisions", "filename": "27_transactional_calendar_revisions.sql", "dependsOn": ["23_parcel_soil_weather_features"] },
+    { "id": "28_farmer_document_intelligence", "filename": "28_farmer_document_intelligence.sql", "dependsOn": ["27_transactional_calendar_revisions"] }
+  ]
+}

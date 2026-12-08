@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 
@@ -20,6 +22,7 @@ from src.disease_detection.datasets.plantvillage_loader import (
     CLASS_NAMES_LIST,
     PLANTVILLAGE_CLASSES,
 )
+from src.mlops.reproducibility import approved_model_is_deployable
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,8 @@ MODEL_ARCHITECTURE = "EfficientNetB4"
 MODEL_INPUT_SIZE = 380
 MODEL_CLASS_COUNT = 38
 MODEL_CHECKPOINT_SHA256 = "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed"
+MODEL_PREPROCESSING_VERSION = "plantvillage-efficientnetb4-rgb-nearest-380-v1"
+MODEL_REGISTRY_ID = "plantvillage-efficientnetb4-upstream-v1"
 MODEL_LIMITATIONS = (
     "Trained on PlantVillage-style leaf images and restricted to its 38 known classes. "
     "It does not detect non-leaf or out-of-distribution images; predictions are screening "
@@ -45,10 +50,14 @@ class DiseasePredictor:
 
     def __init__(self, model_path: Optional[Path] = None):
         base_dir = Path(__file__).resolve().parent.parent.parent.parent
-        self.model_path = model_path or (
-            base_dir / "models" / "disease" / "plant_disease_efficientnetb4.h5"
-        )
+        configured_model_root = Path(os.getenv("AGRISENSE_DISEASE_MODEL_ROOT") or str(base_dir / "models")).expanduser()
+        self.model_root = configured_model_root if configured_model_root.is_absolute() else base_dir / configured_model_root
+        configured_registry_path = Path(os.getenv("AGRISENSE_MODEL_REGISTRY_PATH") or str(base_dir / "provenance" / "model_registry.json")).expanduser()
+        self.registry_path = configured_registry_path if configured_registry_path.is_absolute() else base_dir / configured_registry_path
+        self.model_path = model_path or (self.model_root / "disease" / "plant_disease_efficientnetb4.h5")
         self.model_version = f"{MODEL_REPOSITORY}@{MODEL_REVISION}"
+        self.model_status = "UNREGISTERED"
+        self.model_record: Optional[Dict[str, Any]] = None
         self.model = None
         self.gradcam_model = None
         self.model_loaded = False
@@ -57,6 +66,17 @@ class DiseasePredictor:
         self._keras: Any = None
 
         try:
+            registration = self._load_approved_registration()
+            self.model_record = registration
+            self.model_status = str(registration.get("status", "UNREGISTERED"))
+            if model_path is None:
+                registered_path = (self.model_root / str(registration["artifact_path"])).resolve()
+                registered_path.relative_to(self.model_root.resolve())
+                self.model_path = registered_path
+            elif Path(model_path).resolve() != (self.model_root / str(registration["artifact_path"])).resolve():
+                raise ValueError("An explicit disease model path must match the approved registry artifact path.")
+            if registration.get("artifact_sha256") != MODEL_CHECKPOINT_SHA256:
+                raise ValueError("The approved registry SHA-256 does not match the pinned disease artifact.")
             import tensorflow as tf
             import tf_keras as keras
 
@@ -125,7 +145,11 @@ class DiseasePredictor:
 
     def get_model_info(self) -> Dict[str, Any]:
         checkpoint_size = self.model_path.stat().st_size if self.model_path.is_file() else None
-        tf_version = getattr(self._tf, "__version__", "not installed") if self._tf is not None else "not installed"
+        tf_version = (
+            getattr(self._tf, "__version__", "unknown")
+            if self._tf is not None
+            else "not loaded; approval gate prevented checkpoint loading"
+        )
         return {
             "architecture": MODEL_ARCHITECTURE,
             "framework": f"TensorFlow {tf_version} / tf-keras",
@@ -137,6 +161,8 @@ class DiseasePredictor:
             "num_classes": len(CLASS_NAMES_LIST),
             "class_mapping": CLASS_NAMES_LIST,
             "model_version": self.model_version,
+            "model_status": self.model_status,
+            "preprocessing_version": MODEL_PREPROCESSING_VERSION,
             "checkpoint_source": MODEL_REPOSITORY,
             "checkpoint_revision": MODEL_REVISION,
             "checkpoint_sha256": MODEL_CHECKPOINT_SHA256,
@@ -145,7 +171,7 @@ class DiseasePredictor:
             "device": "CPU",
             "available": self.model_loaded,
             "unavailable_reason": None if self.model_loaded else (
-                "The pinned EfficientNet-B4 checkpoint could not be loaded or validated."
+                self.load_error or "The pinned EfficientNet-B4 checkpoint could not be loaded or validated."
             ),
             "limitations": MODEL_LIMITATIONS,
         }
@@ -163,11 +189,7 @@ class DiseasePredictor:
 
         image = self._open_image(image_input)
 
-        resized = image.resize(
-            (MODEL_INPUT_SIZE, MODEL_INPUT_SIZE),
-            resample=Image.Resampling.NEAREST,
-        )
-        input_tensor = np.asarray(resized, dtype=np.float32)[np.newaxis, ...]
+        input_tensor = self.preprocess_image(image)
         if self._tf is None:
             raise RuntimeError("TensorFlow is not installed.")
         with self._tf.device("/CPU:0"):
@@ -242,6 +264,31 @@ class DiseasePredictor:
         with Image.open(source) as image:
             DiseasePredictor._validate_image_size(image.size)
             return image.convert("RGB")
+
+    @staticmethod
+    def preprocess_image(image: Image.Image) -> np.ndarray:
+        """Apply the pinned PlantVillage model's RGB resize without external scaling."""
+        rgb = image.convert("RGB")
+        resized = rgb.resize(
+            (MODEL_INPUT_SIZE, MODEL_INPUT_SIZE),
+            resample=Image.Resampling.NEAREST,
+        )
+        return np.asarray(resized, dtype=np.float32)[np.newaxis, ...]
+
+    def _load_approved_registration(self) -> Dict[str, Any]:
+        if not self.registry_path.is_file():
+            raise FileNotFoundError("The tracked model registry is missing; disease inference is fail-closed.")
+        records = json.loads(self.registry_path.read_text(encoding="utf-8"))
+        if not isinstance(records, list):
+            raise ValueError("The tracked model registry must contain a list of model records.")
+        registration = next((item for item in records if item.get("model_id") == MODEL_REGISTRY_ID), None)
+        if registration is None:
+            raise ValueError("The pinned disease checkpoint has no model registry record.")
+        if not approved_model_is_deployable(registration, self.model_root):
+            status = registration.get("status", "UNREGISTERED")
+            self.model_status = str(status)
+            raise ValueError(f"Disease model status is {status}; verified APPROVED provenance is required.")
+        return registration
 
     @staticmethod
     def _validate_image_size(size: tuple[int, int]) -> None:

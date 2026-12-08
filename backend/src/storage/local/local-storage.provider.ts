@@ -95,10 +95,20 @@ export class LocalStorageProvider implements IStorageProvider, OnModuleInit {
       }
 
       // Ensure target directory exists
-      await fsp.mkdir(path.dirname(filePath), { recursive: true });
+      await fsp.mkdir(path.dirname(filePath), {
+        recursive: true,
+        mode: options?.private ? 0o700 : undefined,
+      });
+      if (options?.private) {
+        await fsp.chmod(path.dirname(filePath), 0o700);
+      }
 
       // Write file
-      await fsp.writeFile(filePath, content, 'utf8');
+      if (Buffer.isBuffer(content)) {
+        await fsp.writeFile(filePath, content, { mode: options?.private ? 0o600 : undefined, flag: options?.overwrite ? 'w' : 'wx' });
+      } else {
+        await fsp.writeFile(filePath, content, { encoding: 'utf8', mode: options?.private ? 0o600 : undefined, flag: options?.overwrite ? 'w' : 'wx' });
+      }
 
       // Compute SHA-256 checksum
       const contentBuffer = Buffer.isBuffer(content)
@@ -178,8 +188,9 @@ export class LocalStorageProvider implements IStorageProvider, OnModuleInit {
         };
       }
 
-      const encoding = options?.encoding ?? 'utf8';
-      const raw = await fsp.readFile(filePath, encoding);
+      const raw = options?.encoding === null
+        ? await fsp.readFile(filePath)
+        : await fsp.readFile(filePath, options?.encoding ?? 'utf8');
 
       // Compute checksum on read content for integrity
       const contentBuffer = Buffer.isBuffer(raw)
@@ -383,10 +394,22 @@ export class LocalStorageProvider implements IStorageProvider, OnModuleInit {
   // ---------------------------------------------------------------------------
 
   private resolvePath(location: StorageLocation): string {
-    const parts = [STORAGE_ROOT, location.tier, location.domain];
-    if (location.subPath) parts.push(location.subPath);
-    parts.push(location.filename);
-    return path.join(...parts);
+    const fixedSegments = [location.tier, location.domain, location.filename];
+    if (fixedSegments.some((segment) => !segment || segment === '.' || segment === '..' || /[\\/\0]/.test(segment))) {
+      throw new Error('Invalid storage location.');
+    }
+    const subSegments = location.subPath
+      ? location.subPath.split(/[\\/]+/)
+      : [];
+    if (subSegments.some((segment) => !segment || segment === '.' || segment === '..' || segment.includes('\0'))) {
+      throw new Error('Invalid storage location.');
+    }
+    const resolved = path.resolve(STORAGE_ROOT, ...fixedSegments.slice(0, 2), ...subSegments, location.filename);
+    const relative = path.relative(STORAGE_ROOT, resolved);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error('Invalid storage location.');
+    }
+    return resolved;
   }
 
   private ensureDirectories(): void {

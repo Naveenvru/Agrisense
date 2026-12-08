@@ -58,6 +58,9 @@ export class FarmerCrop {
   })
   status: CropStatus;
 
+  @Column({ name: 'calendar_revision', type: 'integer', default: 0 })
+  calendarRevision: number;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamp' })
   createdAt: Date;
 

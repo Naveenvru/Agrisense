@@ -30,10 +30,33 @@ from src.disease_detection.inference.predict import (
     MODEL_CHECKPOINT_SHA256,
     MODEL_INPUT_SIZE,
 )
+from src.mlops.reproducibility import (
+    build_run_manifest,
+    create_model_candidate,
+    sha256_file as provenance_sha256,
+    utc_now,
+    verify_dataset_manifest,
+    write_json as write_provenance_json,
+)
 
 LOGGER = logging.getLogger("efficientnetb4_transfer")
-DEFAULT_DATASET = Path(r"D:\mpmc notes\dataset1\Dataset")
-REPORT_ROOT = Path(__file__).resolve().parents[3] / "reports" / "disease_efficientnetb4_transfer"
+AI_SERVICE_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_DATASET = Path(os.getenv(
+    "AGRISENSE_DISEASE_DATASET_ROOT",
+    str(AI_SERVICE_ROOT / "data" / "external" / "disease_dataset1"),
+)).expanduser()
+if not os.getenv("AGRISENSE_DISEASE_DATASET_ROOT"):
+    DEFAULT_DATASET = AI_SERVICE_ROOT / "data" / "external" / "disease_dataset1"
+if not DEFAULT_DATASET.is_absolute():
+    DEFAULT_DATASET = AI_SERVICE_ROOT / DEFAULT_DATASET
+REPORT_ROOT = Path(os.getenv(
+    "AGRISENSE_DISEASE_REPORT_ROOT",
+    str(AI_SERVICE_ROOT / "reports" / "disease_efficientnetb4_transfer"),
+)).expanduser()
+if not os.getenv("AGRISENSE_DISEASE_REPORT_ROOT"):
+    REPORT_ROOT = AI_SERVICE_ROOT / "reports" / "disease_efficientnetb4_transfer"
+if not REPORT_ROOT.is_absolute():
+    REPORT_ROOT = AI_SERVICE_ROOT / REPORT_ROOT
 ORIGINAL_CHECKPOINT = Path(__file__).resolve().parents[3] / "models" / "disease" / "plant_disease_efficientnetb4.h5"
 CANDIDATE_CHECKPOINT = (
     Path(__file__).resolve().parents[3]
@@ -254,7 +277,8 @@ def scan_dataset(root: Path) -> tuple[list[ImageRecord], dict[str, Any], list[di
         for name in classes
     )
     audit = {
-        "dataset_root": str(root.resolve()),
+        "dataset_root_reference": "${AGRISENSE_DISEASE_DATASET_ROOT}",
+        "dataset_root_env": "AGRISENSE_DISEASE_DATASET_ROOT",
         "dataset_license": "not provided; verify usage and redistribution rights",
         "class_count": len(classes),
         "crop_count": len({item["crop"] for item in class_counts.values()}),
@@ -893,10 +917,11 @@ def evaluate_existing(root: Path, output_dir: Path, rows: list[dict[str, Any]], 
         )
         for split in ("validation", "test")
     }
-    result["dataset_root"] = str(root.resolve())
-    result["split_manifest"] = str(output_dir / "split_manifest.jsonl")
+    result["dataset_root_reference"] = "${AGRISENSE_DISEASE_DATASET_ROOT}"
+    result["dataset_root_env"] = "AGRISENSE_DISEASE_DATASET_ROOT"
+    result["split_manifest_ref"] = "reports/disease_efficientnetb4_transfer/split_manifest.jsonl"
     result["split_seed"] = read_split_seed(output_dir)
-    result["checkpoint"] = str(ORIGINAL_CHECKPOINT)
+    result["checkpoint_ref"] = "models/disease/plant_disease_efficientnetb4.h5"
     result["checkpoint_sha256"] = MODEL_CHECKPOINT_SHA256
     result["checkpoint_bytes"] = ORIGINAL_CHECKPOINT.stat().st_size
     result["feature_cache"] = feature_metadata
@@ -947,6 +972,8 @@ def train_head(
     epochs: int,
     candidate_path: Path,
 ) -> None:
+    started_at = utc_now()
+    started = time.perf_counter()
     baseline_path = output_dir / "existing_efficientnetb4_baseline.json"
     if not baseline_path.is_file():
         raise FileNotFoundError("Run --mode baseline and capture baseline evidence before training.")
@@ -964,6 +991,29 @@ def train_head(
         raise FileExistsError(
             f"Candidate already exists and will not be overwritten: {candidate_path}"
         )
+    model_root = Path(os.getenv("AGRISENSE_DISEASE_MODEL_ROOT") or str(AI_SERVICE_ROOT / "models")).expanduser()
+    if not model_root.is_absolute():
+        model_root = AI_SERVICE_ROOT / model_root
+    try:
+        candidate_path.resolve().relative_to(model_root.resolve())
+    except ValueError as error:
+        raise ValueError(
+            "The candidate artifact must be under AGRISENSE_DISEASE_MODEL_ROOT so it can be registered portably."
+        ) from error
+    dataset_manifest_path = AI_SERVICE_ROOT / "provenance" / "datasets" / "disease_dataset1_candidate_v1.json"
+    if not dataset_manifest_path.is_file():
+        raise FileNotFoundError(
+            "A verified grouped-split dataset manifest is required before disease model training. "
+            "Run reproducibility.py snapshot-disease --dataset1-root <mounted-private-dataset>."
+        )
+    dataset_verification = verify_dataset_manifest(dataset_manifest_path, root_override=root)
+    if dataset_verification["status"] != "VERIFIED":
+        raise ValueError(
+            "Disease training dataset does not match its manifest; "
+            f"verified {dataset_verification['verified_file_count']}/{dataset_verification['checked_file_count']} files."
+        )
+    dataset_manifest = json.loads(dataset_manifest_path.read_text(encoding="utf-8"))
+    run_id = f"disease-head-seed{seed}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     tf.keras.utils.set_random_seed(seed)
     features, feature_metadata = ensure_feature_cache(root, output_dir, rows, batch_size)
     class_names = sorted({row["class_name"] for row in rows})
@@ -1078,8 +1128,9 @@ def train_head(
         "efficientnetb4_dataset1_head_only",
         benchmark_model(candidate, root, rows, batch_size),
     )
-    test_metrics["dataset_root"] = str(root.resolve())
-    test_metrics["split_manifest"] = str(output_dir / "split_manifest.jsonl")
+    test_metrics["dataset_root_reference"] = "${AGRISENSE_DISEASE_DATASET_ROOT}"
+    test_metrics["dataset_root_env"] = "AGRISENSE_DISEASE_DATASET_ROOT"
+    test_metrics["split_manifest_ref"] = "reports/disease_efficientnetb4_transfer/split_manifest.jsonl"
     write_json(output_dir / "head_only_test_evaluation.json", test_metrics)
 
     baseline_validation = baseline["dataset_class_scope"]["validation"]
@@ -1115,9 +1166,10 @@ def train_head(
             "preprocessing_and_head_max_absolute_probability_difference": parity_error,
             "status": "passed",
         },
-        "source_checkpoint_path": str(ORIGINAL_CHECKPOINT),
+        "source_checkpoint_ref": "models/disease/plant_disease_efficientnetb4.h5",
         "source_checkpoint_sha256": MODEL_CHECKPOINT_SHA256,
-        "dataset_root": str(root.resolve()),
+        "dataset_root_reference": "${AGRISENSE_DISEASE_DATASET_ROOT}",
+        "dataset_root_env": "AGRISENSE_DISEASE_DATASET_ROOT",
         "split_manifest_sha256": sha256_file(output_dir / "split_manifest.jsonl"),
         "split_seed": read_split_seed(output_dir),
         "feature_cache": feature_metadata,
@@ -1154,7 +1206,7 @@ def train_head(
         "best_validation_loss_epoch": int(np.argmin(history.history["val_loss"]) + 1),
         "training_history": history.history,
         "validation_metrics": test_metrics["validation_metrics"],
-        "independent_test_report": str(output_dir / "head_only_test_evaluation.json"),
+        "independent_test_report_ref": "reports/disease_efficientnetb4_transfer/head_only_test_evaluation.json",
         "test_metrics": {
             "accuracy": test_metrics["accuracy"],
             "macro_f1": test_metrics["macro_f1"],
@@ -1176,6 +1228,98 @@ def train_head(
         ),
     }
     write_json(candidate_path.with_suffix(".metadata.json"), metadata)
+
+    config_reference = f"${{AGRISENSE_DISEASE_REPORT_ROOT}}/runs/{run_id}/training_config.json"
+    evaluation_reference = "${AGRISENSE_DISEASE_REPORT_ROOT}/head_only_test_evaluation.json"
+    run_config = {
+        "architecture": "EfficientNetB4 frozen backbone plus 256-unit Dense/ReLU, dropout, and softmax head",
+        "dataset_id": dataset_manifest["dataset_id"],
+        "dataset_version": dataset_manifest["dataset_version"],
+        "dataset_manifest_ref": "provenance/datasets/disease_dataset1_candidate_v1.json",
+        "split_manifest_sha256": sha256_file(output_dir / "split_manifest.jsonl"),
+        "source_checkpoint_sha256": MODEL_CHECKPOINT_SHA256,
+        "seed": seed,
+        "batch_size": batch_size,
+        "requested_epochs": epochs,
+        "optimizer": "AdamW",
+        "learning_rate": 1e-3,
+        "weight_decay": 1e-4,
+        "loss": "SparseCategoricalCrossentropy",
+        "early_stopping": {"monitor": "val_loss", "patience": 5, "restore_best_weights": True},
+        "training_script": "src/disease_detection/training/efficientnetb4_transfer.py",
+        "training_script_sha256": provenance_sha256(Path(__file__)),
+    }
+    run_directory = output_dir / "runs" / run_id
+    write_json(run_directory / "training_config.json", run_config)
+    run_manifest = build_run_manifest(
+        run_id=run_id,
+        model_name="EfficientNetB4 Dataset1 head-only research candidate",
+        dataset_id=dataset_manifest["dataset_id"],
+        dataset_version=dataset_manifest["dataset_version"],
+        repository_root=AI_SERVICE_ROOT.parent,
+        training_config=run_config,
+        status="COMPLETED",
+        started_at=started_at,
+        completed_at=utc_now(),
+        elapsed_seconds=round(time.perf_counter() - started, 3),
+        seed_values={"tensorflow": seed, "numpy": seed},
+        hardware={
+            "device": "GPU" if tf.config.list_physical_devices("GPU") else "CPU",
+            "gpu_devices": [device.name for device in tf.config.list_physical_devices("GPU")],
+        },
+        feature_schema_version="plantvillage-class-map-v1",
+        transformation_versions={
+            "image_preprocessing": "plantvillage-efficientnetb4-rgb-nearest-380-v1",
+            "split": "grouped-source-family-stratified-v1",
+        },
+        evaluation_report_ref=evaluation_reference,
+    )
+    write_provenance_json(run_directory / "run_manifest.json", run_manifest)
+    metadata.update({
+        "model_status": "CANDIDATE",
+        "dataset_id": dataset_manifest["dataset_id"],
+        "dataset_version": dataset_manifest["dataset_version"],
+        "dataset_manifest_ref": "provenance/datasets/disease_dataset1_candidate_v1.json",
+        "training_run_id": run_id,
+        "training_config_ref": config_reference,
+        "run_manifest_ref": f"${{AGRISENSE_DISEASE_REPORT_ROOT}}/runs/{run_id}/run_manifest.json",
+        "evaluation_report_ref": evaluation_reference,
+        "run_manifest_schema_version": run_manifest["run_schema_version"],
+    })
+    write_json(candidate_path.with_suffix(".metadata.json"), metadata)
+
+    model_root = Path(os.getenv("AGRISENSE_DISEASE_MODEL_ROOT") or str(AI_SERVICE_ROOT / "models")).expanduser()
+    if not model_root.is_absolute():
+        model_root = AI_SERVICE_ROOT / model_root
+    candidate_record = create_model_candidate(
+        model_id=f"efficientnetb4-dataset1-head-{run_id}",
+        model_name="EfficientNetB4 Dataset1 head-only research candidate",
+        model_version=run_id,
+        task="disease_detection",
+        artifact_path=candidate_path,
+        artifact_root=model_root,
+        dataset_id=dataset_manifest["dataset_id"],
+        dataset_version=dataset_manifest["dataset_version"],
+        training_run_id=run_id,
+        feature_schema_version="plantvillage-class-map-v1",
+        training_config_ref=config_reference,
+        evaluation_report_ref=evaluation_reference,
+        framework="TensorFlow / tf-keras",
+        runtime_version=tf.__version__,
+        metadata={
+            "candidate_status": "research_candidate_not_for_automatic_deployment",
+            "artifact_root_env": "AGRISENSE_DISEASE_MODEL_ROOT",
+        },
+    )
+    registry_path = Path(os.getenv("AGRISENSE_MODEL_REGISTRY_PATH") or str(AI_SERVICE_ROOT / "provenance" / "model_registry.json")).expanduser()
+    if not registry_path.is_absolute():
+        registry_path = AI_SERVICE_ROOT / registry_path
+    registry = json.loads(registry_path.read_text(encoding="utf-8")) if registry_path.exists() else []
+    if not isinstance(registry, list):
+        raise ValueError("The configured model registry must be a JSON list.")
+    registry = [item for item in registry if item.get("model_id") != candidate_record["model_id"]]
+    registry.append(candidate_record)
+    write_provenance_json(registry_path, registry)
     LOGGER.info("Saved isolated EfficientNet-B4 candidate to %s", candidate_path)
 
 
@@ -1190,6 +1334,12 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=20)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    if not args.dataset.is_dir():
+        parser.error(
+            "Disease image source directory is missing. Mount/provide the private dataset and set "
+            "AGRISENSE_DISEASE_DATASET_ROOT or pass --dataset. No download is attempted."
+        )
 
     if args.mode == "inspect":
         prepare_dataset(args.dataset, args.output_dir, args.seed)

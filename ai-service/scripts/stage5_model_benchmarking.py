@@ -22,6 +22,7 @@ import csv
 import json
 import logging
 import os
+import random
 import shutil
 import sys
 import time
@@ -69,6 +70,7 @@ from src.training.models import (
     calculate_metrics,
 )
 from src.training.pre_training_guard import PreTrainingGuard, PreTrainingGuardViolation
+from src.mlops.reproducibility import build_run_manifest, sha256_file as provenance_sha256, utc_now
 
 LOGGER = logging.getLogger("stage5_benchmarking")
 
@@ -108,24 +110,29 @@ def write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
+def configured_service_path(variable: str, default: Path) -> Path:
+    configured = Path(os.getenv(variable) or str(default)).expanduser()
+    return configured if configured.is_absolute() else ai_service_dir / configured
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--data-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "data",
+        default=configured_service_path("AGRISENSE_MARKET_DATA_ROOT", ai_service_dir / "data"),
         help="Path to ai-service/data",
     )
     parser.add_argument(
         "--reports-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "reports" / "stage5",
+        default=configured_service_path("AGRISENSE_REPORTS_ROOT", ai_service_dir / "reports" / "stage5"),
         help="Path to ai-service/reports/stage5",
     )
     parser.add_argument(
         "--models-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "models" / "stage5-v1",
+        default=configured_service_path("AGRISENSE_FORECAST_MODEL_ROOT", ai_service_dir / "models" / "stage5-v1"),
         help="Path to ai-service/models/stage5-v1",
     )
     parser.add_argument(
@@ -143,6 +150,16 @@ def main() -> None:
     args = parser.parse_args()
 
     started_time = time.perf_counter()
+    run_started_at = utc_now()
+    run_id = f"stage5-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    random.seed(42)
+    np.random.seed(42)
+    torch.manual_seed(42)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(42)
+    if hasattr(torch.backends, "cudnn"):
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
     args.reports_dir.mkdir(parents=True, exist_ok=True)
     args.models_dir.mkdir(parents=True, exist_ok=True)
 
@@ -869,6 +886,88 @@ def main() -> None:
             "status": "VALIDATED_TOP_PERFORMER",
         },
     ])
+
+    training_config = {
+        "dataset_id": "market_chronological_splits",
+        "dataset_version": "stage4-v1",
+        "dataset_manifest_ref": "provenance/datasets/market_stage4_splits_v1.json",
+        "data_root_env": "AGRISENSE_MARKET_DATA_ROOT",
+        "model_root_env": "AGRISENSE_FORECAST_MODEL_ROOT",
+        "report_root_env": "AGRISENSE_REPORTS_ROOT",
+        "max_train_samples": args.max_train_samples,
+        "max_validation_samples": args.max_val_samples,
+        "seed": 42,
+        "deterministic_torch_cudnn": True,
+        "split_strategy": "stage4-v1 expanding chronological folds with target-date purging",
+        "training_config_template": "configs/training_config.yaml",
+        "training_config_template_sha256": provenance_sha256(ai_service_dir / "configs" / "training_config.yaml"),
+        "training_script": "scripts/stage5_model_benchmarking.py",
+        "training_script_sha256": provenance_sha256(Path(__file__)),
+        "feature_schema_version": "market-price-calendar-exp-b-v1",
+        "feature_columns": FEATURE_GROUPS["exp_b_price_calendar"],
+    }
+    run_directory = args.reports_dir / "runs" / run_id
+    run_directory.mkdir(parents=True, exist_ok=True)
+    run_manifest_ref = f"${{AGRISENSE_REPORTS_ROOT}}/runs/{run_id}/run_manifest.json"
+    config_ref = f"${{AGRISENSE_REPORTS_ROOT}}/runs/{run_id}/training_config.json"
+    evaluation_ref = "${AGRISENSE_REPORTS_ROOT}/stage5_model_expansion_results.csv"
+    write_json(run_directory / "training_config.json", training_config)
+    run_manifest = build_run_manifest(
+        run_id=run_id,
+        model_name="AgriSense Stage 5 market forecasting benchmark",
+        dataset_id="market_chronological_splits",
+        dataset_version="stage4-v1",
+        repository_root=ai_service_dir.parent,
+        training_config=training_config,
+        status="COMPLETED",
+        started_at=run_started_at,
+        completed_at=utc_now(),
+        elapsed_seconds=round(time.perf_counter() - started_time, 3),
+        seed_values={"python": 42, "numpy": 42, "model_config": 42},
+        hardware={
+            "device": "cuda" if torch.cuda.is_available() else "cpu",
+            "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+            "gpu_count": torch.cuda.device_count() if torch.cuda.is_available() else 0,
+            "cpu_count": os.cpu_count(),
+            "deterministic_cudnn": bool(getattr(torch.backends.cudnn, "deterministic", False)),
+        },
+        feature_schema_version="market-price-calendar-exp-b-v1",
+        transformation_versions={"cleaning": "stage2-v1", "features": "stage3-v1", "splits": "stage4-v1"},
+        evaluation_report_ref=evaluation_ref,
+    )
+    write_json(run_directory / "run_manifest.json", run_manifest)
+
+    # Benchmark completion is not production approval. Preserve every output as a
+    # candidate until an evidence-backed, matched-baseline approval is recorded.
+    for item in model_registry_records:
+        original_path = str(item.get("artifact_path", ""))
+        item.update({
+            "task": "market_forecast",
+            "status": "CANDIDATE",
+            "dataset_id": "market_chronological_splits",
+            "dataset_version": "stage4-v1",
+            "training_run_id": run_id,
+            "feature_schema_version": "market-price-calendar-exp-b-v1",
+            "training_config_ref": config_ref,
+            "run_manifest_ref": run_manifest_ref,
+            "dataset_manifest_ref": "provenance/datasets/market_stage4_splits_v1.json",
+            "evaluation_report_ref": evaluation_ref,
+            "evaluation_method": "chronological validation; matched-baseline approval evidence is required separately",
+        })
+        artifact_path = Path(original_path)
+        if artifact_path.is_absolute():
+            try:
+                artifact_path = artifact_path.resolve().relative_to(args.models_dir.resolve())
+            except ValueError:
+                artifact_path = Path("")
+        item["artifact_path"] = artifact_path.as_posix()
+        local_artifact = (args.models_dir / artifact_path).resolve() if str(artifact_path) not in ("", ".") else None
+        if local_artifact and local_artifact.is_file():
+            item["artifact_sha256"] = provenance_sha256(local_artifact)
+            item["artifact_size_bytes"] = local_artifact.stat().st_size
+        else:
+            item["artifact_sha256"] = None
+            item["artifact_size_bytes"] = None
 
     write_csv(args.models_dir / "model_registry.csv", model_registry_records)
     write_json(args.models_dir / "model_registry.json", model_registry_records)

@@ -12,6 +12,7 @@ export const ROUTES = {
   AI: '/ai',
   DISEASE: '/disease',
   REPORTS: '/reports',
+  DOCUMENTS: '/documents',
   SETTINGS: '/settings',
   PROFILE: '/profile',
   NOTIFICATIONS: '/notifications',

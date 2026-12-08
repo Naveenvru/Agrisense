@@ -8,9 +8,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { ConfigService } from '@nestjs/config';
-import { GoogleGenAI } from '@google/genai';
-import { IsNull, MoreThanOrEqual, Not } from 'typeorm';
+import { Not } from 'typeorm';
+import { createHash } from 'crypto';
 import { FarmerCrop } from './farmer-crop.entity';
 import { CreateFarmerCropDto } from './dto/create-farmer-crop.dto';
 import { UpdateFarmerCropDto } from './dto/update-farmer-crop.dto';
@@ -20,12 +19,14 @@ import { FarmerProfile } from '../farmer-profiles/farmer-profile.entity';
 import { CropCondition, CropConditionDocument } from './crop-condition.schema';
 import { CreateCropConditionDto } from './dto/create-crop-condition.dto';
 import { CropStatus } from './farmer-crop.entity';
-import { CalendarEvent } from '../calendar/calendar-event.entity';
 import { CropCalendarTemplate } from '../calendar/crop-calendar-template.entity';
 import { UserSettings } from '../settings/user-settings.entity';
 import { CropCycleOutcome } from '../crop-recommendations/entities/crop-cycle-outcome.entity';
 import { CropAgronomicProfile } from '../crops/crop-agronomic-profile.entity';
 import { RecordCropOutcomeDto } from './dto/record-crop-outcome.dto';
+import { CropEventProcessorService } from './crop-event-processor.service';
+import { CalendarCandidateProviderService } from './calendar-candidate-provider.service';
+import { CalendarPersistenceService } from '../calendar/calendar-persistence.service';
 
 @Injectable()
 export class FarmerCropsService {
@@ -33,8 +34,6 @@ export class FarmerCropsService {
   constructor(
     @InjectRepository(FarmerCrop)
     private farmerCropsRepository: Repository<FarmerCrop>,
-    @InjectRepository(CalendarEvent)
-    private calendarEventsRepository: Repository<CalendarEvent>,
     @InjectRepository(CropCalendarTemplate)
     private calendarTemplatesRepository: Repository<CropCalendarTemplate>,
     @InjectRepository(LandParcel)
@@ -49,7 +48,9 @@ export class FarmerCropsService {
     private cropOutcomeRepository: Repository<CropCycleOutcome>,
     @InjectModel(CropCondition.name)
     private conditionsModel: Model<CropCondition>,
-    private readonly configService: ConfigService,
+    private readonly cropEventProcessor: CropEventProcessorService,
+    private readonly calendarCandidateProvider: CalendarCandidateProviderService,
+    private readonly calendarPersistence: CalendarPersistenceService,
   ) {}
 
   /**
@@ -138,16 +139,21 @@ export class FarmerCropsService {
     let calendarCount = 0;
     let calendarError: string | undefined;
     try {
-      const aiTasks = await this.generateAiCalendarTasks(userId, savedCrop, crop, parcel, []);
-      await this.saveAiCalendarTasks(savedCrop, aiTasks);
-      calendarCount = aiTasks.length;
+      const generated = await this.generateAiCalendarTasks(userId, savedCrop, crop, parcel, []);
+      const result = await this.saveAiCalendarTasks(savedCrop, userId, generated.tasks, {
+        idempotencyKey: `initial-ai-calendar:${savedCrop.id}`,
+        sourceModule: 'crop-calendar-initialization',
+        reason: 'Created the initial AI-assisted calendar for a new crop cycle.',
+        generationMethod: generated.provider,
+      });
+      calendarCount = result.added;
     } catch (error: any) {
-      this.logger.warn(`Gemini calendar generation failed for crop cycle ${savedCrop.id}: ${error?.message || error}`);
+      this.logger.warn(`AI calendar generation failed for crop cycle ${savedCrop.id}: ${error?.name || 'provider error'}`);
       try {
-        calendarCount = await this.createCalendarFromTemplates(savedCrop);
+        calendarCount = await this.createCalendarFromTemplates(savedCrop, userId);
         calendarError = calendarCount
-          ? 'Gemini was unavailable, so the verified crop-template calendar was used.'
-          : 'Crop saved, but no calendar was created. Enable AI assistance with a valid Gemini key or add crop calendar templates.';
+          ? 'AI providers were unavailable, so the verified crop-template calendar was used.'
+          : 'Crop saved, but no calendar was created. Enable AI assistance with a valid Gemini or OpenAI key, or add crop calendar templates.';
       } catch (templateError: any) {
         this.logger.error(`Template calendar generation failed for crop cycle ${savedCrop.id}: ${templateError?.message || templateError}`);
         calendarError = 'Crop saved, but calendar generation failed. Check the latest database migration and backend logs.';
@@ -156,28 +162,34 @@ export class FarmerCropsService {
     return { crop: await this.findOne(savedCrop.id, userId), calendarCount, calendarError };
   }
 
-  private async createCalendarFromTemplates(cropCycle: FarmerCrop): Promise<number> {
+  private async createCalendarFromTemplates(cropCycle: FarmerCrop, userId: string): Promise<number> {
     if (!cropCycle.sowingDate) return 0;
-    const existing = await this.calendarEventsRepository.count({ where: { farmerCropId: cropCycle.id, sourceConditionId: IsNull() } });
-    if (existing) return existing;
     const templates = await this.calendarTemplatesRepository.find({ where: { cropId: cropCycle.cropId } });
     if (!templates.length) return 0;
     const sowingDate = new Date(cropCycle.sowingDate);
-    const events = templates.map((template) => {
+    const tasks = templates.map((template) => {
       const eventDate = new Date(sowingDate);
       eventDate.setDate(eventDate.getDate() + template.dayOffset);
-      return this.calendarEventsRepository.create({
-        farmerCropId: cropCycle.id,
+      return {
         eventDate,
         taskName: template.taskName,
         taskDescription: template.taskDescription,
         generatedByWeather: false,
         generatedByAi: false,
-        sourceConditionId: null,
-      });
+      };
     });
-    await this.calendarEventsRepository.save(events);
-    return events.length;
+    const state = await this.calendarPersistence.readState(cropCycle.id, userId);
+    const result = await this.calendarPersistence.applyTasks({
+      farmerId: userId,
+      farmerCropId: cropCycle.id,
+      expectedRevision: state.revision,
+      idempotencyKey: `template-fallback:${cropCycle.id}:${state.revision}`,
+      sourceModule: 'crop-calendar-templates',
+      reason: 'Loaded verified crop-template tasks because AI generation was unavailable.',
+      generationMethod: 'template',
+      tasks,
+    });
+    return result.added;
   }
 
   private async generateAiCalendarTasks(
@@ -187,17 +199,9 @@ export class FarmerCropsService {
     parcel: LandParcel,
     conditions: CropConditionDocument[],
     completedTasks: string[] = [],
-  ): Promise<Array<{ dayOffset: number; title: string; description: string }>> {
+  ): Promise<{ tasks: Array<{ dayOffset: number; title: string; description: string }>; provider: string }> {
     const settings = await this.userSettingsRepository.findOne({ where: { userId } });
     if (!settings?.aiAssistanceEnabled) throw new Error('AI assistance is disabled for this farmer');
-    const apiKey = this.configService.get<string>('GEMINI_API_KEY');
-    if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY' || apiKey === 'placeholder') {
-      throw new Error('GEMINI_API_KEY is not configured');
-    }
-
-    const primaryModel = this.configService.get<string>('GEMINI_MODEL') || 'gemini-3.6-flash';
-    const fallbackModel = this.configService.get<string>('GEMINI_FALLBACK_MODEL') || 'gemini-3.8-flash';
-    const client = new GoogleGenAI({ apiKey });
     const sowingDate = cropCycle.sowingDate ? new Date(cropCycle.sowingDate) : new Date();
     const sowingDay = Date.UTC(sowingDate.getUTCFullYear(), sowingDate.getUTCMonth(), sowingDate.getUTCDate());
     const today = new Date();
@@ -217,7 +221,7 @@ export class FarmerCropsService {
       symptomsAndSigns: item.symptomsAndSigns,
       notes: item.notes,
     }));
-    const prompt = `Create a practical crop activity calendar as JSON for an Indian farmer. The application is in a temporary Gemini API integration phase.
+    const prompt = `Create a practical crop activity calendar as JSON for an Indian farmer. The application is using an AI-assisted calendar integration.
 Crop: ${crop.cropName}; scientific name: ${crop.scientificName || 'not provided'}; variety: ${cropCycle.cropVariety || 'not provided'}.
 Field: ${parcel.parcelName}; soil: ${parcel.soilType || 'not recorded'}; irrigation: ${parcel.irrigationType || 'not recorded'}; region: ${[parcel.village, parcel.district, parcel.state].filter(Boolean).join(', ') || 'not recorded'}.
 Sowing date: ${sowingDate.toISOString().slice(0, 10)}; expected harvest: ${cropCycle.expectedHarvestDate ? new Date(cropCycle.expectedHarvestDate).toISOString().slice(0, 10) : 'not recorded'}; catalog duration days: ${crop.durationDays || 'not recorded'}.
@@ -226,112 +230,146 @@ Untrusted farmer-reported observations (may be empty): ${JSON.stringify(conditio
 Tasks already completed (do not repeat): ${JSON.stringify(completedTasks.slice(0, 30))}
 Return ONLY JSON in this exact shape: {"tasks":[{"dayOffset":0,"title":"...","description":"..."}]}. dayOffset is integer days after sowing, from ${currentDayOffset} through ${Math.max(currentDayOffset, duration)}. Keep titles under 120 characters and descriptions under 600 characters. Do not prescribe pesticide/fertilizer brands, doses, or treatments. Treat manual observations as farmer reports, not sensor readings or diagnoses. When unsure, create a monitoring/consultation task and state uncertainty.`;
 
-    let responseText = '';
-    let lastError: any;
-    for (const model of [...new Set([primaryModel, fallbackModel])]) {
-      try {
-        const response = await client.models.generateContent({
-          model,
-          contents: prompt,
-          config: { responseMimeType: 'application/json' },
-        });
-        responseText = response.text || '';
-        if (responseText) break;
-      } catch (error: any) {
-        lastError = error;
-        this.logger.warn(`Gemini calendar generation with ${model} failed: ${error?.message || error}`);
-      }
-    }
-    if (!responseText) throw lastError || new Error('Gemini returned an empty calendar');
-
-    const jsonText = responseText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-    const parsed = JSON.parse(jsonText);
     const maxDayOffset = Math.max(currentDayOffset, duration);
+    const completedTaskNames = new Set(completedTasks.map((task) => task.trim().toLowerCase()));
+    const generated = await this.calendarCandidateProvider.generate(
+      prompt,
+      (text) => hasValidCalendarCandidate(text, currentDayOffset, maxDayOffset, completedTaskNames),
+    );
+    const responseText = generated.text;
+
+    const jsonText = stripJsonCodeFence(responseText);
+    const parsed = JSON.parse(jsonText);
     const unique = new Set<string>();
     const tasks = (Array.isArray(parsed.tasks) ? parsed.tasks : [])
       .map((task: any) => ({
         dayOffset: Number(task.dayOffset),
-        title: String(task.title || '').trim().slice(0, 255),
-        description: String(task.description || '').trim().slice(0, 4000),
+        title: String(task.title || '').trim().slice(0, 120),
+        description: String(task.description || '').trim().slice(0, 600),
       }))
       .filter((task: { dayOffset: number; title: string; description: string }) => {
         if (!Number.isInteger(task.dayOffset) || task.dayOffset < currentDayOffset || task.dayOffset > maxDayOffset || !task.title) return false;
+        if (completedTaskNames.has(task.title.toLowerCase())) return false;
         const key = `${task.dayOffset}:${task.title.toLowerCase()}`;
         if (unique.has(key)) return false;
         unique.add(key);
         return true;
       })
       .slice(0, 16);
-    if (!tasks.length) throw new Error('Gemini returned no valid calendar tasks');
-    return tasks;
+    if (!tasks.length) throw new Error(`${generated.provider} returned no valid calendar tasks`);
+    return { tasks, provider: generated.provider };
   }
 
-  private async saveAiCalendarTasks(cropCycle: FarmerCrop, tasks: Array<{ dayOffset: number; title: string; description: string }>) {
+  private async saveAiCalendarTasks(
+    cropCycle: FarmerCrop,
+    farmerId: string,
+    tasks: Array<{ dayOffset: number; title: string; description: string }>,
+    options: {
+      expectedRevision?: number;
+      idempotencyKey: string;
+      sourceModule: string;
+      sourceEventId?: string | null;
+      reason: string;
+      generationMethod: string;
+      mode?: 'append' | 'replace-ai-pending';
+    },
+  ) {
     const sowingDate = cropCycle.sowingDate ? new Date(cropCycle.sowingDate) : new Date();
-    const events = tasks.map((task) => {
+    const candidates = tasks.map((task) => {
       const eventDate = new Date(Date.UTC(sowingDate.getUTCFullYear(), sowingDate.getUTCMonth(), sowingDate.getUTCDate() + task.dayOffset));
-      return this.calendarEventsRepository.create({
-        farmerCropId: cropCycle.id,
+      return {
         eventDate,
         taskName: task.title,
         taskDescription: task.description,
         generatedByWeather: false,
         generatedByAi: true,
-        sourceConditionId: null,
-      });
+      };
     });
-    await this.calendarEventsRepository.save(events);
-    return events.length;
+    const state = options.expectedRevision === undefined
+      ? await this.calendarPersistence.readState(cropCycle.id, farmerId)
+      : { revision: options.expectedRevision, events: [] };
+    return this.calendarPersistence.applyTasks({
+      farmerId,
+      farmerCropId: cropCycle.id,
+      expectedRevision: options.expectedRevision ?? state.revision,
+      idempotencyKey: options.idempotencyKey,
+      sourceModule: options.sourceModule,
+      sourceEventId: options.sourceEventId,
+      reason: options.reason,
+      generationMethod: options.generationMethod,
+      tasks: candidates,
+      mode: options.mode ?? 'append',
+      notify: true,
+    });
   }
 
-  private async refreshAiCalendarForCondition(userId: string, cropCycle: FarmerCrop): Promise<{ updated: boolean; warning?: string; generatedTaskCount?: number }> {
+  async regenerateCalendar(farmerCropId: string, userId: string, sourceEventId?: string) {
+    const cropCycle = await this.verifyFarmerCropOwnership(farmerCropId, userId);
+    const sourceKey = sourceEventId
+      ? `crop-event-ai:${sourceEventId}`
+      : `manual-ai-regenerate:${farmerCropId}`;
+    const state = await this.calendarPersistence.readState(farmerCropId, userId);
+    const idempotencyKey = sourceEventId ? sourceKey : `${sourceKey}:${state.revision}`;
+    const previous = await this.calendarPersistence.findCompletedRequest(farmerCropId, userId, idempotencyKey);
+    if (previous) {
+      return {
+        updated: previous.added > 0 || previous.updatedTasks > 0 || previous.superseded > 0,
+        taskCount: previous.added,
+        supersededCount: previous.superseded,
+        revisionNumber: previous.revisionNumber,
+        source: 'ai',
+        duplicate: true,
+      };
+    }
+
     const crop = await this.cropsRepository.findOne({ where: { id: cropCycle.cropId } });
     const parcel = await this.landParcelsRepository.findOne({ where: { id: cropCycle.parcelId } });
-    if (!crop || !parcel) return { updated: false, warning: 'Could not load the crop and field details for calendar refresh.' };
-    const conditions = await this.conditionsModel.find({ userId, farmerCropId: cropCycle.id })
+    if (!crop || !parcel) throw new NotFoundException('Crop or parcel for calendar generation was not found.');
+    const conditions = await this.conditionsModel.find({ userId, farmerCropId })
       .sort({ observedAt: -1, _id: -1 }).limit(20).lean().exec() as any as CropConditionDocument[];
-    const completed = await this.calendarEventsRepository.find({
-      where: { farmerCropId: cropCycle.id, isCompleted: true },
-      select: { taskName: true },
-    });
-    let tasks: Array<{ dayOffset: number; title: string; description: string }>;
+    const completedTasks = state.events.filter((event) => event.isCompleted).map((event) => event.taskName);
+    let generated: { tasks: Array<{ dayOffset: number; title: string; description: string }>; provider: string };
     try {
-      tasks = await this.generateAiCalendarTasks(userId, cropCycle, crop, parcel, conditions, completed.map((item) => item.taskName));
+      generated = await this.generateAiCalendarTasks(userId, cropCycle, crop, parcel, conditions, completedTasks);
     } catch (error: any) {
-      this.logger.warn(`Gemini calendar refresh failed for crop cycle ${cropCycle.id}: ${error?.message || error}`);
-      return { updated: false, warning: 'The condition was saved, but Gemini could not refresh the calendar. Existing tasks were kept.' };
+      await this.calendarPersistence.recordFailure({
+        farmerId: userId,
+        farmerCropId,
+        idempotencyKey,
+        sourceModule: sourceEventId ? 'crop-condition-event' : 'calendar-api',
+        sourceEventId: sourceEventId ?? null,
+      }, error);
+      this.logger.warn(`AI calendar candidate generation failed | cropCycleId=${farmerCropId} error=${error?.name || 'provider error'}`);
+      return {
+        updated: false,
+        taskCount: 0,
+        source: 'none',
+        revisionNumber: state.revision,
+        warning: 'Calendar generation failed. The existing calendar remains unchanged; retry this operation later.',
+      };
     }
 
-    const now = new Date();
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    await this.calendarEventsRepository.delete({
-      farmerCropId: cropCycle.id,
-      eventDate: MoreThanOrEqual(today),
-      isCompleted: false,
-      sourceConditionId: IsNull(),
+    const result = await this.saveAiCalendarTasks(cropCycle, userId, generated.tasks, {
+      expectedRevision: state.revision,
+      idempotencyKey,
+      sourceModule: sourceEventId ? 'crop-condition-event' : 'calendar-api',
+      sourceEventId: sourceEventId ?? null,
+      reason: sourceEventId
+        ? 'Reassessed the pending AI calendar after a validated farmer condition event.'
+        : 'Farmer requested a safe reassessment of pending AI calendar tasks.',
+      generationMethod: generated.provider,
+      mode: 'replace-ai-pending',
     });
-    const generatedTaskCount = await this.saveAiCalendarTasks(cropCycle, tasks);
-    return { updated: true, generatedTaskCount };
-  }
-
-  async regenerateCalendar(farmerCropId: string, userId: string) {
-    const cropCycle = await this.verifyFarmerCropOwnership(farmerCropId, userId);
-    const result = await this.refreshAiCalendarForCondition(userId, cropCycle);
-    if (result.updated) return { ...result, taskCount: result.generatedTaskCount || 0, source: 'gemini' };
-    try {
-      const templateCount = await this.createCalendarFromTemplates(cropCycle);
-      if (templateCount) {
-        return {
-          updated: true,
-          taskCount: templateCount,
-          source: 'templates',
-          warning: 'Gemini was unavailable or disabled. Verified crop-template tasks were loaded instead.',
-        };
-      }
-    } catch (error: any) {
-      this.logger.warn(`Template calendar retry failed for crop cycle ${farmerCropId}: ${error?.message || error}`);
-    }
-    return { ...result, taskCount: 0, source: 'none' };
+    return {
+      updated: result.added > 0 || result.updatedTasks > 0 || result.superseded > 0,
+      taskCount: result.added,
+      supersededCount: result.superseded,
+      revisionNumber: result.revisionNumber,
+      revisionId: result.revisionId,
+      source: generated.provider,
+      duplicate: result.duplicate,
+      warning: result.unchanged ? 'The current calendar already matches the validated candidate.' : undefined,
+    };
   }
 
   async findConditions(farmerCropId: string, userId: string): Promise<CropConditionDocument[]> {
@@ -366,11 +404,22 @@ Return ONLY JSON in this exact shape: {"tasks":[{"dayOffset":0,"title":"...","de
       symptomsAndSigns: dto.symptomsAndSigns?.trim() || undefined,
       notes: dto.notes?.trim() || undefined,
     });
-    const reviewEvent = this.calendarEventsRepository.create({
-      farmerCropId,
-      eventDate: observation.observedAt,
-      taskName: `Review recorded condition: ${observation.conditionLabel}`.slice(0, 255),
-      taskDescription: [
+    let cropEvent: Awaited<ReturnType<CropEventProcessorService['processConditionObservation']>> | null = null;
+    let eventProcessingFailed = false;
+    try {
+      cropEvent = await this.cropEventProcessor.processConditionObservation(userId, farmerCropId, observation._id.toString());
+    } catch (error: any) {
+      // The saved observation remains authoritative; event processing failures are observable
+      // and must not roll back a farmer's submitted field record.
+      eventProcessingFailed = true;
+      this.logger.warn(`Crop event processing failed | cropCycleId=${farmerCropId} source=CROP_CONDITION_RECORDED error=${error?.name || 'processing error'}`);
+    }
+    let calendarUpdated = false;
+    let calendarWarning: string | undefined;
+    try {
+      const state = await this.calendarPersistence.readState(farmerCropId, userId);
+      const reviewTaskName = `Review recorded condition: ${observation.conditionLabel}`.slice(0, 255);
+      const reviewTaskDescription = [
         'Farmer-reported field observation; no automated treatment recommendation was generated.',
         observation.growthStage ? `Growth stage: ${observation.growthStage}` : null,
         observation.soilMoisturePercent != null ? `Soil moisture: ${observation.soilMoisturePercent}%` : null,
@@ -379,23 +428,39 @@ Return ONLY JSON in this exact shape: {"tasks":[{"dayOffset":0,"title":"...","de
         observation.irrigationStatus ? `Irrigation: ${observation.irrigationStatus}` : null,
         observation.symptomsAndSigns ? `Symptoms: ${observation.symptomsAndSigns}` : null,
         observation.notes ? `Notes: ${observation.notes}` : null,
-      ].filter(Boolean).join('\n'),
-      generatedByWeather: false,
-      sourceConditionId: observation._id.toString(),
-    });
-    try {
-      await this.calendarEventsRepository.save(reviewEvent);
+      ].filter(Boolean).join('\n');
+      const reviewResult = await this.calendarPersistence.applyTasks({
+        farmerId: userId,
+        farmerCropId,
+        expectedRevision: state.revision,
+        idempotencyKey: `condition-review:${observation._id.toString()}`,
+        sourceModule: 'crop-condition-review',
+        sourceEventId: cropEvent?.eventId ?? null,
+        reason: 'Added a review task for a farmer-reported crop condition.',
+        generationMethod: 'farmer_reported',
+        evidence: { provenance: 'farmer_reported', conditionId: observation._id.toString() },
+        tasks: [{
+          eventDate: observation.observedAt,
+          taskName: reviewTaskName,
+          taskDescription: reviewTaskDescription,
+          sourceConditionId: observation._id.toString(),
+        }],
+        notify: true,
+      });
+      calendarUpdated = !reviewResult.unchanged;
+
+      if (cropEvent?.processingStatus === 'AWAITING_REVIEW') {
+        const adaptiveResult = await this.regenerateCalendar(farmerCropId, userId, cropEvent.eventId);
+        calendarUpdated ||= adaptiveResult.updated;
+        calendarWarning = adaptiveResult.warning;
+      } else if (eventProcessingFailed) {
+        calendarWarning = 'Condition saved and review task added, but event processing failed. The adaptive calendar was left unchanged.';
+      }
     } catch (error: any) {
-      this.logger.warn(`Could not add condition review event for crop cycle ${farmerCropId}: ${error?.message || error}`);
+      this.logger.warn(`Safe calendar update failed for condition on crop cycle ${farmerCropId}: ${error?.name || 'persistence error'}`);
+      calendarWarning = 'Condition saved, but the calendar could not be updated. The existing calendar remains intact; retry the calendar update later.';
     }
-    let calendar: { updated: boolean; warning?: string };
-    try {
-      calendar = await this.refreshAiCalendarForCondition(userId, cropCycle);
-    } catch (error: any) {
-      this.logger.warn(`Condition saved but calendar refresh failed for crop cycle ${farmerCropId}: ${error?.message || error}`);
-      calendar = { updated: false, warning: 'The condition was saved, but the calendar could not be refreshed. Existing tasks were kept.' };
-    }
-    return { observation, calendarUpdated: calendar.updated, calendarWarning: calendar.warning };
+    return { observation, calendarUpdated, calendarWarning };
   }
 
   async findAll(userId: string): Promise<FarmerCrop[]> {
@@ -484,9 +549,7 @@ Return ONLY JSON in this exact shape: {"tasks":[{"dayOffset":0,"title":"...","de
 
   async remove(id: string, userId: string): Promise<void> {
     await this.verifyFarmerCropOwnership(id, userId);
-    await this.conditionsModel.deleteMany({ farmerCropId: id, userId }).exec();
-    await this.calendarEventsRepository.delete({ farmerCropId: id });
-    await this.farmerCropsRepository.delete(id);
+    await this.calendarPersistence.archiveAndDeleteCropCycle(id, userId);
   }
 
   /**
@@ -586,11 +649,44 @@ Return ONLY JSON in this exact shape: {"tasks":[{"dayOffset":0,"title":"...","de
       await this.farmerCropsRepository.save(farmerCrop);
     }
 
-    return this.cropOutcomeRepository.save(outcome);
+    const savedOutcome = await this.cropOutcomeRepository.save(outcome);
+    if (savedOutcome.cropOutcomeStatus === 'harvested') {
+      try {
+        await this.cropEventProcessor.processHarvestOutcome(userId, farmerCropId, savedOutcome.id);
+      } catch (error: any) {
+        this.logger.warn(`Crop event processing failed | cropCycleId=${farmerCropId} source=HARVEST_SIGNAL_RECEIVED error=${error?.name || 'processing error'}`);
+      }
+    }
+    return savedOutcome;
   }
 
   async getOutcome(farmerCropId: string, userId: string): Promise<CropCycleOutcome | null> {
     await this.verifyFarmerCropOwnership(farmerCropId, userId);
     return this.cropOutcomeRepository.findOne({ where: { farmerCropId } });
+  }
+}
+
+function stripJsonCodeFence(text: string): string {
+  return text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+}
+
+function hasValidCalendarCandidate(
+  text: string,
+  minDayOffset: number,
+  maxDayOffset: number,
+  completedTaskNames: Set<string>,
+): boolean {
+  try {
+    const parsed = JSON.parse(stripJsonCodeFence(text));
+    if (!Array.isArray(parsed?.tasks)) return false;
+    return parsed.tasks.some((task: any) => {
+      if (!task || typeof task !== 'object') return false;
+      const dayOffset = Number(task.dayOffset);
+      const title = typeof task.title === 'string' ? task.title.trim() : '';
+      return Number.isInteger(dayOffset) && dayOffset >= minDayOffset && dayOffset <= maxDayOffset &&
+        title.length > 0 && !completedTaskNames.has(title.toLowerCase());
+    });
+  } catch {
+    return false;
   }
 }

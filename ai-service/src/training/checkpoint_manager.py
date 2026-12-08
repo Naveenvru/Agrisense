@@ -11,12 +11,12 @@ Handles:
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import os
 import shutil
 import time
-from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ import joblib
 import torch
 
 from .config import TrainingExperimentConfig
+from ..mlops.reproducibility import build_run_manifest, sha256_file, write_json
 
 LOGGER = logging.getLogger("checkpoint_manager")
 
@@ -141,14 +142,54 @@ class CheckpointManager:
         gpu_info: dict[str, Any],
     ) -> Path:
         """Writes immutable metadata tracking experiment completion and reproducibility parameters."""
+        artifact_path = Path(model_artifact_path).expanduser().resolve()
+        artifact_reference = "<external-configured-artifact-path>"
+        for environment_name, configured_root in (
+            ("AGRISENSE_ARTIFACT_ROOT", self.config.storage.drive_root),
+            ("AGRISENSE_LOCAL_STAGING_ROOT", self.config.storage.local_staging_root),
+        ):
+            try:
+                artifact_relative = artifact_path.relative_to(Path(configured_root).expanduser().resolve())
+                artifact_reference = f"${{{environment_name}}}/{artifact_relative.as_posix()}"
+                break
+            except ValueError:
+                continue
+
+        completed_at = datetime.now(timezone.utc)
+        started_at = completed_at - timedelta(seconds=max(float(duration_seconds), 0.0))
+        run_manifest = build_run_manifest(
+            run_id=self.experiment_id,
+            model_name=self.experiment_id,
+            dataset_id="market_chronological_splits",
+            dataset_version=self.config.manifest_version,
+            repository_root=Path(__file__).resolve().parents[3],
+            training_config=self.config.to_dict(),
+            status="COMPLETED",
+            started_at=started_at.isoformat(),
+            completed_at=completed_at.isoformat(),
+            elapsed_seconds=duration_seconds,
+            seed_values={"configured": self.config.random_seed},
+            hardware=gpu_info,
+            feature_schema_version="market-stage3-configured-features-v1",
+            transformation_versions={"splits": self.config.manifest_version},
+        )
+        config_reference = f"${{AGRISENSE_ARTIFACT_ROOT}}/checkpoints/{self.experiment_id}/training_config.json"
+        run_manifest["training_config_ref"] = config_reference
+        run_manifest["training_config_sha256"] = hashlib.sha256(
+            json.dumps(run_manifest["training_config"], sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        write_json(self.drive_dir / "training_config.json", run_manifest["training_config"])
+        write_json(self.drive_dir / "run_manifest.json", run_manifest)
         metadata = {
             "experiment_id": self.experiment_id,
             "status": "COMPLETED",
             "completed_at": datetime.now(timezone.utc).isoformat(),
             "duration_seconds": round(duration_seconds, 2),
-            "config": self.config.to_dict(),
+            "config": run_manifest["training_config"],
             "metrics": final_metrics,
-            "artifact_location": str(model_artifact_path),
+            "artifact_location": artifact_reference,
+            "artifact_sha256": sha256_file(artifact_path) if artifact_path.is_file() else None,
+            "run_manifest_ref": config_reference.replace("training_config.json", "run_manifest.json"),
             "library_versions": library_versions,
             "gpu_information": gpu_info,
             "reproducibility": {

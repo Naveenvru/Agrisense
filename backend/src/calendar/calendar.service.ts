@@ -6,11 +6,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { IsNull } from 'typeorm';
 import { CalendarEvent } from './calendar-event.entity';
 import { CropCalendarTemplate } from './crop-calendar-template.entity';
 import { CropStatus, FarmerCrop } from '../farmer-crops/farmer-crop.entity';
 import { FarmerProfile } from '../farmer-profiles/farmer-profile.entity';
+import { CalendarPersistenceService } from './calendar-persistence.service';
+import { CalendarRevision } from './calendar-revision.entity';
 
 @Injectable()
 export class CalendarService {
@@ -23,6 +24,7 @@ export class CalendarService {
     private farmerCropsRepository: Repository<FarmerCrop>,
     @InjectRepository(FarmerProfile)
     private farmerProfilesRepository: Repository<FarmerProfile>,
+    private readonly calendarPersistence: CalendarPersistenceService,
   ) {}
 
   /**
@@ -89,14 +91,6 @@ export class CalendarService {
       throw new BadRequestException('Sowing date must be set on the farmer crop to generate a calendar');
     }
 
-    // Generation is safe to retry: keep an existing timeline instead of creating
-    // duplicate work or failing after the crop itself has already been saved.
-    const existingEventsCount = await this.calendarEventsRepository.count({
-      where: { farmerCropId, sourceConditionId: IsNull() },
-    });
-
-    if (existingEventsCount > 0) return { message: 'Calendar already exists for this crop cycle', count: existingEventsCount };
-
     const templates = await this.templatesRepository.find({
       where: { cropId: farmerCrop.cropId },
     });
@@ -106,23 +100,33 @@ export class CalendarService {
     }
 
     const sowingDate = new Date(farmerCrop.sowingDate);
-    const eventsToCreate = templates.map((template) => {
+    const tasks = templates.map((template) => {
       const eventDate = new Date(sowingDate);
       eventDate.setDate(eventDate.getDate() + template.dayOffset);
-
-      return this.calendarEventsRepository.create({
-        farmerCropId,
+      return {
         eventDate,
         taskName: template.taskName,
         taskDescription: template.taskDescription,
-      });
+        generatedByAi: false,
+        generatedByWeather: false,
+      };
     });
 
-    await this.calendarEventsRepository.save(eventsToCreate);
+    const state = await this.calendarPersistence.readState(farmerCropId, userId);
+    const result = await this.calendarPersistence.applyTasks({
+      farmerId: userId,
+      farmerCropId,
+      expectedRevision: state.revision,
+      idempotencyKey: `calendar-templates:${farmerCropId}:${state.revision}`,
+      sourceModule: 'calendar-templates',
+      reason: 'Loaded the verified crop calendar template for this crop cycle.',
+      generationMethod: 'template',
+      tasks,
+    });
 
     return {
-      message: 'Calendar events generated successfully',
-      count: eventsToCreate.length,
+      message: result.added ? 'Calendar events generated successfully' : 'Calendar already contains the verified template tasks',
+      count: result.added,
     };
   }
 
@@ -138,6 +142,7 @@ export class CalendarService {
     return this.calendarEventsRepository.find({
       where: {
         isCancelled: false,
+        isSuperseded: false,
         farmerCrop: {
           status: CropStatus.ACTIVE,
           parcel: {
@@ -190,7 +195,9 @@ export class CalendarService {
       order: { eventDate: 'ASC' },
       select: {
         id: true, eventDate: true, taskName: true, taskDescription: true,
-        isCompleted: true, completedAt: true, sourceConditionId: true,
+        isCompleted: true, completedAt: true, completionEvidence: true,
+        isCancelled: true, cancelledAt: true, rescheduledFrom: true, sourceConditionId: true,
+        isSuperseded: true, supersededAt: true, supersededByRevisionId: true,
         generatedByAi: true,
         farmerCrop: {
           id: true, cropVariety: true,
@@ -221,8 +228,12 @@ export class CalendarService {
         isCompleted: true,
         isCancelled: true,
         cancelledAt: true,
+        isSuperseded: true,
+        supersededAt: true,
+        supersededByRevisionId: true,
         rescheduledFrom: true,
         completedAt: true,
+        completionEvidence: true,
         generatedByWeather: true,
         generatedByAi: true,
         farmerCrop: {
@@ -241,35 +252,25 @@ export class CalendarService {
     });
   }
 
-  async complete(id: string, userId: string): Promise<CalendarEvent> {
-    const event = await this.getVerifiedCalendarEvent(id, userId);
-
-    if (event.isCancelled) throw new BadRequestException('Cancelled calendar events cannot be completed');
-    if (!event.isCompleted) {
-      event.isCompleted = true;
-      event.completedAt = new Date();
-      await this.calendarEventsRepository.save(event);
-    }
+  async complete(id: string, userId: string, evidenceNote?: string): Promise<CalendarEvent> {
+    await this.getVerifiedCalendarEvent(id, userId);
+    await this.calendarPersistence.completeEvent(id, userId, evidenceNote);
     return this.findOne(id, userId);
   }
 
   async reschedule(id: string, eventDate: string, userId: string): Promise<CalendarEvent> {
-    const event = await this.getVerifiedCalendarEvent(id, userId);
-    if (event.isCompleted || event.isCancelled) throw new BadRequestException('Completed or cancelled events cannot be rescheduled');
-    const nextDate = new Date(`${eventDate}T00:00:00.000Z`);
-    if (Number.isNaN(nextDate.getTime())) throw new BadRequestException('eventDate must be an ISO date (YYYY-MM-DD)');
-    event.rescheduledFrom = event.eventDate;
-    event.eventDate = nextDate;
-    return this.calendarEventsRepository.save(event).then(() => this.findOne(id, userId));
+    await this.getVerifiedCalendarEvent(id, userId);
+    await this.calendarPersistence.rescheduleEvent(id, eventDate, userId);
+    return this.findOne(id, userId);
   }
 
   async cancel(id: string, userId: string): Promise<CalendarEvent> {
-    const event = await this.getVerifiedCalendarEvent(id, userId);
-    if (!event.isCancelled) {
-      event.isCancelled = true;
-      event.cancelledAt = new Date();
-      await this.calendarEventsRepository.save(event);
-    }
+    await this.getVerifiedCalendarEvent(id, userId);
+    await this.calendarPersistence.cancelEvent(id, userId);
     return this.findOne(id, userId);
+  }
+
+  async findRevisions(farmerCropId: string, userId: string): Promise<CalendarRevision[]> {
+    return this.calendarPersistence.findRevisions(farmerCropId, userId);
   }
 }

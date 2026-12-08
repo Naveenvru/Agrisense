@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User } from '../users/user.entity';
 import { CalendarEvent } from '../calendar/calendar-event.entity';
 import { FarmerProfile } from '../farmer-profiles/farmer-profile.entity';
@@ -40,8 +40,15 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
       if (this.activeJobs.has(job.id)) continue;
       this.activeJobs.add(job.id);
       try {
+        const claim = await this.jobs.manager.query(
+          `UPDATE notification_jobs
+           SET execution_status = 'processing', updated_at = NOW()
+           WHERE id = $1 AND execution_status IN ('pending', 'retry_pending')
+           RETURNING id`,
+          [job.id],
+        );
+        if (!claim.length) continue;
         job.executionStatus = 'processing';
-        await this.jobs.save(job);
         await this.dispatch(job);
         processed++;
       } catch (error) {
@@ -71,14 +78,24 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
       await this.jobs.save(job);
       return;
     }
+    const isCalendarUpdate = job.notificationType === 'calendar_update';
+    const changedIds = isCalendarUpdate && Array.isArray(job.payload?.changedEventIds)
+      ? (job.payload.changedEventIds as unknown[]).filter((id): id is string => typeof id === 'string')
+      : [];
     const events = await this.events.find({
-      where: { farmerCrop: { parcel: { farmerProfileId: profile.id } }, isCancelled: false },
+      where: isCalendarUpdate
+        ? changedIds.length
+          ? { id: In(changedIds), farmerCrop: { parcel: { farmerProfileId: profile.id } } }
+          : { id: In([]) }
+        : { farmerCrop: { parcel: { farmerProfileId: profile.id } }, isCancelled: false, isSuperseded: false },
       relations: { farmerCrop: { parcel: true, crop: true } },
       order: { eventDate: 'ASC' },
       take: 50,
     });
     const today = new Date();
-    const body = this.buildDigest(user.name, events.filter((event) => !event.isCompleted && event.eventDate <= new Date(today.getTime() + 7 * 86400000)), prefs.preferredLanguage);
+    const body = isCalendarUpdate
+      ? this.buildCalendarUpdate(user.name, events, prefs.preferredLanguage)
+      : this.buildDigest(user.name, events.filter((event) => !event.isCompleted && event.eventDate <= new Date(today.getTime() + 7 * 86400000)), prefs.preferredLanguage);
     if (!body) {
       job.executionStatus = 'cancelled';
       await this.jobs.save(job);
@@ -90,6 +107,11 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
       job.executionStatus = 'failed';
       await this.jobs.save(job);
       await this.notifications.recordDeliveryAttempt({ jobId: job.id, channel: 'in_app', status: 'failed', failureReason: 'No consented channel or phone number configured' });
+      const recordedJob = await this.jobs.findOne({ where: { id: job.id } });
+      if (recordedJob) {
+        recordedJob.executionStatus = 'failed';
+        await this.jobs.save(recordedJob);
+      }
       return;
     }
     let delivered = false;
@@ -103,9 +125,16 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
         await this.notifications.recordDeliveryAttempt({ jobId: job.id, channel, status: 'failed', failureReason: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (!delivered && job.retryCount >= Number(process.env.NOTIFICATION_MAX_RETRIES || 3)) {
-      job.executionStatus = 'failed';
-      await this.jobs.save(job);
+    if (delivered) {
+      job.executionStatus = 'sent';
+    } else {
+      const recordedJob = await this.jobs.findOne({ where: { id: job.id } });
+      if (!recordedJob) throw new Error('Notification job disappeared after delivery attempts were recorded.');
+      const maxRetries = Number(process.env.NOTIFICATION_MAX_RETRIES || 3);
+      recordedJob.executionStatus = recordedJob.retryCount >= maxRetries ? 'failed' : 'retry_pending';
+      job.retryCount = recordedJob.retryCount;
+      job.executionStatus = recordedJob.executionStatus;
+      await this.jobs.save(recordedJob);
     }
   }
 
@@ -147,5 +176,25 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
     return language.includes('kn')
       ? `AgriSense ಕಾರ್ಯಗಳ ಸಾರಾಂಶ - ${name}:\n${lines.join('\n')}\nಸಹಾಯ ಬೇಕಿದ್ದರೆ ಈ ಸಂದೇಶಕ್ಕೆ ಉತ್ತರಿಸಿ.`
       : `AgriSense task digest for ${name}:\n${lines.join('\n')}\nOnly reply to this message if you need help.`;
+  }
+
+  private buildCalendarUpdate(name: string, events: CalendarEvent[], language: string) {
+    if (!events.length) return '';
+    const lines = events.map((event) => {
+      const state = event.isSuperseded
+        ? 'REPLACED'
+        : event.isCancelled
+          ? 'CANCELLED'
+          : event.isCompleted
+            ? 'COMPLETED'
+            : 'UPDATED';
+      const eventDate = event.eventDate instanceof Date
+        ? event.eventDate.toISOString().slice(0, 10)
+        : String(event.eventDate).slice(0, 10);
+      return `${state}: ${event.taskName} (${eventDate})`;
+    });
+    return language.includes('kn')
+      ? `AgriSense ಬೆಳೆ ಕ್ಯಾಲೆಂಡರ್ ನವೀಕರಣ - ${name}:\n${lines.join('\n')}`
+      : `AgriSense crop calendar update for ${name}:\n${lines.join('\n')}`;
   }
 }

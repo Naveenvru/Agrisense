@@ -7,6 +7,7 @@ Endpoints for mandi price observations, historical statistics, and multi-horizon
 import json
 import logging
 import math
+import os
 from pathlib import Path
 from datetime import date, timedelta
 from statistics import fmean, pstdev
@@ -17,6 +18,8 @@ import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+
+from src.mlops.reproducibility import verify_model_artifact
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["Market Intelligence"])
@@ -43,8 +46,10 @@ FEATURE_COLUMNS = [
     "seasonal_monsoon_indicator",
 ]
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
-MODEL_DIRECTORY = SERVICE_ROOT / "models" / "stage5-v1"
-MODEL_REGISTRY_PATH = MODEL_DIRECTORY / "model_registry.json"
+_forecast_model_root = Path(os.getenv("AGRISENSE_FORECAST_MODEL_ROOT") or str(SERVICE_ROOT / "models" / "stage5-v1")).expanduser()
+MODEL_DIRECTORY = _forecast_model_root if _forecast_model_root.is_absolute() else SERVICE_ROOT / _forecast_model_root
+_model_registry_path = Path(os.getenv("AGRISENSE_MODEL_REGISTRY_PATH") or str(SERVICE_ROOT / "provenance" / "model_registry.json")).expanduser()
+MODEL_REGISTRY_PATH = _model_registry_path if _model_registry_path.is_absolute() else SERVICE_ROOT / _model_registry_path
 
 # In-memory caches for loaded artifacts and the checked-in model registry.
 LOADED_MODELS: Dict[str, Any] = {}
@@ -97,18 +102,19 @@ def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str,
         and item.get("horizon_days") == horizon_days
         and item.get("model_family") == "lightgbm"
         and item.get("feature_group") == "exp_b_price_calendar"
-        and item.get("status") == "VALIDATED"
+        and item.get("task") == "market_forecast"
+        and item.get("status") == "APPROVED"
         and has_baseline_evidence(item)
     ]
     if not candidates:
         return None
 
     metadata = min(candidates, key=lambda item: item.get("mae", math.inf))
-    artifact_name = str(metadata.get("artifact_path", "")).replace("\\", "/").rsplit("/", 1)[-1]
-    model_path = MODEL_DIRECTORY / artifact_name
-    if not artifact_name or not model_path.is_file():
-        logger.error("Registered market forecast artifact is missing: %s", model_path)
+    artifact_check = verify_model_artifact(metadata, MODEL_DIRECTORY)
+    if artifact_check.get("status") != "VERIFIED":
+        logger.error("Registered market forecast artifact failed integrity check: %s", artifact_check)
         return None
+    model_path = (MODEL_DIRECTORY / str(metadata["artifact_path"])).resolve()
 
     model = joblib.load(model_path)
     if not callable(getattr(model, "predict", None)) or not callable(getattr(model, "num_feature", None)):
@@ -125,7 +131,7 @@ def load_forecast_model(commodity: str, horizon_days: int) -> Optional[Dict[str,
 
     loaded = {"model": model, "metadata": metadata}
     LOADED_MODELS[key] = loaded
-    logger.info("Loaded validated market forecast model %s", metadata.get("model_id"))
+    logger.info("Loaded approved market forecast model %s", metadata.get("model_id"))
     return loaded
 
 
@@ -134,9 +140,15 @@ def has_baseline_evidence(metadata: Dict[str, Any]) -> bool:
     baseline_rmse = metadata.get("baseline_rmse")
     model_mae = metadata.get("mae")
     model_rmse = metadata.get("rmse")
+    model_wape = metadata.get("wape")
+    model_r2 = metadata.get("r2")
     baseline_model = metadata.get("baseline_model_family")
+    evaluation_period = metadata.get("evaluation_period")
+    baseline_evaluation_period = metadata.get("baseline_evaluation_period")
     return (
-        baseline_model in {"last_observation_baseline", "seasonal_naive_baseline"}
+        metadata.get("status") == "APPROVED"
+        and metadata.get("task") == "market_forecast"
+        and baseline_model in {"last_observation_baseline", "seasonal_naive_baseline"}
         and isinstance(baseline_mae, (int, float))
         and math.isfinite(baseline_mae)
         and isinstance(baseline_rmse, (int, float))
@@ -145,10 +157,23 @@ def has_baseline_evidence(metadata: Dict[str, Any]) -> bool:
         and math.isfinite(model_mae)
         and isinstance(model_rmse, (int, float))
         and math.isfinite(model_rmse)
+        and isinstance(model_wape, (int, float))
+        and math.isfinite(model_wape)
+        and isinstance(model_r2, (int, float))
+        and math.isfinite(model_r2)
         and model_mae < baseline_mae
         and model_rmse < baseline_rmse
         and bool(metadata.get("training_dataset"))
         and bool(metadata.get("evaluation_method"))
+        and bool(metadata.get("dataset_id"))
+        and bool(metadata.get("dataset_version"))
+        and bool(metadata.get("training_run_id"))
+        and bool(metadata.get("training_config_ref"))
+        and bool(metadata.get("evaluation_report_ref"))
+        and bool(metadata.get("artifact_sha256"))
+        and bool(evaluation_period)
+        and evaluation_period == baseline_evaluation_period
+        and bool(metadata.get("approval"))
     )
 
 
@@ -286,7 +311,7 @@ def forecast_price(req: ForecastRequest):
     if model_payload is None or not has_baseline_evidence(model_payload["metadata"]):
         raise HTTPException(
             status_code=503,
-            detail="No validated market forecast model is available for this commodity and horizon.",
+            detail="No evidence-approved market forecast model is available for this commodity and horizon.",
         )
 
     if len(req.history) < 31:

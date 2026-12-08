@@ -36,6 +36,8 @@ import { LandParcel } from './land-parcels/land-parcel.entity';
 import { Crop } from './crops/crop.entity';
 import { FarmerCrop } from './farmer-crops/farmer-crop.entity';
 import { CalendarEvent } from './calendar/calendar-event.entity';
+import { CalendarRevision } from './calendar/calendar-revision.entity';
+import { CalendarUpdateRequest } from './calendar/calendar-update-request.entity';
 import { CropCalendarTemplate } from './calendar/crop-calendar-template.entity';
 import { NotificationPreferences } from './notifications/notification-preferences.entity';
 import { NotificationConsent } from './notifications/notification-consent.entity';
@@ -60,6 +62,9 @@ import { CropRecommendationItem } from './crop-recommendations/entities/crop-rec
 import { CropRecommendationFeedback } from './crop-recommendations/entities/crop-recommendation-feedback.entity';
 import { CropCycleOutcome } from './crop-recommendations/entities/crop-cycle-outcome.entity';
 import { DistrictCropHistoryPrior } from './crop-recommendations/entities/district-crop-history-prior.entity';
+import { FarmerDocument } from './documents/farmer-document.entity';
+import { DocumentsModule } from './documents/documents.module';
+import { MongoIndexInitializerService } from './mongodb/mongodb-index-initializer.service';
 import {
   MarketplaceCart,
   MarketplaceCartItem,
@@ -92,6 +97,12 @@ import {
         username: configService.get<string>('database.username'),
         password: configService.get<string>('database.password'),
         database: configService.get<string>('database.database'),
+        retryAttempts: 3,
+        retryDelay: 2000,
+        extra: {
+          connectionTimeoutMillis: configService.get<number>('database.connectionTimeoutMillis'),
+          application_name: 'agrisense-backend',
+        },
         entities: [
           User,
           FarmerProfile,
@@ -99,6 +110,8 @@ import {
           Crop,
           FarmerCrop,
           CalendarEvent,
+          CalendarRevision,
+          CalendarUpdateRequest,
           CropCalendarTemplate,
           NotificationPreferences,
           NotificationConsent,
@@ -126,6 +139,7 @@ import {
           CropRecommendationFeedback,
           CropCycleOutcome,
           DistrictCropHistoryPrior,
+          FarmerDocument,
         ],
         synchronize: false, // Schema is frozen
       }),
@@ -134,15 +148,13 @@ import {
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => ({
-        uri:
-          configService.get<string>('mongodb.uri') ||
-          'mongodb://127.0.0.1:27017/agrisense_mongo?directConnection=true',
-        dbName:
-          configService.get<string>('mongodb.database') || 'agrisense_mongo',
-        serverSelectionTimeoutMS: 5000,
-        connectTimeoutMS: 10000,
-        socketTimeoutMS: 45000,
-        autoIndex: true,
+        uri: configService.getOrThrow<string>('mongodb.uri'),
+        dbName: configService.getOrThrow<string>('mongodb.database'),
+        serverSelectionTimeoutMS: configService.get<number>('mongodb.serverSelectionTimeoutMS'),
+        connectTimeoutMS: configService.get<number>('mongodb.connectTimeoutMS'),
+        socketTimeoutMS: configService.get<number>('mongodb.socketTimeoutMS'),
+        autoIndex: false,
+        autoCreate: false,
       }),
     }),
     UsersModule,
@@ -165,6 +177,7 @@ import {
     DemandIntelligenceModule, // Phase 14 – Demand Intelligence
     GeminiModule,
     AiModule,
+    DocumentsModule,
     NotificationsModule,
     DecisionCenterModule,
     ReportsModule,
@@ -176,6 +189,6 @@ import {
     ParcelFeaturesModule,
   ],
   controllers: [AppController, HealthController],
-  providers: [AppService],
+  providers: [AppService, MongoIndexInitializerService],
 })
 export class AppModule {}

@@ -30,6 +30,9 @@ tf-keras>=2.20,<2.21
 
 # --- Image Processing ---
 Pillow>=10.0.0
+pypdf>=5.0.0,<6.0.0
+PyMuPDF>=1.24.0,<2.0.0
+pytesseract>=0.3.13,<1.0.0
 # opencv-python>=4.8.0  — optional: pip install opencv-python
 # albumentations>=1.3.0 — optional: pip install albumentations
 

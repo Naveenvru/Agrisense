@@ -17,12 +17,21 @@ import { CropLifecycleEngine } from '../harvest-intelligence/engines/crop-lifecy
 import { Fao56IrrigationEngine } from './engines/fao56-irrigation.engine';
 import { AdaptiveCalendarEngine } from './engines/adaptive-calendar.engine';
 import { CropCycleAgronomyService } from './crop-cycle-agronomy.service';
+import { CropEvent, CropEventSchema } from './crop-event.schema';
+import { CropEventProcessorService } from './crop-event-processor.service';
+import { CalendarCandidateProviderService } from './calendar-candidate-provider.service';
+import { OpenAiService } from '../ai/openai.service';
+import { CalendarModule } from '../calendar/calendar.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([FarmerCrop, CalendarEvent, CropCalendarTemplate, LandParcel, Crop, FarmerProfile, UserSettings, CropCycleOutcome]),
-    MongooseModule.forFeature([{ name: CropCondition.name, schema: CropConditionSchema }]),
+    MongooseModule.forFeature([
+      { name: CropCondition.name, schema: CropConditionSchema },
+      { name: CropEvent.name, schema: CropEventSchema },
+    ]),
     WeatherModule,
+    CalendarModule,
   ],
   controllers: [FarmerCropsController],
   providers: [
@@ -31,6 +40,11 @@ import { CropCycleAgronomyService } from './crop-cycle-agronomy.service';
     Fao56IrrigationEngine,
     AdaptiveCalendarEngine,
     CropCycleAgronomyService,
+    CropEventProcessorService,
+    CalendarCandidateProviderService,
+    // Locally provide the existing OpenAI client to avoid importing AiModule,
+    // which depends on FarmerCropsModule and would create a circular module edge.
+    OpenAiService,
   ],
   exports: [FarmerCropsService],
 })

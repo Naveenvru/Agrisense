@@ -62,14 +62,18 @@ def test_embedding_dimensions_and_norm():
     print("  -> Passed: All embeddings are 1024-dimensional and unit-normalized.")
 
 
-def test_collection_versioning():
+def test_collection_versioning(tmp_path, monkeypatch):
     """Verify agrisense_bge_m3_v3 and legacy agricultural_advisories coexist without clash."""
     print("[TEST 2/9] Testing ChromaDB collection versioning...")
-    legacy_rag = AgriculturalRAG()
+    monkeypatch.setenv("BGE_M3_REQUIRED", "false")
+    legacy_rag = AgriculturalRAG(persist_dir=tmp_path / "legacy_chroma")
     legacy_count = legacy_rag.collection.count()
     assert legacy_count >= 10, f"Legacy collection count ({legacy_count}) < 10"
 
-    bge_kb = BgeM3AgriculturalKB()
+    bge_kb = BgeM3AgriculturalKB(
+        persist_dir=tmp_path / "bge_chroma",
+        embedding_fn=BgeM3EmbeddingFunction(use_hf_if_available=False),
+    )
     bge_count = bge_kb.count()
     assert bge_count >= 24, f"New BGE-M3 collection count ({bge_count}) < 24"
     assert bge_kb.collection.name in {
@@ -90,10 +94,10 @@ def test_language_detection():
     print("  -> Passed: Accurately identified Kannada, Hindi, English, Tamil, and Telugu.")
 
 
-def test_greeting_and_conversational_turn():
+def test_greeting_and_conversational_turn(isolated_bge_rag):
     """Verify that 'Hi', 'Hello', 'ನಮಸ್ಕಾರ' return friendly greetings with zero citations."""
     print("[TEST 4/10] Testing 'Hi' greeting...")
-    chain = MultilingualAgriculturalChain()
+    _, _, chain = isolated_bge_rag
     res = chain.run("Hi")
     assert res["intent"] == "greeting"
     assert len(res["citations"]) == 0
@@ -107,10 +111,10 @@ def test_greeting_and_conversational_turn():
     print("  -> Passed: Greetings handled accurately with zero irrelevant citations.")
 
 
-def test_kannada_retrieval_and_answer():
+def test_kannada_retrieval_and_answer(isolated_bge_rag):
     """Verify Kannada inquiry correctly retrieves authentic advisory and generates Kannada response."""
     print("[TEST 4/9] Testing Kannada RAG retrieval and synthesis...")
-    chain = MultilingualAgriculturalChain()
+    _, _, chain = isolated_bge_rag
     res = chain.run("ಅಡಿಕೆ ಕೊಳೆರೋಗ ನಿರ್ವಹಣೆ ಹೇಗೆ?")
     assert res["language"] == "kn"
     assert len(res["citations"]) > 0
@@ -120,10 +124,10 @@ def test_kannada_retrieval_and_answer():
     print(f"  -> Passed: Kannada query answered; top citation: '{top_cite['title']}'.")
 
 
-def test_hindi_retrieval_and_answer():
+def test_hindi_retrieval_and_answer(isolated_bge_rag):
     """Verify Hindi inquiry correctly retrieves authentic advisory and generates Hindi response."""
     print("[TEST 5/9] Testing Hindi RAG retrieval and synthesis...")
-    chain = MultilingualAgriculturalChain()
+    _, _, chain = isolated_bge_rag
     res = chain.run("टमाटर में झुलसा रोग की रोकथाम कैसे करें?")
     assert res["language"] == "hi"
     assert len(res["citations"]) > 0
@@ -131,10 +135,10 @@ def test_hindi_retrieval_and_answer():
     print("  -> Passed: Hindi query answered with authentic citations.")
 
 
-def test_english_multi_category_retrieval():
+def test_english_multi_category_retrieval(isolated_bge_rag):
     """Verify English inquiries across Government Schemes, Fertilizers, and Pest control."""
     print("[TEST 6/9] Testing English multi-category retrieval...")
-    kb = BgeM3AgriculturalKB()
+    kb, _, _ = isolated_bge_rag
 
     # Category 1: Government Schemes
     scheme_docs = kb.query_knowledge("Raitha Siri scheme financial incentive for millets", n_results=3)
@@ -154,10 +158,11 @@ def test_english_multi_category_retrieval():
     print("  -> Passed: Schemes, Fertilizer, and Pest inquiries matched respective categories.")
 
 
-def test_ingestion_pipeline():
+def test_ingestion_pipeline(isolated_bge_rag):
     """Verify document chunking, metadata inference, and custom ingestion."""
     print("[TEST 7/9] Testing Ingestion Pipeline...")
-    pipe = DocumentIngestionPipeline()
+    kb, _, _ = isolated_bge_rag
+    pipe = DocumentIngestionPipeline(kb=kb)
     sample_text = (
         "Pepper Foot Rot Management Guidelines\n\n"
         "Phytophthora capsici attacks roots and collar regions of black pepper vines during the monsoon. "
@@ -191,7 +196,7 @@ from api.routes.rag import (
 from api.routes.intelligence import agricultural_chat, ChatRequest
 
 
-def test_fastapi_rag_endpoints():
+def test_fastapi_rag_endpoints(isolated_bge_rag):
     """Verify all 8 FastAPI RAG endpoints respond with valid schemas."""
     print("[TEST 8/9] Testing FastAPI RAG endpoints (/api/rag/*)...")
 
@@ -232,7 +237,9 @@ def test_fastapi_rag_endpoints():
             title="API Ingest Test Document",
             content="Arecanut yellow leaf disease is managed through balanced organic nutrition and drainage.",
             publisher="UAS Bengaluru Extension",
-        )
+        ),
+        x_agrisense_user_id="test-admin",
+        x_agrisense_user_role="admin",
     )
     assert ingest_data["success"] is True
 
@@ -247,7 +254,7 @@ def test_fastapi_rag_endpoints():
     print("  -> Passed: All 8 FastAPI RAG endpoints passed verification.")
 
 
-def test_backward_compatibility():
+def test_backward_compatibility(isolated_bge_rag):
     """Verify legacy /chat endpoint continues functioning properly."""
     print("[TEST 9/9] Testing Backward Compatibility (/chat)...")
     res = agricultural_chat(ChatRequest(prompt="Analyze tomato prices in Bengaluru APMC"))

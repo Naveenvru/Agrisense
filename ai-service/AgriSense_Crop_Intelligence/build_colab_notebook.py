@@ -32,7 +32,7 @@ def code_cell(code: str) -> dict:
 cells = [
     md_cell(
         """# AgriSense — Intelligent Crop Recommendation System (Multi-Dataset + Historical Weather)
-**Execution Target:** Google Colab (NVIDIA T4 GPU) | **Storage:** Google Drive (`MyDrive/AgriSense_Crop_Intelligence`)
+**Execution Target:** Google Colab (GPU when available) | **Storage:** private Google Drive or a configured local artifact root (`AGRISENSE_CROP_INTELLIGENCE_ROOT`)
 
 ### Architecture & Provenance Rules
 - **No blind dataset merging**: SoilGrids total N (`g/kg`) and Kaggle available N (`kg/ha`) are never conflated.
@@ -54,9 +54,10 @@ IN_COLAB = "google.colab" in str(get_ipython()) if "get_ipython" in globals() el
 if IN_COLAB:
     from google.colab import drive
     drive.mount("/content/drive")
-    DRIVE_ROOT = Path("/content/drive/MyDrive/AgriSense_Crop_Intelligence")
+    default_root = Path("/content/drive/MyDrive/AgriSense_Crop_Intelligence")
 else:
-    DRIVE_ROOT = Path("ai-service/AgriSense_Crop_Intelligence")
+    default_root = Path("ai-service/AgriSense_Crop_Intelligence")
+DRIVE_ROOT = Path(os.environ.get("AGRISENSE_CROP_INTELLIGENCE_ROOT", str(default_root))).expanduser()
 
 for sub in [
     "datasets/raw/drive", "datasets/processed", "datasets/weather", "datasets/external",
@@ -413,12 +414,13 @@ joblib.dump({"pipeline": pipe_d, "label_encoder": le_d, "features": i_num + i_ca
         """summary_meta = {
     "executed_on_gpu": bool(USE_GPU),
     "gpu_name": torch.cuda.get_device_name(0) if USE_GPU else None,
-    "drive_root": str(DRIVE_ROOT.resolve()),
+    "drive_root_reference": "${AGRISENSE_CROP_INTELLIGENCE_ROOT}",
+    "drive_root_env": "AGRISENSE_CROP_INTELLIGENCE_ROOT",
     "artifacts": {
-        "crop_recommendation": str(DRIVE_ROOT / "models/crop_recommendation/crop_recommendation_model.pkl"),
-        "crop_yield": str(DRIVE_ROOT / "models/crop_yield/crop_yield_model.pkl"),
-        "fertilizer": str(DRIVE_ROOT / "models/fertilizer/fertilizer_model.pkl"),
-        "irrigation": str(DRIVE_ROOT / "models/irrigation/irrigation_model.pkl"),
+        "crop_recommendation": "models/crop_recommendation/crop_recommendation_model.pkl",
+        "crop_yield": "models/crop_yield/crop_yield_model.pkl",
+        "fertilizer": "models/fertilizer/fertilizer_model.pkl",
+        "irrigation": "models/irrigation/irrigation_model.pkl",
     }
 }
 (DRIVE_ROOT / "model_metadata.json").write_text(json.dumps(summary_meta, indent=2))

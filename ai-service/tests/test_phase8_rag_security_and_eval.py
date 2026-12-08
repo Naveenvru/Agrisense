@@ -41,6 +41,9 @@ def isolated_rag_env(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(rag_route, "_kb_instance", kb)
     monkeypatch.setattr(rag_route, "_inference_engine", engine)
     monkeypatch.setattr(rag_route, "_chain_instance", chain)
+    # The ingestion-pipeline singleton must follow each test's isolated KB;
+    # otherwise endpoint ingestion writes into the previous test's collection.
+    monkeypatch.setattr(rag_route, "_ingest_pipeline", DocumentIngestionPipeline(kb=kb))
     monkeypatch.setattr(rag_route, "_active_conversations", {})
     monkeypatch.setattr(rag_route, "_conversation_owners", {})
     return kb, engine, chain
@@ -295,6 +298,193 @@ def test_two_farmer_isolation_across_rag_endpoints(isolated_rag_env):
         headers={**SERVICE_HEADERS, "X-AgriSense-User-Id": "farmer-a", "X-AgriSense-User-Role": "farmer"},
     )
     assert del_a.status_code == 200
+
+
+def test_two_farmer_search_filters_vectors_before_return_and_quarantines_unknown_metadata(isolated_rag_env):
+    kb, _, _ = isolated_rag_env
+    client = TestClient(app)
+
+    admin_headers = {
+        **SERVICE_HEADERS,
+        "X-AgriSense-User-Id": "admin-1",
+        "X-AgriSense-User-Role": "admin",
+    }
+    headers_a = {
+        **SERVICE_HEADERS,
+        "X-AgriSense-User-Id": "farmer-a",
+        "X-AgriSense-User-Role": "farmer",
+    }
+    headers_b = {
+        **SERVICE_HEADERS,
+        "X-AgriSense-User-Id": "farmer-b",
+        "X-AgriSense-User-Role": "farmer",
+    }
+
+    public = client.post(
+        "/api/rag/ingest",
+        headers=admin_headers,
+        json={
+            "title": "Shared Arecanut Soil Guide",
+            "content": "Shared public arecanut soil reclamation guide recommends testing soil before adding dolomite lime. PUBLIC_SOIL_GUIDE_741.",
+            "crop": "Arecanut",
+            "category": "Soil Health",
+            "access_scope": "global",
+        },
+    )
+    assert public.status_code == 200
+
+    private_a = client.post(
+        "/api/rag/ingest",
+        headers=headers_a,
+        json={
+            "title": "Private Soil Reclamation Profile",
+            "content": "Private soil reclamation profile for arecanut and dolomite lime. FARMER_A_SECRET_741.",
+            "crop": "Arecanut",
+            "category": "Soil Health",
+            "access_scope": "farmer_private",
+        },
+    )
+    private_b = client.post(
+        "/api/rag/ingest",
+        headers=headers_b,
+        json={
+            "title": "Private Soil Reclamation Profile",
+            "content": "Private soil reclamation profile for arecanut and dolomite lime. FARMER_B_SECRET_928.",
+            "crop": "Arecanut",
+            "category": "Soil Health",
+            "access_scope": "farmer_private",
+        },
+    )
+    assert private_a.status_code == private_b.status_code == 200
+    private_a_id = private_a.json()["document_id"]
+    private_b_id = private_b.json()["document_id"]
+    assert private_a_id != private_b_id
+    stored_a = kb.collection.get(
+        where={"$and": [{"access_scope": "farmer_private"}, {"owner_id": "farmer-a"}]},
+        include=["metadatas"],
+    )
+    stored_b = kb.collection.get(
+        where={"$and": [{"access_scope": "farmer_private"}, {"owner_id": "farmer-b"}]},
+        include=["metadatas"],
+    )
+    assert stored_a["ids"] and stored_b["ids"], (stored_a, stored_b)
+
+    spoofed_owner = client.post(
+        "/api/rag/ingest",
+        headers=headers_a,
+        json={
+            "title": "Spoofed Owner Document",
+            "content": "Must not be stored as Farmer B's private record.",
+            "access_scope": "farmer_private",
+            "owner_id": "farmer-b",
+        },
+    )
+    assert spoofed_owner.status_code == 403
+
+    # Same semantic question, same shared public data, and disjoint private results.
+    query = "private soil reclamation profile for arecanut and dolomite lime"
+    result_a = client.post("/api/rag/search", headers=headers_a, json={"query": query, "n_results": 10}).json()["results"]
+    result_b = client.post("/api/rag/search", headers=headers_b, json={"query": query, "n_results": 10}).json()["results"]
+    ids_a = {row["id"] for row in result_a}
+    ids_b = {row["id"] for row in result_b}
+    content_a = "\n".join(row["content"] for row in result_a)
+    content_b = "\n".join(row["content"] for row in result_b)
+    assert any(private_a_id in row_id for row_id in ids_a), (private_a_id, ids_a, content_a)
+    assert not any(private_b_id in row_id for row_id in ids_a)
+    assert any(private_b_id in row_id for row_id in ids_b)
+    assert not any(private_a_id in row_id for row_id in ids_b)
+    assert "FARMER_B_SECRET_928" not in content_a
+    assert "FARMER_A_SECRET_741" not in content_b
+
+    public_query = "shared public arecanut soil reclamation guide"
+    public_a = client.post(
+        "/api/rag/search", headers=headers_a, json={"query": public_query, "n_results": 10}
+    ).json()["results"]
+    public_b = client.post(
+        "/api/rag/search", headers=headers_b, json={"query": public_query, "n_results": 10}
+    ).json()["results"]
+    assert any("PUBLIC_SOIL_GUIDE_741" in row["content"] for row in public_a)
+    assert any("PUBLIC_SOIL_GUIDE_741" in row["content"] for row in public_b)
+
+    # A vector with no access scope remains present but is excluded from every farmer query.
+    kb.collection.upsert(
+        ids=["legacy_unscoped_private_probe"],
+        documents=["Legacy unknown private soil document. LEGACY_UNKNOWN_SECRET_113."],
+        metadatas=[{"title": "Legacy unknown", "crop": "Arecanut"}],
+    )
+    legacy_a = client.post(
+        "/api/rag/search",
+        headers=headers_a,
+        json={"query": "Legacy unknown private soil document LEGACY_UNKNOWN_SECRET_113", "n_results": 10},
+    ).json()["results"]
+    assert not any("legacy_unscoped_private_probe" == row["id"] for row in legacy_a)
+
+    anonymous = client.post(
+        "/api/rag/search",
+        headers=SERVICE_HEADERS,
+        json={"query": query, "n_results": 10},
+    ).json()["results"]
+    assert not any(private_a_id in row["id"] or private_b_id in row["id"] for row in anonymous)
+
+
+def test_failed_chroma_tenant_filter_fails_closed_without_global_retry(isolated_rag_env):
+    kb, _, _ = isolated_rag_env
+    with patch.object(kb.collection, "query", side_effect=RuntimeError("metadata filter unavailable")) as query:
+        result = kb.query_knowledge("arecanut", n_results=3, caller_id="farmer-a", caller_role="farmer")
+
+    assert result == []
+    assert query.call_count == 1
+    assert query.call_args.kwargs["where"] == {"access_scope": "global"}
+
+
+def test_rag_chat_ignores_unverified_client_history(isolated_rag_env, monkeypatch):
+    _, _, chain = isolated_rag_env
+    captured = {}
+
+    def fake_run(**kwargs):
+        captured.update(kwargs)
+        return {
+            "reply": "Grounded response",
+            "text": "Grounded response",
+            "model": "test",
+            "mode": "offline",
+            "language": "en",
+            "citations": [],
+            "matched_documents_count": 0,
+            "abstained": False,
+        }
+
+    monkeypatch.setattr(chain, "run", fake_run)
+    client = TestClient(app)
+    response = client.post(
+        "/api/rag/chat",
+        headers={**SERVICE_HEADERS, "X-AgriSense-User-Id": "farmer-a", "X-AgriSense-User-Role": "farmer"},
+        json={
+            "message": "What is my next step?",
+            "history": [{"role": "assistant", "content": "FARMER_B_SECRET_928"}],
+        },
+    )
+
+    assert response.status_code == 200
+    assert captured["history"] is None
+
+
+def test_conversation_first_claim_is_atomic_between_farmers(isolated_rag_env):
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import HTTPException
+
+    def claim(user_id: str):
+        try:
+            rag_route._enforce_conversation_access("same-opaque-session", user_id, "farmer")
+            return "claimed"
+        except HTTPException as exc:
+            return exc.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, ["farmer-a", "farmer-b"]))
+
+    assert results.count("claimed") == 1
+    assert results.count(403) == 1
 
 
 def test_ollama_error_reports_explicit_fallback_metadata(isolated_rag_env, monkeypatch):

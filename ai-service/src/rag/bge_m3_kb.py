@@ -16,6 +16,7 @@ Preserves existing collections (such as 'agricultural_advisories') without colli
 """
 
 import logging
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -689,6 +690,7 @@ class BgeM3AgriculturalKB:
         )
 
         self._migrate_legacy_collections()
+        self._backfill_verified_public_metadata()
         self.seed_knowledge()
 
     def _migrate_legacy_collections(self) -> int:
@@ -744,6 +746,45 @@ class BgeM3AgriculturalKB:
             )
         return migrated_count
 
+    def _backfill_verified_public_metadata(self) -> int:
+        """Mark only byte-for-byte verified built-in advisories as public.
+
+        Legacy vectors without access metadata stay excluded.  This additive
+        backfill does not delete or re-embed any vector and deliberately avoids
+        inferring that an arbitrary legacy row is public.
+        """
+        updated = 0
+        for document in AUTHENTIC_AGRONOMIC_DOCUMENTS:
+            try:
+                rows = self.collection.get(
+                    ids=[document["id"]], include=["documents", "metadatas"]
+                )
+                if not rows.get("ids"):
+                    continue
+                existing_text = (rows.get("documents") or [None])[0]
+                if existing_text != document["content"]:
+                    continue
+                metadata = dict((rows.get("metadatas") or [{}])[0] or {})
+                scope = str(metadata.get("access_scope") or "").strip().lower()
+                if scope:
+                    continue
+                metadata.update({
+                    "access_scope": "global",
+                    "owner_id": "",
+                    "source_type": "verified_public_agronomic",
+                    "schema_version": "2",
+                })
+                self.collection.update(ids=[document["id"]], metadatas=[metadata])
+                updated += 1
+            except Exception:
+                logger.exception(
+                    "Could not safely backfill public metadata for curated vector %s",
+                    document.get("id", "unknown"),
+                )
+        if updated:
+            logger.info("Safely labeled %s verified curated vectors as public", updated)
+        return updated
+
     def seed_knowledge(self) -> int:
         """Adds curated documents missing from the active embedding collection."""
         existing_ids = set(self.collection.get(include=[])["ids"])
@@ -765,6 +806,10 @@ class BgeM3AgriculturalKB:
                 "language": doc["language"],
                 "district": doc.get("district", ""),
                 "season": doc.get("season", ""),
+                "access_scope": "global",
+                "owner_id": "",
+                "source_type": "verified_public_agronomic",
+                "schema_version": "2",
             }
             for doc in missing_docs]
 
@@ -811,43 +856,41 @@ class BgeM3AgriculturalKB:
             where_conditions.append({"language": language_filter})
 
         is_admin = (caller_role or "").strip().lower() == "admin"
-        # Enforce strict access isolation unless caller is admin:
-        # allow global curated advisories (explicit access_scope='global') OR caller-owned private docs.
-        where_filter = None
-        if len(where_conditions) == 1:
-            where_filter = where_conditions[0]
-        elif len(where_conditions) > 1:
-            where_filter = {"$and": where_conditions}
 
-        # Fetch a wider general window before access post-filtering so farmer-private docs
-        # of other users do not crowd out global results.
-        fetch_k = min(max(n_results * 3, n_results), total_docs, 30)
+        def combine(conditions: List[Dict[str, Any]]) -> Dict[str, Any]:
+            if len(conditions) == 1:
+                return conditions[0]
+            return {"$and": conditions}
+
+        # Chroma must filter before returning documents.  In particular, never
+        # retrieve the whole collection and rely on post-filtering to protect
+        # private content.  Unknown/missing access metadata is never public.
+        public_filter = combine([*where_conditions, {"access_scope": "global"}])
+        access_queries = [public_filter]
+        if caller_id and not is_admin:
+            private_conditions = [
+                *where_conditions,
+                {"access_scope": "farmer_private"},
+                {"owner_id": str(caller_id)},
+            ]
+            private_documents_enabled = (
+                os.getenv("PRIVATE_DOCUMENT_RAG_ENABLED", "false").strip().lower() == "true"
+                and os.getenv("AGRISENSE_A10_04_TENANT_ISOLATION_VERIFIED", "false").strip().lower() == "true"
+            )
+            if not private_documents_enabled:
+                private_conditions.append({"source_type": {"$ne": "farmer_document"}})
+            access_queries.append(combine(private_conditions))
+
+        fetch_k = min(max(n_results, 1), total_docs)
         try:
             query_results = [
                 self.collection.query(
                     query_texts=[query_text],
                     n_results=fetch_k,
-                    where=where_filter,
+                    where=access_filter,
                 )
+                for access_filter in access_queries
             ]
-            # A bounded global candidate window can omit the caller's own private
-            # documents when many global or other-tenant documents rank higher.
-            # Query the caller-owned partition directly, then retain the post-filter
-            # below as a second isolation check.
-            if caller_id and not is_admin:
-                owned_conditions = [
-                    {"access_scope": "farmer_private"},
-                    {"owner_id": str(caller_id)},
-                ]
-                if where_filter is not None:
-                    owned_conditions.insert(0, where_filter)
-                query_results.append(
-                    self.collection.query(
-                        query_texts=[query_text],
-                        n_results=min(max(n_results, 1), total_docs),
-                        where={"$and": owned_conditions},
-                    )
-                )
         except Exception as e:
             logger.error("ChromaDB filtered query failed without relaxing filters: %s", e)
             return []
@@ -869,11 +912,16 @@ class BgeM3AgriculturalKB:
 
         for doc, meta, doc_id, dist in candidate_rows.values():
             meta = meta or {}
-            scope = str(meta.get("access_scope") or "global").lower()
+            scope = str(meta.get("access_scope") or "").strip().lower()
             owner = str(meta.get("owner_id") or "")
-            if not is_admin and scope == "farmer_private":
-                if not caller_id or owner != str(caller_id):
+            if scope == "global":
+                pass
+            elif scope == "farmer_private":
+                if is_admin or not caller_id or not owner or owner != str(caller_id):
                     continue
+            else:
+                # Includes legacy rows with missing/incomplete ownership metadata.
+                continue
 
             d_val = float(dist) if dist is not None else 0.0
             sim = 1.0 - d_val if space == "cosine" else 1.0 - (d_val / 2.0)
@@ -890,6 +938,13 @@ class BgeM3AgriculturalKB:
                 "season": meta.get("season", ""),
                 "access_scope": scope,
                 "owner_id": owner or None,
+                "farmer_id": meta.get("farmer_id"),
+                "document_id": meta.get("document_id"),
+                "chunk_id": meta.get("chunk_id"),
+                "source_type": meta.get("source_type"),
+                "page_number": meta.get("page_number"),
+                "section_heading": meta.get("section_heading"),
+                "extraction_version": meta.get("extraction_version"),
                 "ingested_at": meta.get("ingested_at"),
                 "updated_at": meta.get("updated_at"),
                 "content": doc,
@@ -936,10 +991,20 @@ class BgeM3AgriculturalKB:
         """Adds or updates a single verified agronomic document chunk preserving timestamps & access scope."""
         try:
             now_iso = datetime.now(timezone.utc).isoformat()
+            scope = str(metadata.get("access_scope") or "unverified").strip().lower()
+            owner_id = str(metadata.get("owner_id") or "").strip()
+            if scope not in {"global", "farmer_private"}:
+                scope = "unverified"
+            if scope == "farmer_private" and (
+                not owner_id or not str(metadata.get("document_id") or "").strip()
+            ):
+                logger.error("Refusing private vector %s without owner/document metadata", doc_id)
+                return False
             clean_meta = {
                 **metadata,
-                "access_scope": str(metadata.get("access_scope") or "global"),
-                "owner_id": str(metadata.get("owner_id") or ""),
+                "access_scope": scope,
+                "owner_id": owner_id,
+                "schema_version": str(metadata.get("schema_version") or "2"),
                 "ingested_at": str(metadata.get("ingested_at") or now_iso),
                 "updated_at": now_iso,
             }
@@ -972,7 +1037,7 @@ class BgeM3AgriculturalKB:
             m = meta or {}
             if item_id == doc_id or m.get("document_id") == doc_id or item_id.startswith(f"{doc_id}_"):
                 owner = str(m.get("owner_id") or "")
-                scope = str(m.get("access_scope") or "global")
+                scope = str(m.get("access_scope") or "unverified")
                 if not is_admin:
                     if scope != "farmer_private" or owner != str(caller_id):
                         return {"success": False, "deleted": 0, "error": "Forbidden: cannot delete another owner or global document."}

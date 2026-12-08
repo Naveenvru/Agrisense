@@ -120,7 +120,7 @@ def test_disease_classes_and_models():
     assert "PlantVillage" in model_res["limitations"]
 
 
-def test_rag_semantic_search():
+def test_rag_semantic_search(isolated_bge_rag):
     req = RagQueryRequest(
         query="Early blight tomato spraying",
         crop_filter="Tomato",
@@ -153,7 +153,7 @@ def test_bilingual_market_report():
     assert "ಕೃಷಿಸೆನ್ಸ್ ಮಾರುಕಟ್ಟೆ ವರದಿ" in res_kn["report_markdown"]
 
 
-def test_chat_intelligence():
+def test_chat_intelligence(isolated_bge_rag):
     req_chat = ChatRequest(
         message="How to control late blight in potato?",
         crop="Potato",

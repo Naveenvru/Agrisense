@@ -101,7 +101,7 @@ def audit(source_dir: Path, output_dir: Path) -> dict[str, Any]:
         file_inventory.append(
             {
                 "file": file_name,
-                "path": str(path),
+                "path": f"${{AGRISENSE_MARKET_SOURCE_ROOT}}/{file_name}",
                 "size_bytes": path.stat().st_size,
                 "sha256": _sha256(path),
                 "rows": row[0],
@@ -195,7 +195,7 @@ def audit(source_dir: Path, output_dir: Path) -> dict[str, Any]:
         "report_name": "AgriSense supplied agricultural market-price dataset audit",
         "audit_version": "stage-1-v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "source_directory": str(source_dir),
+        "source_directory": "${AGRISENSE_MARKET_SOURCE_ROOT}",
         "source_files": source_files,
         "source_file_count": len(files),
         "source_total_bytes": sum(path.stat().st_size for path in files),

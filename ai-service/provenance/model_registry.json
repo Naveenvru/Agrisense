@@ -1,0 +1,26 @@
+[
+  {
+    "artifact_path": "disease/plant_disease_efficientnetb4.h5",
+    "artifact_root_env": "AGRISENSE_DISEASE_MODEL_ROOT",
+    "artifact_sha256": "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed",
+    "artifact_size_bytes": 98030480,
+    "class_map_ref": "provenance/disease_class_map_v1.json",
+    "dataset_id": "plantvillage_upstream_training_source",
+    "dataset_manifest_ref": "provenance/datasets/disease_model_upstream_training_source_v1.json",
+    "dataset_version": "unspecified-at-upstream-training-time",
+    "evaluation_report_ref": "models/disease/EFFICIENTNETB4.md",
+    "feature_schema_version": "plantvillage-class-map-v1",
+    "framework": "TensorFlow / tf-keras; exact training runtime not preserved",
+    "metadata_ref": "provenance/disease_model_metadata_v1.json",
+    "model_id": "plantvillage-efficientnetb4-upstream-v1",
+    "model_name": "PlantVillage EfficientNet-B4",
+    "model_version": "liriope/PlantDiseaseDetection@1f17a46cdcb990f46d63b4874b953ade84e2c726",
+    "preprocessing_version": "plantvillage-efficientnetb4-rgb-nearest-380-v1",
+    "registry_schema_version": "agrisense-model-registry-v1",
+    "runtime_version": null,
+    "status": "CANDIDATE",
+    "task": "disease_detection",
+    "training_config_ref": null,
+    "training_run_id": null
+  }
+]

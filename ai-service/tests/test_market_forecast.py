@@ -41,11 +41,13 @@ def make_request(**overrides):
     return market.ForecastRequest(**payload)
 
 
-def test_forecast_uses_registered_model_output_and_actual_history(monkeypatch):
-    model = StubModel(1512.345)
-    metadata = {
-        "model_id": "tomato_exact_calendar_day_h7_lightgbm_v1",
+def approved_market_metadata(model_id="tomato_exact_calendar_day_h7_lightgbm_v1"):
+    period = {"start": "2024-01-01", "end": "2025-12-31"}
+    return {
+        "model_id": model_id,
         "model_family": "lightgbm",
+        "task": "market_forecast",
+        "status": "APPROVED",
         "mae": 208.2666,
         "rmse": 323.8472,
         "wape": 15.2698,
@@ -54,8 +56,22 @@ def test_forecast_uses_registered_model_output_and_actual_history(monkeypatch):
         "baseline_mae": 300.0,
         "baseline_rmse": 400.0,
         "training_dataset": "authenticated_market_history_v1",
+        "dataset_id": "market_chronological_splits",
+        "dataset_version": "stage4-v1",
+        "training_run_id": "run-verified",
+        "training_config_ref": "runs/run-verified/config.json",
+        "evaluation_report_ref": "runs/run-verified/evaluation.json",
+        "artifact_sha256": "a" * 64,
         "evaluation_method": "chronological_rolling_origin",
+        "evaluation_period": period,
+        "baseline_evaluation_period": period,
+        "approval": {"approved_by": "test-reviewer", "reason": "fixture evidence"},
     }
+
+
+def test_forecast_uses_registered_model_output_and_actual_history(monkeypatch):
+    model = StubModel(1512.345)
+    metadata = approved_market_metadata()
     monkeypatch.setattr(market, "load_forecast_model", lambda commodity, horizon: {
         "model": model,
         "metadata": metadata,
@@ -92,7 +108,8 @@ def test_model_loader_declines_registry_entries_without_baseline_evidence(monkey
         "horizon_days": 7,
         "model_family": "lightgbm",
         "feature_group": "exp_b_price_calendar",
-        "status": "VALIDATED",
+        "status": "CANDIDATE",
+        "task": "market_forecast",
         "r2": 0.9,
         "mae": 10,
         "rmse": 20,
@@ -106,19 +123,7 @@ def test_forecast_rejects_stale_observations(monkeypatch):
     model = StubModel(1500)
     monkeypatch.setattr(market, "load_forecast_model", lambda commodity, horizon: {
         "model": model,
-        "metadata": {
-            "model_id": "tomato_exact_calendar_day_h7_lightgbm_v1",
-            "model_family": "lightgbm",
-            "mae": 208.2666,
-            "rmse": 323.8472,
-            "wape": 15.2698,
-            "r2": 0.7706,
-            "baseline_model_family": "last_observation_baseline",
-            "baseline_mae": 300.0,
-            "baseline_rmse": 400.0,
-            "training_dataset": "authenticated_market_history_v1",
-            "evaluation_method": "chronological_rolling_origin",
-        },
+        "metadata": approved_market_metadata(),
     })
     stale_latest = date.today() - timedelta(days=31)
     request = make_request(history=[

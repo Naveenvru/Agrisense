@@ -228,8 +228,37 @@ class AgriculturalRAG:
         )
 
         # Seed or sync initial documents
+        self._backfill_verified_public_metadata()
         if self.collection.count() < len(INITIAL_AGRONOMIC_DOCS):
             self.seed_initial_knowledge()
+
+    def _backfill_verified_public_metadata(self) -> int:
+        """Backfill only exact matches to the built-in public advisory set."""
+        updated = 0
+        for document in INITIAL_AGRONOMIC_DOCS:
+            try:
+                rows = self.collection.get(
+                    ids=[document["id"]], include=["documents", "metadatas"]
+                )
+                if not rows.get("ids") or (rows.get("documents") or [None])[0] != document["content"]:
+                    continue
+                metadata = dict((rows.get("metadatas") or [{}])[0] or {})
+                if metadata.get("access_scope"):
+                    continue
+                metadata.update({
+                    "access_scope": "global",
+                    "owner_id": "",
+                    "source_type": "verified_public_agronomic",
+                    "schema_version": "2",
+                })
+                self.collection.update(ids=[document["id"]], metadatas=[metadata])
+                updated += 1
+            except Exception:
+                logger.exception(
+                    "Could not safely backfill public metadata for legacy advisory %s",
+                    document.get("id", "unknown"),
+                )
+        return updated
 
     def seed_initial_knowledge(self):
         """Seeds verified agronomic documents into ChromaDB."""
@@ -243,6 +272,10 @@ class AgriculturalRAG:
                 "crop": doc["crop"],
                 "topic": doc["topic"],
                 "language": doc["language"],
+                "access_scope": "global",
+                "owner_id": "",
+                "source_type": "verified_public_agronomic",
+                "schema_version": "2",
             }
             for doc in INITIAL_AGRONOMIC_DOCS
         ]
@@ -258,7 +291,9 @@ class AgriculturalRAG:
         """
         Retrieves relevant agronomic advisories with source attribution.
         """
-        where_filter = {"crop": crop_filter} if crop_filter else None
+        where_filter = {"access_scope": "global"}
+        if crop_filter:
+            where_filter = {"$and": [{"crop": crop_filter}, where_filter]}
 
         results = self.collection.query(
             query_texts=[query_text],

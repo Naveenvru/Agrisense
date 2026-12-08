@@ -1,5 +1,8 @@
 import base64
 import io
+import shutil
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -14,9 +17,27 @@ from api.routes.disease import (
 from src.disease_detection.inference.predict import DiseasePredictor
 
 
+@pytest.fixture
+def tmp_path():
+    workspace_fixture_root = Path(__file__).resolve().parent / ".a10_06_fixtures"
+    workspace_fixture_root.mkdir(exist_ok=True)
+    fixture_path = workspace_fixture_root / uuid4().hex
+    fixture_path.mkdir()
+    try:
+        yield fixture_path
+    finally:
+        resolved_root = workspace_fixture_root.resolve()
+        resolved_target = fixture_path.resolve()
+        if not resolved_target.is_relative_to(resolved_root):
+            raise RuntimeError("Refusing to clean a test fixture outside its workspace fixture root")
+        shutil.rmtree(resolved_target)
+
+
 @pytest.fixture(scope="module")
 def predictor():
     instance = DiseasePredictor.get_instance()
+    if not instance.model_loaded and "status is CANDIDATE" in (instance.load_error or ""):
+        pytest.skip("The pinned checkpoint remains a candidate until provenance and test evidence are approved.")
     assert instance.model_loaded, instance.load_error
     return instance
 
@@ -99,9 +120,45 @@ def test_checkpoint_hash_mismatch_disables_inference(tmp_path):
     predictor = DiseasePredictor(checkpoint)
 
     assert not predictor.model_loaded
-    assert "SHA-256" in predictor.load_error
+    assert "APPROVED provenance" in predictor.load_error
     with pytest.raises(RuntimeError, match="checkpoint is unavailable"):
         predictor.predict_image(_png_image_bytes(), generate_gradcam=False)
+
+
+def test_unapproved_pinned_checkpoint_fails_closed():
+    instance = DiseasePredictor()
+
+    assert not instance.model_loaded
+    assert instance.model_status == "CANDIDATE"
+    assert "CANDIDATE" in instance.load_error
+
+
+def test_disease_preprocessing_contract_is_explicit():
+    image = Image.new("RGB", (12, 20), color=(54, 132, 72))
+    tensor = DiseasePredictor.preprocess_image(image)
+
+    assert tensor.shape == (1, 380, 380, 3)
+    assert tensor.dtype == np.float32
+    assert tensor.min() >= 0
+    assert tensor.max() <= 255
+
+
+def test_pinned_checkpoint_artifact_loads_and_runs_isolated_real_inference():
+    keras = pytest.importorskip("tf_keras")
+    checkpoint = (
+        Path(__file__).resolve().parents[1]
+        / "models"
+        / "disease"
+        / "plant_disease_efficientnetb4.h5"
+    )
+    assert DiseasePredictor._sha256(checkpoint) == "4f34b8da5c996362a6d20582a090f1f9a67926e591922156a780046c66493fed"
+    model = keras.models.load_model(checkpoint, compile=False)
+    sample = DiseasePredictor.preprocess_image(Image.new("RGB", (96, 72), color=(54, 132, 72)))
+    probabilities = np.asarray(model(sample, training=False), dtype=np.float32)
+
+    assert tuple(model.input_shape[1:]) == (380, 380, 3)
+    assert probabilities.shape == (1, 38)
+    assert np.isfinite(probabilities).all()
 
 
 def test_unavailable_model_returns_service_unavailable(monkeypatch):

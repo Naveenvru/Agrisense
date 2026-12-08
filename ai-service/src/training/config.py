@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+import os
 from pathlib import Path
 from typing import Any
+
+
+def _configured_storage_path(variable: str, default: str) -> Path:
+    configured = Path(os.getenv(variable) or default).expanduser()
+    if configured.is_absolute():
+        return configured
+    service_root = Path(__file__).resolve().parents[2]
+    return service_root / configured
 
 
 class TargetDefinition(str, Enum):
@@ -46,9 +55,14 @@ class HardwareConfig:
 
 @dataclass
 class StorageConfig:
-    # Google Drive structure: MyDrive/AgriSense_ML/
-    drive_root: Path = Path("/content/drive/MyDrive/AgriSense_ML")
-    local_staging_root: Path = Path("/content/runtime_data")
+    # Mount private Drive in Colab, then set AGRISENSE_ARTIFACT_ROOT. Local defaults
+    # are portable and do not assume a username, drive letter, or Colab layout.
+    drive_root: Path = field(default_factory=lambda: _configured_storage_path(
+        "AGRISENSE_ARTIFACT_ROOT", "artifacts/agrisense"
+    ))
+    local_staging_root: Path = field(default_factory=lambda: _configured_storage_path(
+        "AGRISENSE_LOCAL_STAGING_ROOT", ".agrisense-runtime"
+    ))
     use_local_staging: bool = True  # Copies current shard to local fast SSD if space permits
 
     datasets_features: Path = field(default_factory=lambda: Path("datasets/stage3_features"))

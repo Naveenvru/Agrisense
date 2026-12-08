@@ -9,11 +9,12 @@ import { Repository } from 'typeorm';
 import { WeatherService } from '../weather/weather.service';
 import { CropLifecycleEngine } from '../harvest-intelligence/engines/crop-lifecycle.engine';
 import { Crop } from '../crops/crop.entity';
-import { CalendarEvent } from '../calendar/calendar-event.entity';
 import { FarmerCropsService } from './farmer-crops.service';
 import { Fao56IrrigationEngine } from './engines/fao56-irrigation.engine';
 import { AdaptiveCalendarEngine } from './engines/adaptive-calendar.engine';
 import { aggregateWeatherByIstDay, toIstDateString } from '../common/utils/ist-time.util';
+import { CalendarPersistenceService } from '../calendar/calendar-persistence.service';
+import { createHash } from 'crypto';
 
 @Injectable()
 export class CropCycleAgronomyService {
@@ -25,8 +26,7 @@ export class CropCycleAgronomyService {
     private readonly adaptiveCalendarEngine: AdaptiveCalendarEngine,
     @InjectRepository(Crop)
     private readonly cropsRepository: Repository<Crop>,
-    @InjectRepository(CalendarEvent)
-    private readonly calendarEventsRepository: Repository<CalendarEvent>,
+    private readonly calendarPersistence: CalendarPersistenceService,
   ) {}
 
   async assess(farmerCropId: string, userId: string) {
@@ -90,16 +90,15 @@ export class CropCycleAgronomyService {
       forecastUnavailableReason = error.message;
     }
 
-    const existingEvents = await this.calendarEventsRepository.find({
-      where: { farmerCropId: cycle.id },
-      select: { eventDate: true, taskName: true, isCancelled: true },
-    });
+    const calendarState = await this.calendarPersistence.readState(cycle.id, userId);
+    const existingEvents = calendarState.events.filter((event) => !event.isSuperseded);
     const suggestions = irrigation
       ? this.adaptiveCalendarEngine.suggest(irrigation, existingEvents)
       : [];
 
     return {
       farmerCropId: cycle.id,
+      calendarRevision: calendarState.revision,
       cropName: crop.cropName,
       phenology: {
         lifecycleStage: phenology.lifecycleStage,
@@ -136,20 +135,32 @@ export class CropCycleAgronomyService {
       return { added: 0, message: 'No new weather-based calendar tasks are indicated.' };
     }
 
-    await this.calendarEventsRepository.save(
-      suggestions.map((suggestion) => this.calendarEventsRepository.create({
-        farmerCropId: assessment.farmerCropId,
-        eventDate: new Date(`${suggestion.eventDate}T00:00:00.000Z`),
+    const fingerprint = createHash('sha256').update(JSON.stringify(suggestions)).digest('hex').slice(0, 32);
+    const result = await this.calendarPersistence.applyTasks({
+      farmerId: userId,
+      farmerCropId: assessment.farmerCropId,
+      expectedRevision: assessment.calendarRevision,
+      idempotencyKey: `weather-adaptive:${farmerCropId}:${assessment.calendarRevision}:${fingerprint}`,
+      sourceModule: 'weather-agronomy',
+      reason: 'Added weather-based monitoring suggestions after the farmer requested application.',
+      generationMethod: 'deterministic',
+      evidence: { source: 'stored OpenWeather forecast', calculation: 'existing FAO-56 screening' },
+      tasks: suggestions.map((suggestion) => ({
+        eventDate: suggestion.eventDate,
         taskName: suggestion.taskName,
         taskDescription: suggestion.taskDescription,
         generatedByWeather: true,
         generatedByAi: false,
-        sourceConditionId: null,
       })),
-    );
+      mode: 'append',
+      notify: true,
+    });
     return {
-      added: suggestions.length,
-      message: 'Weather-based tasks were appended. Existing and completed calendar events were not modified.',
+      added: result.added,
+      revisionNumber: result.revisionNumber,
+      message: result.added
+        ? 'Weather-based tasks were committed. Existing, completed, cancelled, and superseded calendar records were preserved.'
+        : 'No new weather-based tasks were added because the suggestions already exist.',
     };
   }
 }

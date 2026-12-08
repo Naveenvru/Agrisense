@@ -39,7 +39,11 @@ def test_rag_ingestion_requires_configured_token(monkeypatch, tmp_path):
 
     res_ok = client.post(
         "/api/rag/ingest",
-        headers={"X-AgriSense-Service-Token": "test-service-secret"},
+        headers={
+            "X-AgriSense-Service-Token": "test-service-secret",
+            "X-AgriSense-User-Id": "admin-1",
+            "X-AgriSense-User-Role": "admin",
+        },
         json={
             "title": "Ragi IPM Bulletin",
             "content": "Treat seed with Trichoderma viride before sowing.",

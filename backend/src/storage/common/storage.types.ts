@@ -134,11 +134,13 @@ export interface SaveOptions {
   tags?: Record<string, string>;
   /** MIME type override */
   mimeType?: string;
+  /** Request restrictive local file permissions for private farmer content. */
+  private?: boolean;
 }
 
 export interface ReadOptions {
   /** Encoding for text files (default: 'utf8') */
-  encoding?: BufferEncoding;
+  encoding?: BufferEncoding | null;
 }
 
 export interface ListOptions {

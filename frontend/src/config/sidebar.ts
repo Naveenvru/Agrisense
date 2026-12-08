@@ -10,6 +10,7 @@ import {
   BrainCircuit, 
   Bug, 
   FileText, 
+  FolderOpen,
   Settings,
   LucideIcon
 } from 'lucide-react';
@@ -83,6 +84,12 @@ export const SIDEBAR_ITEMS: SidebarItem[] = [
     icon: FileText,
     href: ROUTES.REPORTS,
     roles: ['farmer', 'admin'],
+  },
+  {
+    title: 'My Documents',
+    icon: FolderOpen,
+    href: ROUTES.DOCUMENTS,
+    roles: ['farmer'],
   },
   {
     title: 'Settings',

@@ -25,9 +25,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from api.routes.disease import DiseasePredictRequest, predict_crop_disease_base64
 from api.routes.intelligence import (
-    RagQueryRequest,
     generate_market_report,
-    query_agricultural_rag,
 )
 from api.routes.market import ForecastRequest, forecast_price
 
@@ -148,9 +146,11 @@ def test_workflow_b_disease_detection() -> Dict[str, Any]:
     }
 
 
-def test_workflow_c_rag_retrieval() -> Dict[str, Any]:
+def test_workflow_c_rag_retrieval(isolated_bge_rag) -> Dict[str, Any]:
     logger.info("Executing Workflow C: RAG Retrieval and Citation Grounding...")
     t0 = time.perf_counter()
+
+    kb, _, _ = isolated_bge_rag
 
     queries = [
         {"query": "How to treat tomato early blight?", "crop": "Tomato"},
@@ -160,8 +160,8 @@ def test_workflow_c_rag_retrieval() -> Dict[str, Any]:
 
     retrieval_results = []
     for q in queries:
-        req = RagQueryRequest(query=q["query"], crop_filter=q["crop"], n_results=2)
-        res = query_agricultural_rag(req)
+        results = kb.query_knowledge(q["query"], n_results=2, crop_filter=q["crop"])
+        res = {"matched_documents_count": len(results), "results": results}
         assert res["matched_documents_count"] > 0, "Must return at least 1 relevant agronomic doc"
         assert len(res["results"]) > 0, "Results array must not be empty"
 

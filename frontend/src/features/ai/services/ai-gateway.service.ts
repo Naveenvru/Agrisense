@@ -13,6 +13,10 @@ export interface AiChatCitation {
   crop?: string;
   category?: string;
   relevance_score?: number;
+  source_type?: string;
+  document_id?: string;
+  page_number?: number;
+  section_heading?: string;
 }
 
 export interface AiChatResult {

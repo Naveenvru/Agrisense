@@ -15,8 +15,10 @@ Production FastAPI endpoints providing:
 import json
 import logging
 import os
+import re
 import secrets
 import time
+from threading import RLock
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
@@ -42,6 +44,7 @@ _inference_engine: Optional[LocalRAGInferenceEngine] = None
 # In-memory conversation state and owner mapping for session resets
 _active_conversations: Dict[str, List[Dict[str, Any]]] = {}
 _conversation_owners: Dict[str, str] = {}
+_conversation_lock = RLock()
 
 
 def require_service_token(
@@ -101,16 +104,26 @@ def _enforce_conversation_access(
     """Enforces conversation ownership fail-closed even if caller_id header is omitted."""
     if not conversation_id:
         return
-    owner = _conversation_owners.get(conversation_id)
-    if not owner and conversation_id.startswith("user:"):
-        parts = conversation_id.split(":", 2)
-        if len(parts) >= 2 and parts[1]:
-            owner = parts[1]
-    if owner and owner != caller_id and caller_role != "admin":
+    if not caller_id and caller_role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not authorized to access or mutate this conversation.",
+            detail="Authenticated caller identity is required for conversation access.",
         )
+    with _conversation_lock:
+        owner = _conversation_owners.get(conversation_id)
+        if not owner and conversation_id.startswith("user:"):
+            parts = conversation_id.split(":", 2)
+            if len(parts) >= 2 and parts[1]:
+                owner = parts[1]
+        if owner and owner != caller_id and caller_role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to access or mutate this conversation.",
+            )
+        # Claim an unowned opaque ID before retrieval/model work so simultaneous
+        # first use by two callers cannot mix conversation context.
+        if not owner and caller_id and caller_role != "admin":
+            _conversation_owners[conversation_id] = caller_id
 
 
 def _caller_identity(
@@ -156,6 +169,29 @@ class IngestTextRequest(BaseModel):
     owner_id: Optional[str] = Field(default=None)
 
 
+class PrivateDocumentPageRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    page_number: Optional[int] = Field(default=None, ge=1)
+    text: str = Field(..., min_length=1, max_length=120_000)
+    section_heading: Optional[str] = Field(default=None, max_length=160)
+    ocr_confidence: Optional[float] = Field(default=None, ge=0, le=100)
+
+
+class PrivateDocumentIndexRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    document_id: str = Field(..., pattern=r"^[0-9a-fA-F-]{36}$")
+    document_title: str = Field(..., min_length=1, max_length=255)
+    pages: List[PrivateDocumentPageRequest] = Field(..., min_length=1, max_length=200)
+    extraction_version: str = Field(..., min_length=1, max_length=40)
+
+
+def private_document_rag_enabled() -> bool:
+    return (
+        os.getenv("PRIVATE_DOCUMENT_RAG_ENABLED", "false").strip().lower() == "true"
+        and os.getenv("AGRISENSE_A10_04_TENANT_ISOLATION_VERIFIED", "false").strip().lower() == "true"
+    )
+
+
 # --- Endpoints ---
 
 @router.post("/chat")
@@ -173,11 +209,13 @@ def rag_chat(
 
     chain = get_chain()
 
-    history_dicts = None
-    if req.history:
-        history_dicts = [{"role": m.role, "content": m.content} for m in req.history]
-    elif req.conversation_id and req.conversation_id in _active_conversations:
-        history_dicts = _active_conversations[req.conversation_id]
+    # Request-supplied history is untrusted and may contain another farmer's
+    # copied content. Only the server-side, owner-checked session store is used.
+    with _conversation_lock:
+        history_dicts = (
+            list(_active_conversations.get(req.conversation_id, []))
+            if req.conversation_id else None
+        )
 
     result = chain.run(
         question=req.message,
@@ -190,12 +228,11 @@ def rag_chat(
     )
 
     if req.conversation_id:
-        if caller_id and req.conversation_id not in _conversation_owners:
-            _conversation_owners[req.conversation_id] = caller_id
-        if req.conversation_id not in _active_conversations:
-            _active_conversations[req.conversation_id] = []
-        _active_conversations[req.conversation_id].append({"role": "user", "content": req.message})
-        _active_conversations[req.conversation_id].append({"role": "assistant", "content": result["reply"]})
+        with _conversation_lock:
+            if req.conversation_id not in _active_conversations:
+                _active_conversations[req.conversation_id] = []
+            _active_conversations[req.conversation_id].append({"role": "user", "content": req.message})
+            _active_conversations[req.conversation_id].append({"role": "assistant", "content": result["reply"]})
 
     return {
         "success": True,
@@ -302,6 +339,53 @@ def rag_search(
     }
 
 
+@router.post("/private-documents/index", dependencies=[Depends(require_service_token)])
+def index_farmer_document(
+    req: PrivateDocumentIndexRequest,
+    x_agrisense_user_id: Optional[str] = Header(default=None, alias="X-AgriSense-User-Id"),
+    x_agrisense_user_role: Optional[str] = Header(default=None, alias="X-AgriSense-User-Role"),
+):
+    if not private_document_rag_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_423_LOCKED,
+            detail="Private document indexing is paused pending A10-04 tenant-isolation verification.",
+        )
+    caller_id, caller_role = _caller_identity(x_agrisense_user_id, x_agrisense_user_role)
+    if caller_role != "farmer" or not caller_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Authenticated farmer identity is required.")
+    try:
+        return get_pipeline().index_private_document(
+            document_id=req.document_id,
+            owner_id=caller_id,
+            title=req.document_title,
+            pages=[page.model_dump(exclude_none=True) for page in req.pages],
+            extraction_version=req.extraction_version,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Document content could not be indexed.") from exc
+    except Exception as exc:
+        logger.exception("Private farmer document indexing failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Private document indexing is temporarily unavailable.") from exc
+
+
+@router.delete("/private-documents/{document_id}", dependencies=[Depends(require_service_token)])
+def delete_farmer_document_vectors(
+    document_id: str,
+    x_agrisense_user_id: Optional[str] = Header(default=None, alias="X-AgriSense-User-Id"),
+    x_agrisense_user_role: Optional[str] = Header(default=None, alias="X-AgriSense-User-Role"),
+):
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", document_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document vectors were not found.")
+    caller_id, caller_role = _caller_identity(x_agrisense_user_id, x_agrisense_user_role)
+    if caller_role != "farmer" or not caller_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Authenticated farmer identity is required.")
+    try:
+        return get_pipeline().delete_private_document(document_id, caller_id)
+    except Exception as exc:
+        logger.exception("Private farmer document vector deletion failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Private document vectors could not be removed yet.") from exc
+
+
 @router.post("/ingest", dependencies=[Depends(require_service_token)])
 def rag_ingest_text(
     req: IngestTextRequest,
@@ -311,18 +395,36 @@ def rag_ingest_text(
     """Ingests text documents into ChromaDB with duplicate prevention & role/owner isolation."""
     caller_id, caller_role = _caller_identity(x_agrisense_user_id, x_agrisense_user_role)
     requested_scope = (req.access_scope or "global").strip().lower()
-    if requested_scope == "global" and caller_role and caller_role != "admin":
+    if requested_scope not in {"global", "farmer_private"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="access_scope must be either global or farmer_private.",
+        )
+    if requested_scope == "global" and caller_role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only administrators can publish global knowledge-base documents.",
         )
 
-    effective_owner = req.owner_id or caller_id or None
-    effective_scope = "farmer_private" if requested_scope == "farmer_private" else "global"
-    if effective_scope == "farmer_private" and not effective_owner:
+    if requested_scope == "farmer_private" and caller_role != "admin":
+        if caller_role != "farmer" or not caller_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Authenticated farmer identity is required for private document ingestion.",
+            )
+        if req.owner_id and req.owner_id != caller_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Farmers may only ingest documents for their own account.",
+            )
+        effective_owner = caller_id
+    else:
+        effective_owner = req.owner_id or caller_id or None
+
+    if requested_scope == "farmer_private" and not effective_owner:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="owner_id or caller identity is required for farmer_private document ingestion.",
+            detail="owner_id or authenticated caller identity is required for farmer_private document ingestion.",
         )
 
     pipeline = get_pipeline()
@@ -335,7 +437,7 @@ def rag_ingest_text(
         category=req.category,
         language=req.language,
         owner_id=effective_owner,
-        access_scope=effective_scope,
+        access_scope=requested_scope,
     )
 
 
@@ -476,20 +578,21 @@ def rag_delete_conversation(
             detail="Caller user identity is required to delete a conversation.",
         )
 
-    owner = _conversation_owners.get(conversation_id)
-    if not owner and conversation_id.startswith("user:"):
-        parts = conversation_id.split(":", 2)
-        if len(parts) >= 2 and parts[1]:
-            owner = parts[1]
+    with _conversation_lock:
+        owner = _conversation_owners.get(conversation_id)
+        if not owner and conversation_id.startswith("user:"):
+            parts = conversation_id.split(":", 2)
+            if len(parts) >= 2 and parts[1]:
+                owner = parts[1]
 
-    if owner and owner != caller_id and caller_role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not authorized to delete another user's conversation.",
-        )
+        if owner and owner != caller_id and caller_role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to delete another user's conversation.",
+            )
 
-    _conversation_owners.pop(conversation_id, None)
-    if conversation_id in _active_conversations:
-        del _active_conversations[conversation_id]
-        return {"success": True, "message": f"Conversation {conversation_id} cleared."}
+        _conversation_owners.pop(conversation_id, None)
+        if conversation_id in _active_conversations:
+            del _active_conversations[conversation_id]
+            return {"success": True, "message": f"Conversation {conversation_id} cleared."}
     return {"success": True, "message": f"Conversation {conversation_id} not found or already clean."}

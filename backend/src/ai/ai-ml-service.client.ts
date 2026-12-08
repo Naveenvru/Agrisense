@@ -74,6 +74,24 @@ export interface DiseasePredictionDto {
   crop_compatibility: string;
 }
 
+export interface ExtractedDocumentPage {
+  page_number: number | null;
+  text: string;
+  section_heading?: string | null;
+  ocr_confidence?: number | null;
+}
+
+export interface ExtractedDocumentResult {
+  pages: ExtractedDocumentPage[];
+  page_count: number;
+  extracted_character_count: number;
+  ocr_used: boolean;
+  ocr_confidence: number | null;
+  failed_pages: number[];
+  warnings: string[];
+  extraction_version: string;
+}
+
 @Injectable()
 export class AiMlServiceClient {
   private readonly logger = new Logger(AiMlServiceClient.name);
@@ -262,7 +280,6 @@ export class AiMlServiceClient {
         body: JSON.stringify({
           message: prompt,
           conversation_id: identity?.conversationId,
-          history,
         }),
       });
 
@@ -291,7 +308,6 @@ export class AiMlServiceClient {
         body: JSON.stringify({
           prompt,
           message: prompt,
-          history,
         }),
       });
 
@@ -340,7 +356,6 @@ export class AiMlServiceClient {
         body: JSON.stringify({
           message: payload.message,
           conversation_id: payload.conversationId,
-          history: payload.history,
           crop_filter: payload.cropFilter,
           category_filter: payload.categoryFilter,
           language: payload.language,
@@ -398,11 +413,15 @@ export class AiMlServiceClient {
     crop?: string;
     category?: string;
     language?: string;
-  }): Promise<any> {
+  }, identity?: { userId?: string; userRole?: string }): Promise<any> {
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/ingest`, {
         method: 'POST',
-        headers: this.getServiceHeaders({ 'Content-Type': 'application/json' }),
+        headers: this.getServiceHeaders({
+          'Content-Type': 'application/json',
+          ...(identity?.userId ? { 'X-AgriSense-User-Id': identity.userId } : {}),
+          ...(identity?.userRole ? { 'X-AgriSense-User-Role': identity.userRole } : {}),
+        }),
         body: JSON.stringify({
           title: payload.title,
           content: payload.content,
@@ -425,6 +444,64 @@ export class AiMlServiceClient {
       this.logger.error(`ingestRag failed: ${err.message}`);
       throw new ServiceUnavailableException(`AI RAG ingestion failed: ${err.message}`);
     }
+  }
+
+  async extractFarmerDocument(bytes: Buffer, mimeType: string): Promise<ExtractedDocumentResult> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/documents/extract`, {
+        method: 'POST',
+        headers: this.getServiceHeaders({ 'Content-Type': mimeType }),
+        body: new Uint8Array(bytes),
+      });
+      if (!res.ok) {
+        const body: any = await res.json().catch(() => ({}));
+        const detail = body?.detail;
+        const code = typeof detail === 'object' ? detail?.code : undefined;
+        const message = typeof detail === 'object' && typeof detail?.message === 'string'
+          ? detail.message
+          : 'The document could not be extracted.';
+        const error = new Error(message) as Error & { documentErrorCode?: string };
+        if (typeof code === 'string') error.documentErrorCode = code;
+        throw error;
+      }
+      return await res.json() as ExtractedDocumentResult;
+    } catch (error: any) {
+      if (error instanceof HttpException) throw error;
+      if (error?.documentErrorCode) throw error;
+      this.logger.warn(`Farmer document extraction request failed (${error?.name ?? 'Error'}).`);
+      throw new ServiceUnavailableException('Document extraction is temporarily unavailable.');
+    }
+  }
+
+  async indexFarmerDocument(
+    documentId: string,
+    documentTitle: string,
+    pages: ExtractedDocumentPage[],
+    extractionVersion: string,
+    identity: { userId: string; userRole: string },
+  ): Promise<{ success: boolean; chunks_indexed: number; embedding_model: string }> {
+    const res = await fetch(`${this.baseUrl}/api/rag/private-documents/index`, {
+      method: 'POST',
+      headers: this.getServiceHeaders({
+        'Content-Type': 'application/json',
+        'X-AgriSense-User-Id': identity.userId,
+        'X-AgriSense-User-Role': identity.userRole,
+      }),
+      body: JSON.stringify({ document_id: documentId, document_title: documentTitle, pages, extraction_version: extractionVersion }),
+    });
+    if (!res.ok) throw new ServiceUnavailableException('Private document indexing is unavailable.');
+    return await res.json() as { success: boolean; chunks_indexed: number; embedding_model: string };
+  }
+
+  async deleteFarmerDocumentVectors(documentId: string, identity: { userId: string; userRole: string }): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/rag/private-documents/${encodeURIComponent(documentId)}`, {
+      method: 'DELETE',
+      headers: this.getServiceHeaders({
+        'X-AgriSense-User-Id': identity.userId,
+        'X-AgriSense-User-Role': identity.userRole,
+      }),
+    });
+    if (!res.ok) throw new ServiceUnavailableException('Private document vectors could not be removed yet.');
   }
 
   async getRagHealth(): Promise<any> {

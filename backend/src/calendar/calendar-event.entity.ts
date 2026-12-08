@@ -36,8 +36,20 @@ export class CalendarEvent {
   @Column({ name: 'completed_at', type: 'timestamp', nullable: true })
   completedAt: Date | null;
 
+  @Column({ name: 'completion_evidence', type: 'jsonb', nullable: true })
+  completionEvidence: Record<string, unknown> | null;
+
   @Column({ name: 'is_cancelled', type: 'boolean', default: false })
   isCancelled: boolean;
+
+  @Column({ name: 'is_superseded', type: 'boolean', default: false })
+  isSuperseded: boolean;
+
+  @Column({ name: 'superseded_at', type: 'timestamptz', nullable: true })
+  supersededAt: Date | null;
+
+  @Column({ name: 'superseded_by_revision_id', type: 'bigint', nullable: true })
+  supersededByRevisionId: string | null;
 
   @Column({ name: 'cancelled_at', type: 'timestamp', nullable: true })
   cancelledAt: Date | null;

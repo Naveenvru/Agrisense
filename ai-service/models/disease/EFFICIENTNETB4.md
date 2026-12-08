@@ -32,8 +32,12 @@ imagery and its known classes; field backgrounds, unseen conditions, and
 non-leaf images may produce misleading scores. Predictions are screening
 signals, not confirmed diagnoses.
 
-The production inference path continues to load this original checkpoint. The
-separate research pipeline at
+The inference path pins this original checkpoint, but the A10-06 model registry
+currently records it as `CANDIDATE`: its training run and exact source dataset
+snapshot are not preserved, and its source evaluation is validation-only. The
+service therefore fails closed until an evidence-backed `APPROVED` registry
+record exists. The artifact hash and 38-class preprocessing contract remain
+available for verification. The separate research pipeline at
 `src/disease_detection/training/efficientnetb4_transfer.py` audits the local
 Dataset1 folders, creates source-family/exact-duplicate grouped splits, evaluates
 this checkpoint first, then optionally trains only a replacement classifier
@@ -49,11 +53,17 @@ when training is run, is saved separately under
 `models/disease/candidates/efficientnetb4_dataset1_head_only.keras` with a
 metadata sidecar containing its class mapping and preprocessing contract.
 
-Reproduce the steps from the repository root in PowerShell:
+Reproduce the Dataset1 audit and verification from the repository root in PowerShell.
+Mount or provide the private dataset, set the environment variable, generate the
+grouped split manifest, and snapshot its file hashes before baseline evaluation
+or training. Do not make a private dataset public to use Colab:
 
 ```powershell
+$env:AGRISENSE_DISEASE_DATASET_ROOT = (Resolve-Path '<mounted-private-dataset>').Path
 $env:PYTHONPATH = (Resolve-Path ai-service).Path
 python ai-service\src\disease_detection\training\efficientnetb4_transfer.py --mode inspect
+python ai-service\scripts\reproducibility.py snapshot-disease --dataset1-root $env:AGRISENSE_DISEASE_DATASET_ROOT
+python ai-service\scripts\reproducibility.py verify ai-service\provenance\datasets\disease_dataset1_candidate_v1.json --root $env:AGRISENSE_DISEASE_DATASET_ROOT
 python ai-service\src\disease_detection\training\efficientnetb4_transfer.py --mode baseline
 python ai-service\src\disease_detection\training\efficientnetb4_transfer.py --mode train-head
 ```
