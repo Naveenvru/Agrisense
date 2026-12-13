@@ -27,6 +27,17 @@ export interface DiseaseDetectedEventPayload {
   };
 }
 
+export interface MarketPriceAlertEventPayload {
+  userId: string;
+  commodity: string;
+  market?: string;
+  district?: string;
+  modalPrice?: number;
+  unit?: string;
+  message?: string;
+  observedDateIst?: string;
+}
+
 @Injectable()
 export class NotificationEventsService implements OnModuleInit {
   private readonly logger = new Logger(NotificationEventsService.name);
@@ -44,6 +55,32 @@ export class NotificationEventsService implements OnModuleInit {
     this.eventBus.subscribe<DiseaseDetectedEventPayload>('disease.detected', (event) =>
       this.handleDiseaseDetected(event),
     );
+    this.eventBus.subscribe<MarketPriceAlertEventPayload>('market.price.spike.detected', (event) =>
+      this.handleMarketPriceAlert(event),
+    );
+  }
+
+  async handleMarketPriceAlert(event: IDomainEvent<MarketPriceAlertEventPayload>): Promise<void> {
+    const p = event.payload;
+    if (!p?.userId || !p?.commodity) return;
+    const dateKey = p.observedDateIst || new Date().toISOString().slice(0, 10);
+    const marketLabel = p.market || p.district || 'regional-mandi';
+    const priceSummary = p.modalPrice !== undefined
+      ? `${p.commodity} @ ${p.modalPrice} ${p.unit || 'INR/quintal'} (${marketLabel})`
+      : p.message || `Market update available for ${p.commodity} in ${marketLabel}.`;
+    await this.notifications.enqueueEventNotification({
+      userId: p.userId,
+      notificationType: 'market_price_alert',
+      idempotencyKey: `market-price:${p.userId}:${p.commodity.toLowerCase()}:${marketLabel.toLowerCase()}:${dateKey}`,
+      payload: {
+        commodity: p.commodity,
+        market: p.market ?? null,
+        district: p.district ?? null,
+        priceSummary,
+        message: p.message || priceSummary,
+        observedDateIst: dateKey,
+      },
+    });
   }
 
   async handleWeatherAlert(event: IDomainEvent<WeatherAlertEventPayload>): Promise<void> {

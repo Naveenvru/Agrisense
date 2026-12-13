@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThanOrEqual, Repository } from 'typeorm';
 import { User } from '../users/user.entity';
@@ -13,24 +13,28 @@ import {
   buildDigestMessage,
   formatEventDate,
 } from './notification-templates';
+import {
+  normalizeE164Phone as normalizeTwilioPhone,
+  NotificationDeliveryError,
+  TwilioNotificationService,
+} from './twilio-notification.service';
 
 const DEFAULT_STALE_PROCESSING_MINUTES = 5;
 
 export function normalizeE164Phone(rawPhone: string): string {
-  const trimmed = String(rawPhone || '').trim();
-  const digits = trimmed.replace(/\D/g, '');
-  if (!digits) return trimmed;
-  if (trimmed.startsWith('+')) return `+${digits}`;
-  if (digits.length === 10) return `+91${digits}`;
-  if (digits.length === 11 && digits.startsWith('0')) return `+91${digits.slice(1)}`;
-  return `+${digits}`;
+  return normalizeTwilioPhone(rawPhone);
 }
 
 @Injectable()
 export class NotificationDispatcherService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotificationDispatcherService.name);
   private readonly activeJobs = new Set<string>();
+  private readonly activeSendContext = new Map<
+    string,
+    { notificationType?: string; farmerName?: string; payload?: Record<string, unknown> | null }
+  >();
   private timer?: ReturnType<typeof setInterval>;
+  private fallbackTwilio?: TwilioNotificationService;
 
   constructor(
     @InjectRepository(NotificationJob) private readonly jobs: Repository<NotificationJob>,
@@ -39,7 +43,15 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
     @InjectRepository(CalendarEvent) private readonly events: Repository<CalendarEvent>,
     @InjectRepository(FarmerProfile) private readonly profiles: Repository<FarmerProfile>,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly twilioService?: TwilioNotificationService,
   ) {}
+
+  private get twilio(): TwilioNotificationService {
+    if (!this.fallbackTwilio) {
+      this.fallbackTwilio = new TwilioNotificationService();
+    }
+    return this.twilioService ?? this.fallbackTwilio;
+  }
 
   onModuleInit() {
     if (process.env.NOTIFICATION_DISPATCHER_ENABLED === 'false') return;
@@ -124,7 +136,7 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
     const prefs = await this.preferences.findOne({ where: { userId: job.userId } });
     const user = await this.users.findOne({
       where: { id: job.userId },
-      select: { id: true, name: true, phoneNumber: true, isActive: true },
+      select: { id: true, name: true, phoneNumber: true, isPhoneVerified: true, isActive: true },
     });
     if (!prefs || !user || user.isActive === false) {
       job.executionStatus = 'cancelled';
@@ -145,14 +157,28 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
       return;
     }
 
-    const plan = await this.notifications.getDeliveryPlan(job.userId);
-    if (!plan.length || !user.phoneNumber) {
+    const fullPlan = await this.notifications.getDeliveryPlan(job.userId);
+    const requestedFallback =
+      job.payload?.fallbackChannel === 'sms' ? 'sms' : null;
+    const plan = requestedFallback
+      ? fullPlan.filter((ch) => ch === 'sms')
+      : fullPlan;
+    const alreadyAttemptedSms =
+      Array.isArray(job.attempts) &&
+      job.attempts.some((a: any) => a?.channel === 'sms' && a?.status !== 'failed');
+
+    if (!plan.length || !user.phoneNumber || user.isPhoneVerified === false) {
       if (prefs.inAppEnabled !== false) {
+        const skippedReason = !plan.length
+          ? 'no_consented_external_channel'
+          : !user.phoneNumber
+            ? 'missing_phone_number'
+            : 'phone_not_verified';
         await this.notifications.recordDeliveryAttempt({
           jobId: job.id,
           channel: 'in_app',
           status: 'delivered',
-          providerResponse: { mode: 'in_app_inbox', externalSkippedReason: !plan.length ? 'no_consented_external_channel' : 'missing_phone_number' },
+          providerResponse: { mode: 'in_app_inbox', externalSkippedReason: skippedReason },
           suppressRetryIncrement: true,
         });
         job.executionStatus = 'delivered';
@@ -164,13 +190,29 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
     }
 
     let delivered = false;
+    let nonRetryableFailure = false;
     const initialRetryCount = job.retryCount || 0;
     const maxRetries = Number(process.env.NOTIFICATION_MAX_RETRIES || 3);
+
     for (let i = 0; i < plan.length; i++) {
       const channel = plan[i];
+      if (channel === 'sms' && alreadyAttemptedSms) {
+        continue;
+      }
       const hasFallbackRemaining = i < plan.length - 1;
       try {
-        const result = await this.send(channel, user.phoneNumber, body, prefs.preferredLanguage);
+        const ctxKey = `${channel}:${user.phoneNumber}:${body.slice(0, 64)}`;
+        this.activeSendContext.set(ctxKey, {
+          notificationType: job.notificationType,
+          farmerName: user.name,
+          payload: job.payload,
+        });
+        let result: { id?: string; response: any };
+        try {
+          result = await this.send(channel, user.phoneNumber, body, prefs.preferredLanguage);
+        } finally {
+          this.activeSendContext.delete(ctxKey);
+        }
         await this.notifications.recordDeliveryAttempt({
           jobId: job.id,
           channel,
@@ -181,14 +223,33 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
         delivered = true;
         break;
       } catch (error) {
+        const deliveryErr = error instanceof NotificationDeliveryError ? error : null;
+        if (deliveryErr?.revokeConsent && typeof this.notifications.revokeConsent === 'function') {
+          await this.notifications.revokeConsent(job.userId, channel, 'twilio-stop-optout');
+        }
+        const canTryFallback =
+          hasFallbackRemaining && (deliveryErr ? deliveryErr.allowChannelFallback : true);
+        if (deliveryErr && !deliveryErr.retryable && !canTryFallback) {
+          nonRetryableFailure = true;
+        }
         await this.notifications.recordDeliveryAttempt({
           jobId: job.id,
           channel,
           status: 'failed',
           failureReason: error instanceof Error ? error.message : String(error),
+          providerResponse: deliveryErr
+            ? {
+                code: deliveryErr.code,
+                providerErrorCode: deliveryErr.providerErrorCode ?? null,
+                retryable: deliveryErr.retryable,
+              }
+            : undefined,
           // Only increment retryCount once on the terminal attempt of this dispatch pass.
-          suppressRetryIncrement: hasFallbackRemaining,
+          suppressRetryIncrement: canTryFallback || nonRetryableFailure,
         });
+        if (!canTryFallback) {
+          break;
+        }
       }
     }
 
@@ -197,14 +258,17 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
     } else {
       const recordedJob = await this.jobs.findOne({ where: { id: job.id } });
       if (!recordedJob) throw new Error('Notification job disappeared after delivery attempts were recorded.');
-      if (recordedJob.retryCount === initialRetryCount) {
+      if (!nonRetryableFailure && recordedJob.retryCount === initialRetryCount) {
         recordedJob.retryCount += 1;
       }
-      recordedJob.executionStatus = recordedJob.retryCount >= maxRetries ? 'failed' : 'retry_pending';
-      recordedJob.payload = {
-        ...(recordedJob.payload ?? {}),
-        nextRetryAt: this.computeNextRetryIso(recordedJob.retryCount),
-      };
+      recordedJob.executionStatus =
+        nonRetryableFailure || recordedJob.retryCount >= maxRetries ? 'failed' : 'retry_pending';
+      if (recordedJob.executionStatus === 'retry_pending') {
+        recordedJob.payload = {
+          ...(recordedJob.payload ?? {}),
+          nextRetryAt: this.computeNextRetryIso(recordedJob.retryCount),
+        };
+      }
       job.retryCount = recordedJob.retryCount;
       job.executionStatus = recordedJob.executionStatus;
       await this.jobs.save(recordedJob);
@@ -267,13 +331,27 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
     body: string,
     language: string,
   ) {
+    const context = this.activeSendContext.get(`${channel}:${phone}:${body.slice(0, 64)}`);
     const normalizedPhone = normalizeE164Phone(phone);
     const timeoutMs = Number(process.env.NOTIFICATION_HTTP_TIMEOUT_MS || 15_000);
 
     if (channel === 'whatsapp') {
-      const token = process.env.WHATSAPP_ACCESS_TOKEN;
-      const numberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-      if (!token || !numberId) throw new Error('WhatsApp provider credentials are not configured');
+      const twilioConfig = this.twilio.getConfig();
+      const metaToken = process.env.WHATSAPP_ACCESS_TOKEN?.trim();
+      const metaNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+      const preferMeta =
+        !twilioConfig.enabled && Boolean(metaToken && metaNumberId);
+
+      if (!preferMeta) {
+        return this.twilio.sendWhatsApp({
+          to: normalizedPhone,
+          notificationType: context?.notificationType || 'farmer_announcement',
+          farmerName: context?.farmerName || 'Farmer',
+          body,
+          language,
+          payload: context?.payload,
+        });
+      }
 
       const useTemplates = process.env.WHATSAPP_USE_TEMPLATES === 'true';
       const templateName = process.env.WHATSAPP_DEFAULT_TEMPLATE_NAME?.trim();
@@ -301,9 +379,9 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
               text: { body },
             };
 
-      const response = await fetch(`https://graph.facebook.com/v20.0/${numberId}/messages`, {
+      const response = await fetch(`https://graph.facebook.com/v20.0/${metaNumberId}/messages`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${metaToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -317,32 +395,10 @@ export class NotificationDispatcherService implements OnModuleInit, OnModuleDest
       return { id: data.messages?.[0]?.id, response: data };
     }
 
-    const sid = process.env.TWILIO_ACCOUNT_SID;
-    const auth = process.env.TWILIO_AUTH_TOKEN;
-    const from = process.env.TWILIO_FROM_NUMBER;
-    if (!sid || !auth || !from) throw new Error('SMS provider credentials are not configured');
-    const params = new URLSearchParams({ To: normalizedPhone, From: from, Body: body });
-    const webhookBase = process.env.NOTIFICATION_WEBHOOK_BASE_URL?.trim();
-    if (webhookBase) {
-      params.set('StatusCallback', `${webhookBase.replace(/\/+$/, '')}/notifications/webhooks/twilio`);
-    }
-    const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${sid}:${auth}`).toString('base64')}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: params,
-      signal: AbortSignal.timeout(timeoutMs),
+    return this.twilio.sendSms({
+      to: normalizedPhone,
+      body,
     });
-    const rawText = await response.text();
-    let data: any = {};
-    try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = { rawText }; }
-    if (!response.ok) {
-      const providerMsg = data?.message || `HTTP ${response.status}`;
-      throw new Error(`SMS provider rejected message: ${providerMsg}`);
-    }
-    return { id: data.sid, response: data };
   }
 
   private buildDigest(name: string, events: CalendarEvent[], language: string) {

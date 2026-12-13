@@ -25,7 +25,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { MarketService } from './market.service';
 import { AiMlServiceClient } from '../ai/ai-ml-service.client';
 import { CollectMarketDto } from './dto/collect-market.dto';
-import { QueryMarketDto, QueryTrendsDto, PriceStatsDto } from './dto/query-market.dto';
+import { QueryMarketDto, QueryPersonalizedMarketDto, QueryTrendsDto, PriceStatsDto } from './dto/query-market.dto';
 import { GeoBoundaryService } from '../geoboundary/geoboundary.service';
 
 /**
@@ -104,6 +104,32 @@ export class MarketController {
   }
 
   // -------------------------------------------------------------------------
+  // GET /market/personalized
+  // -------------------------------------------------------------------------
+
+  @Get('personalized')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get farmer-specific market prices for registered location and crops',
+    description:
+      'Resolves only the authenticated farmer\'s location and registered crops, attempts a bounded ' +
+      'live refresh if stale, supports nearby mandis, and separates live, cached, and historical observations.',
+  })
+  @ApiResponse({ status: 200, description: 'Personalized market intelligence returned.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  async getPersonalizedMarket(@Query() query: QueryPersonalizedMarketDto, @Req() req: any) {
+    return this.marketService.getPersonalizedMarketForUser(req.user.id, {
+      commodity: query.commodity,
+      district: query.district,
+      state: query.state,
+      includeNearby: query.includeNearby !== 'false',
+      cropOnly: query.cropOnly === 'true',
+      refresh: query.refresh === 'true',
+      limit: query.limit,
+    });
+  }
+
+  // -------------------------------------------------------------------------
   // GET /market/prices
   // -------------------------------------------------------------------------
 
@@ -138,11 +164,15 @@ export class MarketController {
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   async getPrices(@Query() query: QueryMarketDto, @Req() req: any) {
-    if (!query.startDate && !query.endDate) {
+    const parsedEndDate = query.endDate ? new Date(query.endDate) : undefined;
+    const isHistoricalRangeOnly =
+      Boolean(parsedEndDate) && Date.now() - parsedEndDate!.getTime() > 2 * 24 * 60 * 60 * 1000;
+    if (!isHistoricalRangeOnly) {
       await this.marketService
         .ensurePricesFreshForRegion(req.user.id, {
           district: query.district,
           state: query.state,
+          commodities: query.commodity ? [query.commodity] : undefined,
         }, 5000)
         .catch(() => {});
     }
@@ -300,6 +330,8 @@ export class MarketController {
       query.startDate ? new Date(query.startDate) : undefined,
       query.endDate ? new Date(query.endDate) : undefined,
       query.limit,
+      query.district,
+      query.state,
     );
   }
 
@@ -321,6 +353,8 @@ export class MarketController {
       query.market,
       query.period,
       query.limit,
+      query.district,
+      query.state,
     );
   }
 

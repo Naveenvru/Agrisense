@@ -184,6 +184,54 @@ export class MarketRepository {
     return results;
   }
 
+  async findPricesByScope(params: {
+    state?: string;
+    districts?: string[];
+    commodities?: string[];
+    commodity?: string;
+    market?: string;
+    startDate?: Date;
+    endDate?: Date;
+    limit?: number;
+  }): Promise<MarketPriceV2Document[]> {
+    const filter: Record<string, any> = {};
+    if (params.commodity && params.commodity.trim()) {
+      filter.commodity = this.exactMatch(params.commodity.trim());
+    } else if (params.commodities && params.commodities.length > 0) {
+      const patterns = params.commodities
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .map((c) => new RegExp(this.escapeRegex(c), 'i'));
+      if (patterns.length > 0) {
+        filter.commodity = { $in: patterns };
+      }
+    }
+    if (params.market && params.market.trim()) {
+      filter.market = this.exactMatch(params.market.trim());
+    }
+    if (params.districts && params.districts.length > 0) {
+      filter.district = {
+        $in: params.districts
+          .map((d) => d.trim())
+          .filter(Boolean)
+          .map((d) => this.exactMatch(d)),
+      };
+    }
+    if (params.state && params.state.trim()) {
+      filter.state = this.exactMatch(params.state.trim());
+    }
+    if (params.startDate || params.endDate) {
+      filter.date = {};
+      if (params.startDate) filter.date.$gte = params.startDate;
+      if (params.endDate) filter.date.$lte = params.endDate;
+    }
+    return this.priceModel
+      .find(filter)
+      .sort({ date: -1 })
+      .limit(params.limit ?? 100)
+      .exec();
+  }
+
   private escapeRegex(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
   private exactMatch(value: string): RegExp {

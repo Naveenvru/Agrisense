@@ -103,6 +103,25 @@ describe('Phase 8 AI Chatbot, Privacy, Consent & Fallback Suite', () => {
       expect(geminiService.generateResponse).toHaveBeenNthCalledWith(1, expect.anything(), undefined);
       expect(geminiService.generateResponse).toHaveBeenNthCalledWith(2, expect.anything(), undefined);
     });
+
+    it('does not forward unverified client history through direct Gemini chat aliases', async () => {
+      const { ctrl, geminiService } = makeGeminiController({
+        aiAssistanceEnabled: true,
+        personalizedRecommendationsEnabled: true,
+      });
+      const req = { user: { id: 'farmer-a', role: 'farmer' } };
+      const history = [{ role: 'user', content: 'FARMER_B_PRIVATE_HISTORY_928' }];
+
+      await ctrl.chat(req, { prompt: 'How do I manage tomato blight?', history } as any);
+      await ctrl.generate(req, { prompt: 'How do I manage paddy blast?', history } as any);
+
+      const forwarded = geminiService.generateResponse.mock.calls.map(([dto]: any[]) => dto);
+      expect(forwarded).toEqual([
+        { prompt: 'How do I manage tomato blight?' },
+        { prompt: 'How do I manage paddy blast?' },
+      ]);
+      expect(JSON.stringify(forwarded)).not.toContain('FARMER_B_PRIVATE_HISTORY_928');
+    });
   });
 
   describe('AiController consent & conversation isolation forwarding', () => {

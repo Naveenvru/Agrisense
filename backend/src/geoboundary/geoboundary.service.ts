@@ -87,6 +87,10 @@ export class GeoBoundaryService {
     const cleanTaluk = selection?.taluk?.trim();
     const cleanVillage = selection?.village?.trim();
     const hasExplicit = Boolean(selection?.geographicId || cleanState || cleanDistrict || cleanTaluk || cleanVillage);
+    const cleanText = (val?: string | null) => {
+      const text = String(val ?? '').trim();
+      return text && text.toLowerCase() !== 'default' ? text : '';
+    };
 
     if (hasExplicit) {
       const region = await this.findBoundary({
@@ -127,17 +131,45 @@ export class GeoBoundaryService {
     }
 
     const registered = await this.dataSource.query(
-      `SELECT ST_Y(COALESCE(centroid, location)::geometry) AS latitude,
-              ST_X(COALESCE(centroid, location)::geometry) AS longitude
+      `SELECT ST_Y(COALESCE(lp.centroid, lp.location)::geometry) AS latitude,
+              ST_X(COALESCE(lp.centroid, lp.location)::geometry) AS longitude,
+              lp.state AS parcel_state,
+              lp.district AS parcel_district,
+              lp.taluk AS parcel_taluk,
+              lp.village AS parcel_village
          FROM farmer_land_parcels lp
          JOIN farmer_profiles fp ON fp.id = lp.farmer_profile_id
-        WHERE fp.user_id = $1 AND COALESCE(centroid, location) IS NOT NULL
-        ORDER BY lp.created_at DESC LIMIT 1`,
+        WHERE fp.user_id = $1
+        ORDER BY (COALESCE(lp.centroid, lp.location) IS NOT NULL) DESC, lp.created_at DESC LIMIT 1`,
       [userId],
     );
-    if (registered[0]) {
-      const region = await this.resolveFromBoundaryPoint(Number(registered[0].latitude), Number(registered[0].longitude));
-      if (region) return { ...region, source: 'registered-farm' };
+    const parcelRow = registered[0];
+    if (parcelRow?.latitude !== null && parcelRow?.latitude !== undefined && parcelRow?.longitude !== null && parcelRow?.longitude !== undefined) {
+      const region = await this.resolveFromBoundaryPoint(Number(parcelRow.latitude), Number(parcelRow.longitude));
+      if (region) {
+        let profile: any[] = [];
+        if (!cleanText(region.talukName) || !cleanText(region.villageName)) {
+          try {
+            profile = await this.dataSource.query(
+              `SELECT state, district, village FROM farmer_profiles WHERE user_id = $1 LIMIT 1`,
+              [userId],
+            );
+          } catch {
+            // Keep the authoritative point resolution even if profile enrichment is unavailable.
+          }
+        }
+        const parcelTaluk = cleanText(parcelRow.parcel_taluk);
+        const parcelVillage = cleanText(parcelRow.parcel_village);
+        const profileVillage = cleanText(profile[0]?.village);
+        return {
+          ...region,
+          stateName: cleanText(region.stateName) || cleanText(parcelRow.parcel_state) || cleanText(profile[0]?.state),
+          districtName: cleanText(region.districtName) || cleanText(parcelRow.parcel_district) || cleanText(profile[0]?.district),
+          talukName: cleanText(region.talukName) || parcelTaluk || parcelVillage || profileVillage || undefined,
+          villageName: cleanText(region.villageName) || parcelVillage || profileVillage || undefined,
+          source: 'registered-farm',
+        };
+      }
     }
 
     if (selection?.latitude !== undefined && selection?.longitude !== undefined) {
@@ -146,34 +178,43 @@ export class GeoBoundaryService {
       if (region) return { ...region, source: 'device' };
     }
 
-    // Fallback to user's registered farmer profile or standard defaults to prevent 400 blocking
+    // Fallback to parcel text attributes or user's registered farmer profile (ignoring 'Default' placeholder)
     const profile = await this.dataSource.query(
       `SELECT state, district, village FROM farmer_profiles WHERE user_id = $1 LIMIT 1`,
       [userId],
     );
-    const stateName = profile[0]?.state || 'Maharashtra';
-    const districtName = profile[0]?.district || 'Pune';
-    const villageName = profile[0]?.village || 'Baramati';
+    const stateName = cleanText(parcelRow?.parcel_state) || cleanText(profile[0]?.state) || 'Maharashtra';
+    const districtName = cleanText(parcelRow?.parcel_district) || cleanText(profile[0]?.district) || 'Pune';
+    const talukName = cleanText(parcelRow?.parcel_taluk) || cleanText(parcelRow?.parcel_village) || cleanText(profile[0]?.village) || districtName;
+    const villageName = cleanText(parcelRow?.parcel_village) || cleanText(profile[0]?.village) || '';
+    const hasAuthoritative = Boolean(
+      cleanText(parcelRow?.parcel_state) ||
+      cleanText(parcelRow?.parcel_district) ||
+      cleanText(profile[0]?.state) ||
+      cleanText(profile[0]?.district),
+    );
+    const stateCode = stateName.slice(0, 2).toUpperCase();
+    const distCode = districtName.replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase() || 'DST';
 
     return {
-      latitude: registered[0]?.latitude ? Number(registered[0].latitude) : 18.5204,
-      longitude: registered[0]?.longitude ? Number(registered[0].longitude) : 73.8567,
+      latitude: parcelRow?.latitude ? Number(parcelRow.latitude) : 18.5204,
+      longitude: parcelRow?.longitude ? Number(parcelRow.longitude) : 73.8567,
       countryId: 'IND',
       countryName: 'India',
-      stateId: 'MH',
+      stateId: stateCode,
       stateName,
-      districtId: 'PUN',
+      districtId: distCode,
       districtName,
-      talukId: 'BAR',
-      talukName: villageName,
+      talukId: distCode,
+      talukName,
       villageId: undefined,
       villageName: villageName || undefined,
-      administrativeBoundaryReference: 'DEFAULT-IN',
-      geographicResolutionLevel: 'district',
+      administrativeBoundaryReference: hasAuthoritative ? `IN-${stateCode}-${distCode}` : 'DEFAULT-IN',
+      geographicResolutionLevel: cleanText(parcelRow?.parcel_taluk) ? 'taluk' : 'district',
       dataAvailable: true,
-      provider: profile[0] ? 'profile-authoritative' : 'default-fallback',
+      provider: hasAuthoritative ? 'profile-authoritative' : 'default-fallback',
       resolvedAt: new Date(),
-      source: profile[0] ? 'registered-farm' : 'device',
+      source: hasAuthoritative ? 'registered-farm' : 'device',
     };
   }
 

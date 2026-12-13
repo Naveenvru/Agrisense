@@ -52,14 +52,24 @@ export function MarketCard({ marketItems }: MarketCardProps) {
               className="p-3.5 px-5 flex items-center justify-between hover:bg-surface/40 transition-colors"
             >
               <div className="space-y-0.5">
-                <div className="font-semibold text-sm text-text-primary flex items-center gap-2">
+                <div className="font-semibold text-sm text-text-primary flex flex-wrap items-center gap-1.5">
                   <span>{item.commodity}</span>
                   <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border ${item.isVerified ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-amber-500/10 text-amber-400 border-amber-500/20'}`}>
                     {item.isVerified ? 'Verified' : 'Unverified'}
                   </span>
+                  {item.dataTier && (
+                    <span className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border ${item.dataTier === 'live' ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : item.dataTier === 'cached' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-slate-500/15 text-slate-300 border-slate-500/30'}`}>
+                      {item.dataTier}
+                    </span>
+                  )}
+                  {item.matchesRegisteredCrop && (
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full border bg-primary/15 text-primary border-primary/30">
+                      My Crop
+                    </span>
+                  )}
                 </div>
-                <div className="text-xs text-text-secondary truncate max-w-[220px]">
-                  {item.market} · {item.district}
+                <div className="text-xs text-text-secondary truncate max-w-[240px]">
+                  {item.market} · {item.district}{item.matchScope === 'nearby' ? ' (Nearby)' : item.matchScope === 'state' ? ' (State)' : ''}
                 </div>
               </div>
 

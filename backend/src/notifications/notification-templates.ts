@@ -116,11 +116,23 @@ export function buildAlertMessage(input: {
       : `AgriSense Activity Reminder for ${input.name}:\n${detail}`;
   }
 
-  if (input.notificationType.startsWith('marketplace_')) {
-    const detail = explicit || 'Your AgriSense marketplace order status was updated.';
+  if (input.notificationType.startsWith('marketplace_') || input.notificationType === 'market_price_alert' || input.notificationType === 'market_update') {
+    const commodity = typeof payload.commodity === 'string' ? payload.commodity : '';
+    const market = typeof payload.market === 'string' ? ` (${payload.market})` : '';
+    const detail = explicit || (commodity
+      ? `Market price update for ${commodity}${market}.`
+      : 'Your AgriSense marketplace or regional market update is ready.');
     return kn
       ? `AgriSense ಮಾರುಕಟ್ಟೆ ಸೂಚನೆ - ${input.name}:\n${detail}`
-      : `AgriSense Marketplace Update for ${input.name}:\n${detail}`;
+      : `AgriSense Market Update for ${input.name}:\n${detail}`;
+  }
+
+  if (input.notificationType === 'farmer_announcement' || input.notificationType === 'system_announcement' || input.notificationType.startsWith('system_')) {
+    const title = typeof payload.title === 'string' && payload.title.trim() ? `${payload.title.trim()}: ` : '';
+    const detail = explicit || 'Important update from AgriSense for your farm account.';
+    return kn
+      ? `AgriSense ಪ್ರಕಟಣೆ - ${input.name}:\n${title}${detail}`
+      : `AgriSense Announcement for ${input.name}:\n${title}${detail}`;
   }
 
   if (!explicit) return '';

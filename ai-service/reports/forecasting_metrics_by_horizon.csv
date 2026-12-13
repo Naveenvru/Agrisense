@@ -30,7 +30,7 @@ horizon_days,model,mae,rmse,smape
 30,LastObservation_Baseline,505.19,713.59,38.47
 30,SeasonalNaive_Baseline,548.2,767.43,42.92
 30,Ridge,374.02,514.97,27.02
-30,RandomForest,411.91,644.86,31.36
+30,RandomForest,411.91,644.86,31.360
 30,XGBoost,411.47,626.53,30.46
 30,LightGBM,423.12,631.3,31.55
 30,CatBoost,399.89,614.4,28.83

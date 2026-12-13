@@ -46,7 +46,9 @@ export class GeminiController {
   async chat(@Req() req: any, @Body() dto: GeneratePromptDto) {
     await this.requireAiConsent(req.user.id);
     const contextId = await this.contextUserId(req.user.id);
-    const result = await this.geminiService.generateResponse(dto, contextId);
+    // The client has no server-verified conversation owner. Do not forward
+    // caller-supplied history to Gemini; use the authenticated farmer context only.
+    const result = await this.geminiService.generateResponse({ prompt: dto.prompt }, contextId);
     return {
       success: true,
       data: result,
@@ -59,7 +61,8 @@ export class GeminiController {
   async generate(@Req() req: any, @Body() dto: GeneratePromptDto) {
     await this.requireAiConsent(req.user.id);
     const contextId = await this.contextUserId(req.user.id);
-    const result = await this.geminiService.generateResponse(dto, contextId);
+    // Keep the alias endpoint under the same history-isolation policy as chat.
+    const result = await this.geminiService.generateResponse({ prompt: dto.prompt }, contextId);
     return {
       success: true,
       data: result,

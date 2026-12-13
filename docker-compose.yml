@@ -1,0 +1,239 @@
+name: agrisense-release-v3
+
+services:
+  postgres:
+    image: agrisense-postgres:v3-release
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agrisense_db}
+      POSTGRES_USER: ${POSTGRES_USER:-agrisense}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - agrisense_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-agrisense} -d $${POSTGRES_DB:-agrisense_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    mem_limit: 512m
+
+  mongodb:
+    image: agrisense-mongodb:v3-release
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-agrisense_mongo}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}
+      MONGO_INITDB_DATABASE: ${MONGODB_DATABASE:-agrisense_mongo}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - agrisense_internal
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --username \"$${MONGO_INITDB_ROOT_USERNAME}\" --password \"$${MONGO_INITDB_ROOT_PASSWORD}\" --authenticationDatabase admin --eval \"db.adminCommand('ping').ok\" | grep 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    mem_limit: 512m
+
+  migrator:
+    image: agrisense-backend:v3-release
+    platform: linux/amd64
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    command: ["sh", "-c", "npm run db:migrate && npm run db:verify"]
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-agrisense_db}
+      DB_USER: ${POSTGRES_USER:-agrisense}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      DB_CONNECTION_TIMEOUT_MS: 10000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - agrisense_internal
+    mem_limit: 384m
+
+  ai-service:
+    image: agrisense-ai-service:v3-release
+    platform: linux/amd64
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      AI_SERVICE_AUTH_TOKEN: ${AI_SERVICE_AUTH_TOKEN:?AI_SERVICE_AUTH_TOKEN must be set in .env}
+      OFFLINE_MODE: ${OFFLINE_MODE:-strict_offline_no_hf}
+      ALLOW_HF_DOWNLOAD: ${ALLOW_HF_DOWNLOAD:-false}
+      BGE_M3_REQUIRED: ${BGE_M3_REQUIRED:-false}
+      BGE_M3_PRECISION: ${BGE_M3_PRECISION:-float16}
+      BGE_M3_BATCH_SIZE: ${BGE_M3_BATCH_SIZE:-1}
+      AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL: ${AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL:-true}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
+      DOCUMENT_MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
+      TESSERACT_LANGUAGES: ${TESSERACT_LANGUAGES:-eng}
+      PRIVATE_DOCUMENT_RAG_ENABLED: ${PRIVATE_DOCUMENT_RAG_ENABLED:-false}
+      AGRISENSE_A10_04_TENANT_ISOLATION_VERIFIED: ${AGRISENSE_A10_04_TENANT_ISOLATION_VERIFIED:-false}
+      AGRISENSE_DISEASE_MODEL_ROOT: /app/models
+      AGRISENSE_MODEL_REGISTRY_PATH: /app/provenance/model_registry.json
+      AGRISENSE_FORECAST_MODEL_ROOT: /app/models/stage5-v1
+      AGRISENSE_ARTIFACT_ROOT: /app/artifacts/agrisense
+    volumes:
+      - chroma_data:/app/chroma_db
+      - ai_artifacts:/app/artifacts/agrisense
+    networks:
+      - agrisense_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request, sys; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()); sys.exit(0 if d.get('status')=='online' and d.get('readiness')=='ready' else 1)"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    mem_limit: 2560m
+
+  backend:
+    image: agrisense-backend:v3-release
+    platform: linux/amd64
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-agrisense_db}
+      DB_USER: ${POSTGRES_USER:-agrisense}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      DB_CONNECTION_TIMEOUT_MS: 10000
+      MONGODB_URI: mongodb://${MONGO_ROOT_USER:-agrisense_mongo}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}@mongodb:27017/${MONGODB_DATABASE:-agrisense_mongo}?authSource=admin&directConnection=true
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-agrisense_mongo}
+      MONGODB_SERVER_SELECTION_TIMEOUT_MS: 5000
+      MONGODB_CONNECT_TIMEOUT_MS: 10000
+      MONGODB_SOCKET_TIMEOUT_MS: 45000
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
+      AI_SERVICE_URL: http://ai-service:8000
+      AI_SERVICE_AUTH_TOKEN: ${AI_SERVICE_AUTH_TOKEN:?AI_SERVICE_AUTH_TOKEN must be set in .env}
+      AGRISENSE_STORAGE_ROOT: /app/storage
+      DOCUMENT_MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
+      DOCUMENT_PROCESSOR_ENABLED: ${DOCUMENT_PROCESSOR_ENABLED:-true}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      MARKET_DATA_SOURCE: ${MARKET_DATA_SOURCE:-}
+      DATA_GOV_IN_API_KEY: ${DATA_GOV_IN_API_KEY:-}
+      DATA_GOV_IN_BASE_URL: ${DATA_GOV_IN_BASE_URL:-https://api.data.gov.in/resource}
+      DATA_GOV_IN_AGMARKNET_RESOURCE_ID: ${DATA_GOV_IN_AGMARKNET_RESOURCE_ID:-9ef84268-d588-465a-a308-a864a43d0070}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-flash-latest}
+      GEMINI_LIVE_SEARCH_ENABLED: ${GEMINI_LIVE_SEARCH_ENABLED:-false}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
+      OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-30000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-http://localhost:8080/api/auth/google/callback}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      TWILIO_ENABLED: ${TWILIO_ENABLED:-false}
+      TWILIO_SANDBOX_MODE: ${TWILIO_SANDBOX_MODE:-true}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_WHATSAPP_FROM: ${TWILIO_WHATSAPP_FROM:-whatsapp:}
+      TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+      TWILIO_STATUS_CALLBACK_URL: ${TWILIO_STATUS_CALLBACK_URL:-}
+      TWILIO_WHATSAPP_ALLOW_FREEFORM_SANDBOX: ${TWILIO_WHATSAPP_ALLOW_FREEFORM_SANDBOX:-true}
+      TWILIO_CONTENT_SID_WEATHER_ALERT: ${TWILIO_CONTENT_SID_WEATHER_ALERT:-}
+      TWILIO_CONTENT_SID_CROP_REMINDER: ${TWILIO_CONTENT_SID_CROP_REMINDER:-}
+      TWILIO_CONTENT_SID_MARKET_UPDATE: ${TWILIO_CONTENT_SID_MARKET_UPDATE:-}
+      TWILIO_CONTENT_SID_DISEASE_ALERT: ${TWILIO_CONTENT_SID_DISEASE_ALERT:-}
+      TWILIO_CONTENT_SID_ANNOUNCEMENT: ${TWILIO_CONTENT_SID_ANNOUNCEMENT:-}
+      TWILIO_CONTENT_SID_DAILY_DIGEST: ${TWILIO_CONTENT_SID_DAILY_DIGEST:-}
+      REGIONAL_INGESTION_ENABLED: ${REGIONAL_INGESTION_ENABLED:-true}
+      REGIONAL_INGESTION_INTERVAL_MS: ${REGIONAL_INGESTION_INTERVAL_MS:-86400000}
+      REGIONAL_INGESTION_DELAY_MS: ${REGIONAL_INGESTION_DELAY_MS:-300}
+      NOTIFICATION_SCHEDULER_ENABLED: ${NOTIFICATION_SCHEDULER_ENABLED:-true}
+      NOTIFICATION_DISPATCHER_ENABLED: ${NOTIFICATION_DISPATCHER_ENABLED:-true}
+    volumes:
+      - backend_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+      ai-service:
+        condition: service_started
+    networks:
+      - agrisense_internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    mem_limit: 1024m
+
+  frontend:
+    image: agrisense-frontend:v3-release
+    platform: linux/amd64
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - agrisense_internal
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 256m
+
+  ollama:
+    image: ollama/ollama:latest
+    platform: linux/amd64
+    profiles:
+      - local-ai
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - agrisense_internal
+    mem_limit: 4096m
+
+networks:
+  agrisense_internal:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  mongo_data:
+  backend_storage:
+  chroma_data:
+  ai_artifacts:
+  ollama_data:

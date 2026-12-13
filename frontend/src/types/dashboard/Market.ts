@@ -9,5 +9,8 @@ export interface MarketData {
   source: string;
   retrievedAt?: string;
   freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
+  dataTier?: 'live' | 'cached' | 'historical';
+  matchScope?: 'district' | 'nearby' | 'state' | 'other';
+  matchesRegisteredCrop?: boolean;
   isVerified?: boolean;
 }

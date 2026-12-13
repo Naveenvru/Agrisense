@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { SectionHeader } from '@/components/common/SectionHeader';
 import { Palette, Globe, Shield, Bell, Cpu, Link as LinkIcon, Download, HelpCircle, Monitor, Moon, Sun, LogOut, KeyRound, Check, Loader2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -7,6 +8,7 @@ import { APP_LANGUAGES, APP_TRANSLATION_LANGUAGES, AccountPreferences, formatTem
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { PageTransition } from '@/components/common/PageTransition';
+import { ROUTES } from '@/config/routes';
 
 type Settings = AccountPreferences & { account?: { name: string; email: string; authProvider?: string; googleId?: string | null; phoneNumber?: string | null } };
 type NotificationSettings = {
@@ -14,6 +16,17 @@ type NotificationSettings = {
   dailyDigestEnabled: boolean; marketAlertsEnabled: boolean; weatherAlertsEnabled: boolean;
   cropRemindersEnabled: boolean; diseaseAlertsEnabled: boolean; systemNotificationsEnabled: boolean;
   deliveryTime: string; timezone: string; preferredLanguage: string;
+  preferredChannel?: 'whatsapp' | 'sms' | 'in_app';
+  phoneConfigured?: boolean;
+  phoneNumberMasked?: string | null;
+  isPhoneVerified?: boolean;
+  providerStatus?: {
+    twilioEnabled: boolean;
+    sandboxMode: boolean;
+    whatsappConfigured: boolean;
+    smsConfigured: boolean;
+    templatesConfigured: number;
+  };
   consent?: { whatsapp: boolean; sms: boolean };
 };
 
@@ -48,6 +61,11 @@ export function SettingsPage() {
   const [googleConnected, setGoogleConnected] = useState<boolean | null>(null);
   const [googlePassword, setGooglePassword] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [phoneVerifyPending, setPhoneVerifyPending] = useState(false);
+  const [phoneVerifyNotice, setPhoneVerifyNotice] = useState('');
+  const [verifyingPhone, setVerifyingPhone] = useState(false);
 
   useEffect(() => {
     apiClient.get('/settings').then(({ data }) => {
@@ -112,6 +130,49 @@ export function SettingsPage() {
       toast.success(enabled ? `${channel === 'sms' ? 'SMS' : 'WhatsApp'} consent recorded` : `${channel === 'sms' ? 'SMS' : 'WhatsApp'} consent revoked`);
     } catch (e: any) { setError(e.response?.data?.message || 'Could not update channel consent.'); }
     finally { setSaving(false); }
+  };
+
+  const requestPhoneVerification = async () => {
+    const candidate = phoneInput.trim() || settings?.account?.phoneNumber || '';
+    if (!candidate) {
+      setError('Enter your mobile number in E.164 or 10-digit Indian format (e.g. +919876543210).');
+      return;
+    }
+    setVerifyingPhone(true); setError(''); setPhoneVerifyNotice('');
+    try {
+      const { data } = await apiClient.post('/notifications/preferences/phone/request-verification', { phoneNumber: candidate });
+      setPhoneVerifyPending(true);
+      if (data?.delivered) {
+        setPhoneVerifyNotice(`Verification code sent via ${data.channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} to ${data.phoneNumberMasked}.`);
+        toast.success('Verification code sent');
+      } else {
+        setPhoneVerifyNotice(data?.message || 'Mobile number saved. Live verification delivery requires Twilio credentials.');
+      }
+      const prefs = await apiClient.get('/notifications/preferences');
+      setNotifications(prefs.data);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'Could not request mobile verification.');
+    } finally { setVerifyingPhone(false); }
+  };
+
+  const confirmPhoneVerification = async (event: FormEvent) => {
+    event.preventDefault();
+    const candidate = phoneInput.trim() || settings?.account?.phoneNumber || '';
+    if (!candidate || !otpCode.trim()) return;
+    setVerifyingPhone(true); setError('');
+    try {
+      const { data } = await apiClient.post('/notifications/preferences/phone/confirm-verification', {
+        phoneNumber: candidate,
+        code: otpCode.trim(),
+      });
+      setNotifications(data);
+      setPhoneVerifyPending(false);
+      setOtpCode('');
+      setPhoneVerifyNotice('Mobile number verified.');
+      toast.success('Mobile number verified');
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'Could not verify code.');
+    } finally { setVerifyingPhone(false); }
   };
 
   const changePassword = async (event: FormEvent) => {
@@ -207,10 +268,64 @@ export function SettingsPage() {
           </section>}
 
           {activeTab === 'notifications' && <section className="space-y-6">
-            <div><h2 className="text-xl font-bold text-text-primary">{t('Notifications')}</h2><p className="mt-1 text-sm text-text-secondary">{t('Channel consent is independent. External messages are never authorized by category preferences alone.')}</p></div>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><h2 className="text-xl font-bold text-text-primary">{t('Notifications')}</h2><p className="mt-1 text-sm text-text-secondary">{t('Channel consent is independent. External messages are never authorized by category preferences alone.')}</p></div>
+              <Link to={ROUTES.NOTIFICATIONS} className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-primary hover:bg-surface">View notification history</Link>
+            </div>
             {!notifications ? <p className="text-sm text-text-secondary">Loading notification settings…</p> : <>
-              <div><h3 className="mb-3 font-semibold text-text-primary">Delivery channels</h3><div className="space-y-3">{(['whatsapp', 'sms'] as const).map((channel) => { const consented = notifications.consent?.[channel] ?? false; const label = channel === 'whatsapp' ? 'WhatsApp' : 'SMS'; return <div key={channel} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface/50 p-4"><div><p className="font-semibold text-text-primary">{label}{channel === 'whatsapp' ? ' · preferred' : ' · fallback'}</p><p className="mt-1 text-xs text-text-secondary">{channel === 'sms' ? 'Only used after WhatsApp fails, with separate SMS consent.' : 'Attempted first when enabled and consented.'}</p><p className="mt-1 text-xs text-text-secondary">{consented ? 'Consent active' : 'No consent'}</p></div><button type="button" disabled={saving} onClick={() => void setChannelConsent(channel, !consented)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary hover:bg-background">{consented ? `Revoke ${label} consent` : `Enable ${label} with consent`}</button></div>; })}{notificationToggle('inAppEnabled', 'In-app notifications', 'Show alerts inside AgriSense.')}</div></div>
-              <div><h3 className="mb-3 font-semibold text-text-primary">Notification categories</h3><div className="space-y-3">{notificationToggle('dailyDigestEnabled', 'Daily agricultural intelligence', 'Daily digest at your local delivery time.')}{notificationToggle('marketAlertsEnabled', 'Regional market prices', 'Market information for your selected region.')}{notificationToggle('weatherAlertsEnabled', 'Weather alerts', 'Weather notices based on available observations.')}{notificationToggle('cropRemindersEnabled', 'Crop calendar reminders', 'Reminders for registered crop activities.')}{notificationToggle('diseaseAlertsEnabled', 'Disease and crop health alerts', 'Crop health notices based on available evidence.')}{notificationToggle('systemNotificationsEnabled', 'System notifications', 'Important account and service updates.')}</div></div>
+              <div className="rounded-xl border border-border bg-surface/50 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold text-text-primary">Verified mobile number</h3>
+                    <p className="mt-0.5 text-xs text-text-secondary">
+                      {notifications.phoneNumberMasked ? `Saved number: ${notifications.phoneNumberMasked}` : 'No mobile number saved on this account.'}
+                    </p>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${notifications.isPhoneVerified ? 'bg-primary/10 text-primary' : 'bg-surface text-text-secondary border border-border'}`}>
+                    {notifications.isPhoneVerified ? 'Phone verified' : 'Verification required'}
+                  </span>
+                </div>
+                {notifications.providerStatus && (
+                  <p className="text-xs text-text-secondary">
+                    WhatsApp provider: {notifications.providerStatus.whatsappConfigured ? (notifications.providerStatus.sandboxMode ? 'Twilio WhatsApp Sandbox ready' : 'Twilio WhatsApp active') : 'Not configured on server'}
+                    {' · '}
+                    SMS fallback: {notifications.providerStatus.smsConfigured ? 'Twilio SMS configured' : 'Not configured'}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="flex-1 min-w-[200px] text-xs text-text-secondary">
+                    Mobile number (E.164 or 10-digit)
+                    <input className={selectClass} type="tel" value={phoneInput} onChange={(e) => setPhoneInput(e.target.value)} placeholder={notifications.phoneNumberMasked || '+919876543210'} />
+                  </label>
+                  <button type="button" disabled={verifyingPhone} onClick={() => void requestPhoneVerification()} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary hover:bg-background disabled:opacity-50">
+                    {verifyingPhone ? 'Sending…' : notifications.isPhoneVerified ? 'Update & re-verify' : 'Send verification code'}
+                  </button>
+                </div>
+                {phoneVerifyPending && (
+                  <form onSubmit={(e) => void confirmPhoneVerification(e)} className="flex flex-wrap items-end gap-2 pt-1">
+                    <label className="w-44 text-xs text-text-secondary">
+                      6-digit code
+                      <input className={selectClass} inputMode="numeric" maxLength={6} value={otpCode} onChange={(e) => setOtpCode(e.target.value)} placeholder="123456" required />
+                    </label>
+                    <button type="submit" disabled={verifyingPhone || otpCode.trim().length !== 6} className="rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50">
+                      Confirm verification
+                    </button>
+                  </form>
+                )}
+                {phoneVerifyNotice && <p className="text-xs text-text-secondary">{phoneVerifyNotice}</p>}
+              </div>
+
+              <label className="block max-w-md text-sm text-text-secondary">
+                Preferred delivery channel policy
+                <select className={selectClass} value={notifications.preferredChannel || 'whatsapp'} disabled={saving} onChange={(e) => void saveNotification({ preferredChannel: e.target.value as NotificationSettings['preferredChannel'] })}>
+                  <option value="whatsapp">WhatsApp first (SMS fallback when consented)</option>
+                  <option value="sms">SMS only (when WhatsApp disabled)</option>
+                  <option value="in_app">In-app inbox only (disable external messages)</option>
+                </select>
+              </label>
+
+              <div><h3 className="mb-3 font-semibold text-text-primary">Delivery channels & consent</h3><div className="space-y-3">{(['whatsapp', 'sms'] as const).map((channel) => { const consented = notifications.consent?.[channel] ?? false; const label = channel === 'whatsapp' ? 'WhatsApp' : 'SMS'; return <div key={channel} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface/50 p-4"><div><p className="font-semibold text-text-primary">{label}{channel === 'whatsapp' ? ' · preferred' : ' · fallback'}</p><p className="mt-1 text-xs text-text-secondary">{channel === 'sms' ? 'Only used after permanent WhatsApp failure, with separate SMS consent.' : 'Attempted first when enabled, phone is verified, and WhatsApp consent is granted.'}</p><p className="mt-1 text-xs text-text-secondary">{consented ? 'Consent active' : notifications.isPhoneVerified ? 'No consent' : 'Verify mobile number before granting consent'}</p></div><button type="button" disabled={saving || (!consented && !notifications.isPhoneVerified)} onClick={() => void setChannelConsent(channel, !consented)} className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-text-primary hover:bg-background disabled:opacity-50">{consented ? `Revoke ${label} consent` : `Enable ${label} with consent`}</button></div>; })}{notificationToggle('inAppEnabled', 'In-app notifications', 'Show alerts inside AgriSense.')}</div></div>
+              <div><h3 className="mb-3 font-semibold text-text-primary">Notification categories</h3><div className="space-y-3">{notificationToggle('dailyDigestEnabled', 'Daily agricultural intelligence', 'Daily digest at your local delivery time.')}{notificationToggle('marketAlertsEnabled', 'Regional market prices', 'Market price updates and marketplace order alerts.')}{notificationToggle('weatherAlertsEnabled', 'Weather alerts', 'Weather warnings and rainfall notices based on observations.')}{notificationToggle('cropRemindersEnabled', 'Crop calendar reminders', 'Reminders and updates for registered crop activities.')}{notificationToggle('diseaseAlertsEnabled', 'Disease and crop health alerts', 'Crop disease screening alerts based on available evidence.')}{notificationToggle('systemNotificationsEnabled', 'Farmer announcements & system updates', 'Important farmer announcements and account notices.')}</div></div>
               <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm text-text-secondary">Daily delivery time<input className={selectClass} type="time" value={notifications.deliveryTime} disabled={saving} onChange={(e) => void saveNotification({ deliveryTime: e.target.value })} /></label><label className="text-sm text-text-secondary">Time zone (IANA)<input className={selectClass} value={notifications.timezone} onChange={(e) => setNotifications({ ...notifications, timezone: e.target.value })} onBlur={() => void saveNotification({ timezone: notifications.timezone })} placeholder="Asia/Kolkata" /></label></div>
               <p className="text-xs text-text-secondary">Default is 08:00 Asia/Kolkata. Kannada message templates remain disabled until translation review is complete.</p>
             </>}

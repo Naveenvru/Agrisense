@@ -16,3 +16,7 @@ npm-debug.log*
 Thumbs.db
 data
 logs
+storage/raw
+storage/processed
+storage/archive
+storage/reports

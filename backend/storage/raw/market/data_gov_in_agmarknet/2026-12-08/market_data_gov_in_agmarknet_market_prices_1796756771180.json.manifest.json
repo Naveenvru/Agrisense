@@ -1,0 +1,18 @@
+{
+  "filename": "market_data_gov_in_agmarknet_market_prices_1796756771180.json",
+  "tier": "raw",
+  "domain": "market",
+  "subPath": "data_gov_in_agmarknet/2026-12-08",
+  "source": "data_gov_in_agmarknet",
+  "format": "json",
+  "sizeBytes": 49218,
+  "checksumSha256": "cffbfa52bc5c91ab70c6fff2542f1dcfdbc484c6f9d2018118202cea885a4ef3",
+  "createdAtUtc": "2026-12-08T19:06:12.090Z",
+  "tags": {
+    "provider": "data_gov_in_agmarknet",
+    "operation": "market_prices",
+    "status": "success",
+    "collectedAt": "2026-12-08T19:06:11.180Z",
+    "partitionDate": "2026-12-08"
+  }
+}

@@ -39,7 +39,7 @@ export class DailyDigestSchedulerService implements OnModuleInit, OnModuleDestro
     if (this.users && typeof this.users.find === 'function') {
       const userRows = await this.users.find({
         where: { id: In(eligible.map((p) => p.userId)) },
-        select: { id: true, phoneNumber: true, isActive: true },
+        select: { id: true, phoneNumber: true, isPhoneVerified: true, isActive: true },
       });
       for (const u of userRows) usersById.set(u.id, u);
     }
@@ -53,8 +53,8 @@ export class DailyDigestSchedulerService implements OnModuleInit, OnModuleDestro
         const user = usersById.get(pref.userId);
         if (!user || user.isActive === false) continue;
         // Daily external digest only applies when external delivery is consented & reachable;
-        // do not generate recurring failed jobs for unconsented users without phone numbers.
-        if (!hasExternalPref || !user.phoneNumber) continue;
+        // do not generate recurring failed jobs for unconsented users without verified phone numbers.
+        if (!hasExternalPref || !user.phoneNumber || user.isPhoneVerified === false) continue;
       }
 
       const local = this.getLocalClock(now, pref.timezone);
@@ -88,7 +88,7 @@ export class DailyDigestSchedulerService implements OnModuleInit, OnModuleDestro
     if (this.users && typeof this.users.find === 'function') {
       const userRows = await this.users.find({
         where: { id: In(eligible.map((p) => p.userId)) },
-        select: { id: true, phoneNumber: true, isActive: true },
+        select: { id: true, phoneNumber: true, isPhoneVerified: true, isActive: true },
       });
       for (const u of userRows) usersById.set(u.id, u);
     }
@@ -100,7 +100,7 @@ export class DailyDigestSchedulerService implements OnModuleInit, OnModuleDestro
       if (usersById.size > 0) {
         const user = usersById.get(pref.userId);
         if (!user || user.isActive === false) continue;
-        if (!hasExternal || !user.phoneNumber) continue;
+        if (!hasExternal || !user.phoneNumber || user.isPhoneVerified === false) continue;
       }
 
       const local = this.getLocalClock(now, pref.timezone);

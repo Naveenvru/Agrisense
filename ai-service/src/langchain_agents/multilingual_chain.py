@@ -290,11 +290,15 @@ class MultilingualAgriculturalChain:
             caller_role=caller_role,
         )
 
+        is_neural = bool(getattr(self.kb.embedding_fn, "is_neural_model", False))
         # Calibrated threshold from empirical Phase 8 EN+KN evaluation:
         # BAAI/bge-m3 valid in-KB queries score >= 0.555 while out-of-KB queries score <= 0.4803.
-        min_threshold = 0.54 if getattr(self.kb.embedding_fn, "is_neural_model", False) else 0.18
+        min_threshold = 0.54 if is_neural else 0.18
         relevant_docs = [
-            d for d in raw_docs if float(d.get("relevance_score", 0.0)) >= min_threshold
+            d
+            for d in raw_docs
+            if float(d.get("relevance_score", 0.0)) >= min_threshold
+            or (not is_neural and d.get("cross_lingual_aligned") is True)
         ][:3]
 
         if not relevant_docs:

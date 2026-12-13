@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { registerAs } from '@nestjs/config';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { validateTwilioEnvironment } from './notifications.config';
 
 const logger = new Logger('IntegrationsConfig');
 
@@ -71,8 +72,10 @@ export function validateIntegrationEnvironment(env: NodeJS.ProcessEnv = process.
   const openWeatherConfigured = isConfiguredSecret(env.OPENWEATHER_API_KEY);
   const dataGovConfigured = isConfiguredSecret(env.DATA_GOV_IN_API_KEY);
 
+  const twilioValidated = validateTwilioEnvironment(env, { logSummary: false });
+
   logger.log(
-    `External API config validated | marketSource=${marketSource || 'unconfigured (optional)'} openweatherKey=${openWeatherConfigured ? 'configured' : 'missing/placeholder'} dataGovKey=${dataGovConfigured ? 'configured' : 'missing/placeholder'}`,
+    `External API config validated | marketSource=${marketSource || 'unconfigured (optional)'} openweatherKey=${openWeatherConfigured ? 'configured' : 'missing/placeholder'} dataGovKey=${dataGovConfigured ? 'configured' : 'missing/placeholder'} twilioEnabled=${twilioValidated.enabled}`,
   );
 
   if (marketSource === 'data-gov-in' && !dataGovConfigured) {

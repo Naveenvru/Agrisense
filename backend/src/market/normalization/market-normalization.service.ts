@@ -231,8 +231,8 @@ export class MarketNormalizationService {
     return {
       commodity: this.normalizeCommodity(raw.commodity),
       market: this.normalizeMarket(raw.market),
-      district: raw.district,
-      state: raw.state,
+      district: String(raw.district).trim(),
+      state: String(raw.state).trim(),
       date: this.normalizeDate(raw.date),
       minPrice: this.normalizePrice(raw.minPrice),
       maxPrice: this.normalizePrice(raw.maxPrice),
@@ -258,8 +258,8 @@ export class MarketNormalizationService {
     return {
       commodity: this.normalizeCommodity(raw.commodity),
       market: this.normalizeMarket(raw.market),
-      district: raw.district,
-      state: raw.state,
+      district: String(raw.district).trim(),
+      state: String(raw.state).trim(),
       date: this.normalizeDate(raw.date),
       arrivalQty: Math.max(0, raw.arrivalQty ?? 0),
       arrivalAvailable: true,
@@ -275,8 +275,10 @@ export class MarketNormalizationService {
 
   private toTitleCase(s: string): string {
     return s
+      .trim()
       .toLowerCase()
-      .split(' ')
+      .split(/\s+/)
+      .filter(Boolean)
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' ');
   }

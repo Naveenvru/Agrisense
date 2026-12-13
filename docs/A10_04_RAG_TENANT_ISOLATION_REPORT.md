@@ -1,6 +1,6 @@
 # A10-04 — RAG Tenant Isolation and Cross-Farmer Data Leakage Report
 
-**Status: PARTIALLY COMPLETE**
+**Initial audit status (2026-12-08): PARTIALLY COMPLETE**
 
 **Audit date: 2026-12-08**
 
@@ -98,3 +98,61 @@ The unrestricted repository-level `pytest -q` also discovers `ai-service/scratch
 ## 9. Final status
 
 **PARTIALLY COMPLETE.** The code-level tenant isolation fixes, targeted security regressions, and maintained Python/backend AI tests are complete and passing. The local persistent Chroma files changed during an earlier broad test run and need review before treating this workspace's vector database as verified. No destructive data operation was performed.
+
+---
+
+## 10. Current re-audit and final verification (2026-12-13)
+
+**Current A10-04 status: COMPLETE.** The earlier PARTIALLY COMPLETE status above records the December 8 audit and remains in the historical copy. This follow-up re-audited the current source and runtime paths, closed the direct-Gemini history gap, and reran the tenant-specific plus full test suites.
+
+### 10.1 Current request lifecycle and tenant boundaries
+
+| Path/data source | Enforced boundary | Verification |
+|---|---|---|
+| Public AI routes | NestJS AI and Gemini controllers use JwtAuthGuard. Passport resolves the principal by token subject and verifies active user/token version. Controllers derive identity from req.user, not request body IDs. AI consent is checked before personalized context is enabled. | Backend controller tests and full Jest suite pass. |
+| PostgreSQL profile/parcel context | ApplicationChatService loads the profile by authenticated userId, crops by that profile's parcel ownership, active status, and events by active farmer crop/parcel ownership. GeminiService uses the same authenticated userId in profile, parcel, crop, crop-condition, and calendar service calls. | Two-farmer prompt regression uses distinct profile/parcel/crop/task sentinels; context stayed disjoint. |
+| MongoDB market data | Market prices, arrivals, and trends are shared public/regional observations. The authenticated profile selects the region and the response remains state-scoped. No farmer-owned Mongo market documents are returned. | Two authenticated release accounts returned their own regions/crops; zero state-scope violations. |
+| MongoDB weather and crop conditions | Weather is queried by coordinates derived from the authenticated farmer parcel and is shared regional observation data. Farmer crop condition documents are queried using both authenticated userId and the user-scoped farmerCropIds. | Source query filters and targeted tests inspected; no unscoped farmer-condition query found in the audited AI path. |
+| ChromaDB public/private vectors | Public results require access_scope=global. Private results require access_scope=farmer_private plus exact owner_id. Filters are applied in Chroma before documents are materialized, then ownership is rechecked. Missing/unknown scope is excluded. | Two-farmer same-query test, public shared-result test, owner-spoof rejection, unknown-metadata exclusion, and failed-filter/no-global-retry tests pass. |
+| Private farmer documents | Internal document indexing/deletion requires the service token, caller identity, farmer role, exact document owner, and both explicit private-RAG verification flags. Extraction is stateless; the backend stores the owner-bound document record and performs indexing after ownership validation. | test_farmer_documents.py and RAG ingestion/authorization tests pass. Both private-document flags ship false by default. |
+| Conversation history | Request-supplied history is ignored by ApplicationChatService and both Python RAG chat routes. The Python service keeps only server-side owner-checked history; opaque conversation IDs are atomically claimed under a lock, while user-prefixed IDs are checked against the caller. Direct Gemini chat aliases now discard caller-supplied history. | Simultaneous-farmer, cross-owner ID, history-spoof, atomic claim, and Gemini-alias sentinel tests pass. |
+| Gemini and fallback | Prompts are assembled server-side from the authorized caller context and filtered retrieval results. Retrieved documents are explicitly treated as untrusted data. The local RAG fallback forwards the same caller identity and user-prefixed conversation ID. Legacy AI chat receives no client history and can retrieve only explicitly global knowledge when no caller identity is supplied. | Backend prompt sentinels and Python fallback/security tests pass. |
+| Cache | The audited AI retrieval/prompt path has no farmer-specific response cache. Shared market/weather cache entries contain public regional observations, not private prompts or farmer records. | Code search and service-path review. |
+
+### 10.2 Findings corrected in this follow-up
+
+1. The original two-farmer backend test asked “What are my tomato farm tasks?”; the document-intent regular expression treated any occurrence of “my” as a farmer-document request and returned early before Gemini received the authorized context. The matcher now requires document/file/report/soil-test language. The regression verifies both farmers' parcel, crop-variety, and task sentinels remain separated.
+2. The direct GeminiController chat/generate aliases accepted a DTO history array and forwarded it to Gemini without a server-owned conversation record. Both routes now pass only the prompt plus context derived from the authenticated principal. A sentinel test proves the other-farmer history never reaches Gemini.
+3. The migration test’s expected count was stale at 27 while the source manifest contains 29 migrations. Its expectation now reflects the actual manifest and explicitly checks migration 29. No database was migrated destructively.
+4. Two AI test assertions were stale/ambient-environment-sensitive: the forecast test now checks the current evidence-approved 503 detail; the pinned-model path test checks the specific registry-path rejection, and the unapproved-model fail-closed test explicitly disables candidate opt-in. The production model registry was not changed or upgraded to APPROVED.
+
+### 10.3 Legacy vector and migration policy
+
+- No PostgreSQL or MongoDB schema migration was added for A10-04.
+- No Chroma collection was deleted, renamed, or bulk re-embedded.
+- Unknown legacy vectors remain stored and excluded from retrieval; only exact-content matches for built-in curated references may receive global metadata.
+- Private-document retrieval remains disabled unless both PRIVATE_DOCUMENT_RAG_ENABLED and AGRISENSE_A10_04_TENANT_ISOLATION_VERIFIED are explicitly enabled.
+- The source checkout's Chroma files were already modified before this task and were included in the pre-implementation checkpoint. AI pytest runs for this re-audit used disposable Docker containers with no source Chroma mount. No source Chroma file was changed by these verification runs.
+
+### 10.4 Verification results (actual command outcomes)
+
+- Backend build: PASS.
+- Focused market/personalization/data-source Jest: 16 passed.
+- Full backend Jest: 65 suites passed, 4 skipped; 248 tests passed, 15 skipped.
+- Focused A10-04 Python tests (farmer documents, RAG security, service-token ingestion): 28 passed.
+- Full AI Python suite: 106 passed, 25 skipped, 0 failed. It ran in a disposable Linux/AMD64 test image with the repository Git metadata and read-only PlantVillage test assets mounted; no Docker volume or source Chroma database was mounted.
+- AI model artifacts: model registry/artifact checksums verified. The shipped Compose configuration opts into the SHA-256-pinned CANDIDATE disease checkpoint for screening; the checkpoint is not marked production-approved and its predictions require expert verification. No model status was changed.
+- Release-container runtime checks: AI service health healthy; frontend and API health returned HTTP 200.
+
+### 10.5 Remaining operational risks and manual verification
+
+- Conversation memory is process-local and owner-scoped, not a distributed durable conversation store. Multi-replica deployments should use a shared store with equivalent ownership checks before scaling the AI service.
+- The AI service identity headers are trusted only behind the internal network and the shared AI_SERVICE_AUTH_TOKEN. Do not publish the AI service port or expose the service token to clients.
+- Candidate disease-model use is for screening only; it is not represented as an APPROVED clinical/agronomic diagnosis.
+- The initial December 8 source-store incident is preserved in the historical report; the modified local Chroma files were not replaced or reset.
+
+To verify the principal boundaries manually, authenticate as each farmer separately, issue the same farm-task/chat question, and confirm the returned context contains only that farmer's profile/crop/task data. For private-vector testing, use disposable Chroma fixtures with two distinct owner IDs; verify each farmer sees only their own private document plus explicitly global references, and verify an unknown-scope vector is absent.
+
+## 11. Current final status
+
+**COMPLETE for A10-04 tenant isolation and its full verification criteria.** Full-suite failures from the first packaged-image run were traced to missing repository/test-only context and stale assertions; with the complete source test context, all AI tests pass without weakening tenant-isolation assertions. The December 8 partial status above is retained as historical context.

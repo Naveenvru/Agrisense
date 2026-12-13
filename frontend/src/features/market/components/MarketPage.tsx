@@ -9,6 +9,7 @@ import {
   MarketQuery,
   MarketService,
   MarketTrendRecord,
+  PersonalizedMarketResponse,
 } from '../services/MarketService';
 import { Search, RefreshCw, TrendingUp, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { PageTransition } from '@/components/common/PageTransition';
@@ -60,8 +61,49 @@ export function MarketPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [searched, setSearched] = useState(false);
+  const [personalized, setPersonalized] = useState<PersonalizedMarketResponse | null>(null);
+  const [cropOnly, setCropOnly] = useState(false);
+  const [includeNearby, setIncludeNearby] = useState(true);
   const { region, loading: regionLoading, error: regionError, setExplicitRegion } = useRegion();
   const initialFetchedRef = useRef(false);
+
+  const fetchPersonalized = useCallback(async (opts?: { commodity?: string; district?: string; state?: string; cropOnly?: boolean; includeNearby?: boolean; refresh?: boolean }) => {
+    setLoading(true);
+    setError('');
+    setSearched(true);
+    setTrendError('');
+    setArrivalError('');
+    setPriceStats(null);
+    setForecast(null);
+    setForecastError('');
+    try {
+      const resp = await MarketService.getPersonalized({
+        commodity: opts?.commodity?.trim() || undefined,
+        district: opts?.district?.trim() || undefined,
+        state: opts?.state?.trim() || undefined,
+        includeNearby: opts?.includeNearby ?? includeNearby,
+        cropOnly: opts?.cropOnly ?? cropOnly,
+        refresh: opts?.refresh === true,
+        limit: 100,
+      });
+      setPersonalized(resp);
+      setRecords(resp.prices || []);
+      setTrends([]);
+      setArrivals([]);
+      setForm((prev) => ({
+        ...prev,
+        state: resp.location.state || prev.state || '',
+        district: resp.location.district || prev.district || '',
+      }));
+    } catch (err: unknown) {
+      setRecords([]);
+      setTrends([]);
+      setArrivals([]);
+      setError(extractApiError(err, 'Market records could not be loaded. Check the connection and try again.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [cropOnly, includeNearby]);
 
   const fetchPrices = useCallback(async (queryPayload: MarketQuery) => {
     setLoading(true);
@@ -157,8 +199,12 @@ export function MarketPage() {
           limit: 200,
         };
     setForm(initialQuery);
-    void fetchPrices(initialQuery);
-  }, [region, regionLoading, ninetyDaysAgo, today, fetchPrices]);
+    void fetchPersonalized({
+      state: region?.stateName || undefined,
+      district: region?.districtName || undefined,
+      includeNearby: true,
+    });
+  }, [region, regionLoading, ninetyDaysAgo, today, fetchPersonalized]);
 
   const runQuery = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -198,8 +244,103 @@ export function MarketPage() {
     <PageTransition className="space-y-6 pb-16">
       <PageHeader
         title="Market Intelligence"
-        description="Browse recorded APMC market prices, arrivals, and trends by exact commodity, market, variety, and unit. Forecasts appear only when an eligible validated model passes backend baseline checks."
+        description="Browse location-aware APMC market prices, nearby mandis, arrivals, and trends matched to your registered farm and crops. Live, cached, and historical observations are explicitly separated."
       />
+
+      {personalized && (
+        <section className="glass rounded-xl border border-border p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text-primary">
+                <span>
+                  Farm Location: {[personalized.location.village, personalized.location.district, personalized.location.state].filter(Boolean).join(', ') || 'Unspecified'}
+                </span>
+                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold border ${
+                  personalized.acquisition.deliveryMode === 'live'
+                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                    : personalized.acquisition.deliveryMode === 'cached'
+                      ? 'bg-sky-500/10 text-sky-400 border-sky-500/30'
+                      : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                }`}>
+                  {personalized.acquisition.deliveryMode === 'live'
+                    ? 'Live Provider Data'
+                    : personalized.acquisition.deliveryMode === 'cached'
+                      ? 'Cached Fresh Data'
+                      : 'Historical Archive Fallback'}
+                </span>
+              </div>
+              <p className="text-xs text-text-secondary">
+                Provider: <span className="font-medium text-text-primary">{personalized.acquisition.provider}</span>
+                {' · '}
+                {personalized.summary.districtMatches} district, {personalized.summary.nearbyMatches} nearby, {personalized.summary.stateMatches} state matches
+                {personalized.acquisition.lastError ? ` · Notice: ${personalized.acquisition.lastError}` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchPersonalized({ commodity: form.commodity, district: form.district, state: form.state, refresh: true })}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text-primary hover:bg-surface/80 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh My Region
+            </button>
+          </div>
+          {personalized.registeredCrops.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-text-secondary">Registered Crops:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCropOnly(false);
+                  setField('commodity', '');
+                  void fetchPersonalized({ district: form.district, state: form.state, cropOnly: false });
+                }}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium border ${!cropOnly && !form.commodity ? 'bg-primary text-primary-foreground border-primary' : 'border-border text-text-secondary'}`}
+              >
+                All Local Mandis
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCropOnly(true);
+                  setField('commodity', '');
+                  void fetchPersonalized({ district: form.district, state: form.state, cropOnly: true });
+                }}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium border ${cropOnly && !form.commodity ? 'bg-primary text-primary-foreground border-primary' : 'border-border text-text-secondary'}`}
+              >
+                My Crops Only ({personalized.registeredCrops.join(', ')})
+              </button>
+              {personalized.registeredCrops.map((crop) => (
+                <button
+                  key={crop}
+                  type="button"
+                  onClick={() => {
+                    setCropOnly(false);
+                    setField('commodity', crop);
+                    void fetchPersonalized({ commodity: crop, district: form.district, state: form.state, cropOnly: false });
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium border ${form.commodity?.toLowerCase() === crop.toLowerCase() ? 'bg-primary text-primary-foreground border-primary' : 'border-border text-text-secondary'}`}
+                >
+                  {crop}
+                </button>
+              ))}
+              <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeNearby}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setIncludeNearby(next);
+                    void fetchPersonalized({ commodity: form.commodity, district: form.district, state: form.state, includeNearby: next });
+                  }}
+                />
+                Include nearby districts
+              </label>
+            </div>
+          )}
+        </section>
+      )}
 
       <form
         onSubmit={runQuery}
@@ -406,6 +547,17 @@ export function MarketPage() {
                       <p className="mt-2 text-sm text-text-primary">
                         Average ₹{Number(trend.avgPrice).toLocaleString('en-IN')} / {trend.unit}
                       </p>
+                      {(trend.previousAvgPrice != null || trend.priceChangeAbs != null) && (
+                        <p className="text-xs text-text-secondary">
+                          {trend.previousAvgPrice != null
+                            ? `Previous ₹${Number(trend.previousAvgPrice).toLocaleString('en-IN')}`
+                            : null}
+                          {trend.previousAvgPrice != null && trend.priceChangeAbs != null ? ' · ' : null}
+                          {trend.priceChangeAbs != null
+                            ? `Change ${Number(trend.priceChangeAbs) >= 0 ? '+' : '-'}₹${Math.abs(Number(trend.priceChangeAbs)).toLocaleString('en-IN')}`
+                            : null}
+                        </p>
+                      )}
                       <p className="text-xs text-text-secondary">
                         {[trend.variety, trend.grade, trend.district, trend.state].filter(Boolean).join(' · ')}
                       </p>
@@ -514,13 +666,30 @@ export function MarketPage() {
                 {records.map((record) => (
                   <tr key={record._id} className="border-t border-border/70 text-text-primary">
                     <td className="whitespace-nowrap px-4 py-3">{new Date(record.date).toLocaleDateString()}</td>
-                    <td className="px-4 py-3">{record.commodity}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{record.commodity}</span>
+                        {record.matchesRegisteredCrop && (
+                          <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                            My Crop
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-text-secondary">
                       {[record.variety, record.grade].filter(Boolean).join(' · ') || 'Standard'}
                     </td>
                     <td className="px-4 py-3">{record.market}</td>
                     <td className="whitespace-nowrap px-4 py-3">
                       {[record.district, record.state].filter(Boolean).join(', ')}
+                      {record.matchScope === 'nearby' && (
+                        <span className="ml-1.5 text-[10px] text-sky-400">
+                          (Nearby{record.distanceKm ? ` ~${record.distanceKm} km` : ''})
+                        </span>
+                      )}
+                      {record.matchScope === 'state' && (
+                        <span className="ml-1.5 text-[10px] text-amber-400">(State)</span>
+                      )}
                     </td>
                     {[record.minPrice, record.modalPrice, record.maxPrice].map((price, i) => (
                       <td key={i} className="whitespace-nowrap px-4 py-3">
@@ -531,7 +700,22 @@ export function MarketPage() {
                       {record.source || 'Unspecified'}
                       {record.provenanceTier ? ` (${record.provenanceTier})` : ''}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3">{record.freshnessStatus || 'Unknown'}</td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <div className="flex items-center gap-1.5">
+                        {record.dataTier && (
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase border ${
+                            record.dataTier === 'live'
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              : record.dataTier === 'cached'
+                                ? 'bg-sky-500/10 text-sky-400 border-sky-500/30'
+                                : 'bg-slate-500/10 text-text-secondary border-border'
+                          }`}>
+                            {record.dataTier}
+                          </span>
+                        )}
+                        <span className="text-xs">{record.freshnessStatus || 'Unknown'}</span>
+                      </div>
+                    </td>
                     <td className="whitespace-nowrap px-4 py-3">
                       {record.isVerified ? 'Official Verified' : 'Unverified / Dev'}
                     </td>

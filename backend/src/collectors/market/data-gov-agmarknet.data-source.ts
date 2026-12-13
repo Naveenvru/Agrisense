@@ -300,27 +300,33 @@ export class DataGovAgmarknetDataSource implements IMarketDataSource {
       return null;
     }
 
+    const cleanState = String(row.state).trim();
+    const cleanDistrict = String(row.district).trim();
+    const cleanMarket = String(row.market).trim();
+    const cleanCommodity = String(row.commodity).trim();
+    const cleanVariety = row.variety ? String(row.variety).trim() : undefined;
+    const cleanGrade = row.grade ? String(row.grade).trim() : undefined;
     const arrivalQty = this.toNumber(row.arrival_qty ?? row.arrival_quantity);
     const rawUnit = (row.unit ?? row.price_unit ?? '').toString().trim();
     const recordId = [
       this.sourceName,
-      row.state,
-      row.district,
-      row.market,
-      row.commodity,
-      row.variety ?? '',
-      row.grade ?? '',
+      cleanState,
+      cleanDistrict,
+      cleanMarket,
+      cleanCommodity,
+      cleanVariety ?? '',
+      cleanGrade ?? '',
       date.toISOString().slice(0, 10),
     ]
-      .map((part) => String(part).trim().toLowerCase())
+      .map((part) => part.toLowerCase())
       .join('|');
     return {
-      state: row.state,
-      district: row.district,
-      market: row.market,
-      commodity: row.commodity,
-      variety: row.variety ?? undefined,
-      grade: row.grade ?? undefined,
+      state: cleanState,
+      district: cleanDistrict,
+      market: cleanMarket,
+      commodity: cleanCommodity,
+      variety: cleanVariety || undefined,
+      grade: cleanGrade || undefined,
       date,
       minPrice,
       maxPrice,

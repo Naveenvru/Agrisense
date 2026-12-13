@@ -192,6 +192,18 @@ function createMockApiResponse(urlStr, method) {
       ],
     };
   }
+  if (p === '/market/personalized') {
+    return {
+      status: 200,
+      body: {
+        location: { state: 'Karnataka', district: 'Hassan', taluk: 'Belur', village: 'Belur', source: 'registered-farm', provider: 'profile-authoritative', nearbyDistricts: [] },
+        registeredCrops: ['Ragi'],
+        acquisition: { provider: 'data.gov.in AGMARKNET', configured: false, deliveryMode: 'historical_fallback', liveRefreshAttempted: false, liveRefreshSucceeded: false, outcome: 'credentials_missing', lastAttemptAt: null, lastSuccessAt: null, lastError: null },
+        summary: { totalReturned: 0, districtMatches: 0, nearbyMatches: 0, stateMatches: 0, cropMatches: 0, liveCount: 0, cachedCount: 0, historicalCount: 0 },
+        prices: [],
+      },
+    };
+  }
   if (p === '/market/trends') {
     return { status: 200, body: [{ _id: 'tr1', district: 'Bengaluru', state: 'Karnataka', period: 'daily', startDate: '2026-12-07', endDate: '2026-12-08', avgPrice: 1920, priceChangePct: 3.78, unit: 'Quintal', trend: 'rising', observationCount: 2, source: 'AGMARKNET', computedAt: '2026-12-08T10:05:00Z' }] };
   }

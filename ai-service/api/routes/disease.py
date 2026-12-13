@@ -84,6 +84,8 @@ def _normalize_crop_label(crop: str) -> str:
 def _apply_crop_compatibility(result: Dict[str, Any], crop_name: Optional[str]) -> Dict[str, Any]:
     if crop_name and _normalize_crop_label(result.get("predicted_crop", "")) != _normalize_crop_label(crop_name):
         result["crop_compatibility"] = "mismatch"
+        result["confidence_tier"] = "UNCERTAIN_CROP_MISMATCH"
+        result["requires_expert_verification"] = True
         result["uncertainty_advisory"] = "The predicted crop does not match the supplied crop. Verify the image and crop before acting."
     else:
         result["crop_compatibility"] = "matched_or_not_provided"

@@ -11,4 +11,5 @@ export class UpdateNotificationPreferencesDto {
   @IsOptional() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/) deliveryTime?: string;
   @IsOptional() @MaxLength(64) timezone?: string;
   @IsOptional() @IsIn(['en', 'en-kn', 'kn']) preferredLanguage?: string;
+  @IsOptional() @IsIn(['whatsapp', 'sms', 'in_app']) preferredChannel?: 'whatsapp' | 'sms' | 'in_app';
 }

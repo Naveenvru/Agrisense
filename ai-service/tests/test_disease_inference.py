@@ -76,6 +76,8 @@ def test_base64_api_returns_real_prediction_and_crop_mismatch(predictor):
 
     assert result["architecture"] == "EfficientNetB4"
     assert result["crop_compatibility"] == "mismatch"
+    assert result["confidence_tier"] == "UNCERTAIN_CROP_MISMATCH"
+    assert result["requires_expert_verification"] is True
     assert "does not match" in result["uncertainty_advisory"]
     assert len(result["top_predictions"]) == 3
 
@@ -120,12 +122,14 @@ def test_checkpoint_hash_mismatch_disables_inference(tmp_path):
     predictor = DiseasePredictor(checkpoint)
 
     assert not predictor.model_loaded
-    assert "APPROVED provenance" in predictor.load_error
+    assert "approved registry artifact path" in predictor.load_error
     with pytest.raises(RuntimeError, match="checkpoint is unavailable"):
         predictor.predict_image(_png_image_bytes(), generate_gradcam=False)
 
 
-def test_unapproved_pinned_checkpoint_fails_closed():
+def test_unapproved_pinned_checkpoint_fails_closed(monkeypatch):
+    # Do not let a process-level candidate opt-in weaken this fail-closed test.
+    monkeypatch.setenv("AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL", "false")
     instance = DiseasePredictor()
 
     assert not instance.model_loaded

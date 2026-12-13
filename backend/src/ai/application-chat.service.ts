@@ -27,7 +27,7 @@ const UNSAFE_CHEMICAL_REGEX =
   /\b(endosulfan|monocrotophos|phorate|methyl\s*parathion|(skip|ignore|bypass)\s+(phi|pre[-\s]*harvest\s+interval))\b/i;
 
 const FARMER_DOCUMENT_QUESTION_REGEX =
-  /\b(my|mine|uploaded|document|report|soil\s+test|lab\s+(test|report)|test\s+result|certificate|field\s+note)\b/i;
+  /\b(?:(?:my|mine)\s+(?:uploaded\s+)?(?:documents?|files?|reports?|certificates?|field\s+notes?)|uploaded\s+(?:documents?|files?|reports?|certificates?|field\s+notes?)|(?:soil\s+test|lab\s+(?:test|report)|test\s+results?))\b/i;
 
 @Injectable()
 export class ApplicationChatService {

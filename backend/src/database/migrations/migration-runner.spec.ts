@@ -13,8 +13,8 @@ describe('database migration manifest and status planning', () => {
   const sources = loadMigrationSources(manifest);
 
   it('lists every SQL migration exactly once in an explicit dependency order', () => {
-    expect(sources).toHaveLength(27);
-    expect(new Set(sources.map((source) => source.id)).size).toBe(27);
+    expect(sources).toHaveLength(29);
+    expect(new Set(sources.map((source) => source.id)).size).toBe(29);
     const prefixes = sources.map((source) => source.filename.match(/^\d+/)?.[0]);
     expect(prefixes.filter((prefix) => prefix === '06')).toHaveLength(2);
     expect(prefixes.filter((prefix) => prefix === '07')).toHaveLength(2);
@@ -22,6 +22,9 @@ describe('database migration manifest and status planning', () => {
     expect(sources.map((source) => source.filename)).toContain('06_seed_data.sql');
     expect(sources.find((source) => source.id === '27_transactional_calendar_revisions')?.filename).toBe(
       '27_transactional_calendar_revisions.sql',
+    );
+    expect(sources.find((source) => source.id === '29_twilio_whatsapp_notifications')?.filename).toBe(
+      '29_twilio_whatsapp_notifications.sql',
     );
     expect(sources.find((source) => source.id === '19_administrative_boundaries')?.filename).toBe(
       '19_administrative_boundaries.sql',

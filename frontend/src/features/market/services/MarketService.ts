@@ -18,6 +18,12 @@ export interface MarketPriceRecord {
   provenanceTier?: string;
   isVerified?: boolean;
   freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
+  dataTier?: 'live' | 'cached' | 'historical';
+  matchScope?: 'district' | 'nearby' | 'state' | 'other';
+  distanceKm?: number | null;
+  matchesRegisteredCrop?: boolean;
+  matchedCrop?: string | null;
+  arrivalAvailable?: boolean;
   retrievedAt?: string;
   qualityScore?: number;
   isOutlier?: boolean;
@@ -49,6 +55,7 @@ export interface MarketTrendRecord {
   endDate: string;
   avgPrice: number;
   previousAvgPrice?: number | null;
+  priceChangeAbs?: number | null;
   priceChangePct?: number | null;
   movingAverage7d?: number | null;
   movingAverage30d?: number | null;
@@ -117,7 +124,55 @@ export type MarketForecastResult =
   | { available: true; data: MarketForecastData }
   | { available: false; reason: string };
 
+export interface PersonalizedMarketResponse {
+  location: {
+    state: string | null;
+    district: string | null;
+    taluk: string | null;
+    village: string | null;
+    source: string;
+    provider: string | null;
+    nearbyDistricts: Array<{ district: string; state: string; approxDistanceKm?: number }>;
+  };
+  registeredCrops: string[];
+  acquisition: {
+    provider: string;
+    configured: boolean;
+    deliveryMode: 'live' | 'cached' | 'historical_fallback';
+    liveRefreshAttempted: boolean;
+    liveRefreshSucceeded: boolean;
+    outcome: string;
+    lastAttemptAt: string | null;
+    lastSuccessAt: string | null;
+    lastError: string | null;
+  };
+  summary: {
+    totalReturned: number;
+    districtMatches: number;
+    nearbyMatches: number;
+    stateMatches: number;
+    cropMatches: number;
+    liveCount: number;
+    cachedCount: number;
+    historicalCount: number;
+  };
+  prices: MarketPriceRecord[];
+}
+
 export class MarketService {
+  static async getPersonalized(params?: {
+    commodity?: string;
+    district?: string;
+    state?: string;
+    includeNearby?: boolean;
+    cropOnly?: boolean;
+    refresh?: boolean;
+    limit?: number;
+  }): Promise<PersonalizedMarketResponse> {
+    const { data } = await apiClient.get('/market/personalized', { params });
+    return data;
+  }
+
   static async getPrices(query: MarketQuery): Promise<MarketPriceRecord[]> {
     const { data } = await apiClient.get('/market/prices', { params: query });
     return Array.isArray(data) ? data : [];

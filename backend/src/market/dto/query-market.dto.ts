@@ -49,6 +49,46 @@ export class QueryTrendsDto extends QueryMarketDto {
   period?: string;
 }
 
+export class QueryPersonalizedMarketDto {
+  @ApiPropertyOptional({ description: 'Optional crop filter override' })
+  @IsOptional()
+  @IsString()
+  commodity?: string;
+
+  @ApiPropertyOptional({ description: 'Optional district override' })
+  @IsOptional()
+  @IsString()
+  district?: string;
+
+  @ApiPropertyOptional({ description: 'Optional state override' })
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @ApiPropertyOptional({ description: 'Include nearby mandis (true/false)', default: 'true' })
+  @IsOptional()
+  @IsString()
+  includeNearby?: string;
+
+  @ApiPropertyOptional({ description: 'Restrict to registered crops only (true/false)', default: 'false' })
+  @IsOptional()
+  @IsString()
+  cropOnly?: string;
+
+  @ApiPropertyOptional({ description: 'Attempt live refresh first (true/false)', default: 'false' })
+  @IsOptional()
+  @IsString()
+  refresh?: string;
+
+  @ApiPropertyOptional({ description: 'Maximum results (1–200)', default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
 export class PriceStatsDto {
   @ApiPropertyOptional({ description: 'Commodity name', example: 'Rice' })
   @IsOptional()

@@ -102,7 +102,7 @@ def test_price_forecast():
     with pytest.raises(HTTPException) as error:
         forecast_price(req)
     assert error.value.status_code == 503
-    assert "No validated market forecast model" in error.value.detail
+    assert "No evidence-approved market forecast model" in error.value.detail
 
 
 def test_disease_classes_and_models():

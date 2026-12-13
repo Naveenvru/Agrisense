@@ -1,0 +1,7 @@
+.env
+images/*.tar
+images/*.tar.gz
+backups/*
+!backups/.gitkeep
+!images/.gitkeep
+!models/.gitkeep

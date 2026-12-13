@@ -1,0 +1,42 @@
+# Exclude raw datasets, training caches, and bulky intermediate reports (~18+ GB)
+.git
+.gitignore
+.venv
+.pytest_cache
+.a10_*
+.keras_cache
+__pycache__
+*.pyc
+*.pyo
+.env
+.env.*
+!.env.example
+logs
+scratch
+notebooks
+csv
+
+# Exclude large raw/staging data directories while keeping compact serving metadata/parquet
+data/*
+!data/processed/
+data/processed/*
+!data/processed/canonical_market_prices.parquet
+!data/metadata/
+data/metadata/*
+!data/metadata/model_evaluation.csv
+
+# Keep compact inference/evaluation JSONs; skip heavyweight training dumps
+reports/*
+!reports/phase8_rag_evaluation.json
+!reports/optimization_benchmark.json
+!reports/integration_test_report.json
+!reports/forecasting_revalidation.json
+!reports/forecasting_metrics_by_horizon.csv
+
+# In AgriSense_Crop_Intelligence, skip raw/external training CSVs (~200 MB); keep processed inference tables & models
+AgriSense_Crop_Intelligence/datasets/raw
+AgriSense_Crop_Intelligence/datasets/external
+AgriSense_Crop_Intelligence/datasets/processed/india_crop_yield_features.parquet
+AgriSense_Crop_Intelligence/datasets/processed/global_synthetic_yield_sample.parquet
+AgriSense_Crop_Intelligence/datasets/weather/historical_weather_daily.parquet
+AgriSense_Crop_Intelligence/__pycache__

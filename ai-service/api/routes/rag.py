@@ -474,10 +474,11 @@ def rag_health():
 
     import psutil  # type: ignore
     vm = psutil.virtual_memory()
+    offline_setting = os.getenv("OFFLINE_MODE", "true").strip().lower()
 
     return {
         "status": "healthy",
-        "offline_mode": os.getenv("OFFLINE_MODE", "true").lower() == "true",
+        "offline_mode": offline_setting in {"true", "1", "yes", "on", "strict_offline_no_hf"},
         "vector_database": {
             "type": "ChromaDB",
             "collection": kb.collection.name,

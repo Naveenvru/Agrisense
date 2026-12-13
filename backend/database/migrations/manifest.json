@@ -34,6 +34,7 @@
     { "id": "22_crop_recommendation_phase4_enhancements", "filename": "22_crop_recommendation_phase4_enhancements.sql", "dependsOn": ["20_crop_recommendation_system"], "transactionEnvelope": true },
     { "id": "23_parcel_soil_weather_features", "filename": "23_parcel_soil_weather_features.sql", "dependsOn": ["20_crop_recommendation_system"], "transactionEnvelope": true },
     { "id": "27_transactional_calendar_revisions", "filename": "27_transactional_calendar_revisions.sql", "dependsOn": ["23_parcel_soil_weather_features"] },
-    { "id": "28_farmer_document_intelligence", "filename": "28_farmer_document_intelligence.sql", "dependsOn": ["27_transactional_calendar_revisions"] }
+    { "id": "28_farmer_document_intelligence", "filename": "28_farmer_document_intelligence.sql", "dependsOn": ["27_transactional_calendar_revisions"] },
+    { "id": "29_twilio_whatsapp_notifications", "filename": "29_twilio_whatsapp_notifications.sql", "dependsOn": ["08_notifications", "28_farmer_document_intelligence"] }
   ]
 }

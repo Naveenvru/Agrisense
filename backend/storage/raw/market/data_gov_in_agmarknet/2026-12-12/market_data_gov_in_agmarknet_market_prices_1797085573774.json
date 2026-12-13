@@ -1,0 +1,10 @@
+{
+  "domain": "market",
+  "operation": "market_prices",
+  "provider": "data_gov_in_agmarknet",
+  "rawData": [],
+  "status": "success",
+  "collectedAt": "2026-12-12T14:26:13.774Z",
+  "durationMs": 675,
+  "retryCount": 0
+}

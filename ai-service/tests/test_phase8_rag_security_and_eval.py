@@ -53,6 +53,15 @@ def test_embedding_provenance_explicit_in_fallback_and_stats(isolated_rag_env, m
     kb, _, _ = isolated_rag_env
     assert kb.embedding_fn.is_neural_model is False
     assert "non-neural" in kb.embedding_fn.provenance_label.lower()
+
+
+def test_rag_health_recognizes_strict_offline_mode(isolated_rag_env, monkeypatch):
+    kb, _, _ = isolated_rag_env
+    monkeypatch.setenv("OFFLINE_MODE", "strict_offline_no_hf")
+    assert rag_route.rag_health()["offline_mode"] is True
+
+    monkeypatch.setenv("OFFLINE_MODE", "false")
+    assert rag_route.rag_health()["offline_mode"] is False
     stats = kb.get_stats()
     assert stats["is_neural_model"] is False
     assert stats["provenance_label"] == kb.embedding_fn.provenance_label
@@ -522,3 +531,17 @@ def test_ollama_error_reports_explicit_fallback_metadata(isolated_rag_env, monke
     assert err_res["provider_status"] == "ollama_error_fallback"
     assert "daemon unreachable" in (err_res["fallback_reason"] or "")
     assert err_res["mode"] == "offline_synthesizer"
+
+
+def test_kannada_tomato_blight_offline_retrieval(isolated_rag_env):
+    kb, _, chain = isolated_rag_env
+    kn_query = "ಟೊಮೆಟೊ ಎಲೆ ರೋಗ ನಿರ್ವಹಣೆ ಹೇಗೆ?"
+    docs = kb.query_knowledge(kn_query, n_results=3)
+    assert docs
+    assert docs[0]["id"] == "iihr_tomato_bacterial_fungal_blights"
+    assert docs[0]["cross_lingual_aligned"] is True
+
+    res = chain.run(kn_query)
+    assert res["abstained"] is False
+    assert res["citations"]
+    assert res["citations"][0]["id"] == "iihr_tomato_bacterial_fungal_blights"

@@ -40,6 +40,12 @@ export class User {
   @Column({ name: 'phone_number', type: 'varchar', length: 20, nullable: true })
   phoneNumber: string | null;
 
+  @Column({ name: 'is_phone_verified', type: 'boolean', default: false })
+  isPhoneVerified: boolean;
+
+  @Column({ name: 'phone_verified_at', type: 'timestamptz', nullable: true })
+  phoneVerifiedAt: Date | null;
+
   @Column({
     type: 'enum',
     enum: UserRole,

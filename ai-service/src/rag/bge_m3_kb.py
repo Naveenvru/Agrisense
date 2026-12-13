@@ -17,6 +17,8 @@ Preserves existing collections (such as 'agricultural_advisories') without colli
 
 import logging
 import os
+import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -881,7 +883,14 @@ class BgeM3AgriculturalKB:
                 private_conditions.append({"source_type": {"$ne": "farmer_document"}})
             access_queries.append(combine(private_conditions))
 
-        fetch_k = min(max(n_results, 1), total_docs)
+        is_neural = bool(getattr(self.embedding_fn, "is_neural_model", False))
+        # In offline deterministic mode over small curated KBs, widen candidate fetch
+        # within the exact access-controlled filter so cross-lingual reranking sees
+        # relevant documents without modifying stored ChromaDB vectors.
+        if not is_neural and total_docs <= 250:
+            fetch_k = min(total_docs, max(n_results * 10, 35))
+        else:
+            fetch_k = min(max(n_results, 1), total_docs)
         try:
             query_results = [
                 self.collection.query(
@@ -952,15 +961,70 @@ class BgeM3AgriculturalKB:
                 "relevance_score": round(max(0.0, min(1.0, sim)), 4),
             })
 
-        query_words = set("".join(ch if ch.isalnum() else " " for ch in query_text.lower()).split())
-        if query_words and matched_docs:
+        def _tokenize(text: str) -> set[str]:
+            buf: List[str] = []
+            for ch in text.lower():
+                cat = unicodedata.category(ch)
+                if ch == "_" or (cat and cat[0] in ("L", "M", "N")):
+                    buf.append(ch)
+                else:
+                    buf.append(" ")
+            return set("".join(buf).split())
+
+        concept_aliases = {
+            "tomato": ("tomato", "ಟೊಮೆಟೊ", "ಟೊಮೇಟೊ", "ಟೊಮ್ಯಾಟೊ", "टमाटर"),
+            "paddy": ("paddy", "rice", "ಭತ್ತ", "ಭತ್ತದ", "धान"),
+            "arecanut": ("arecanut", "areca", "ಅಡಿಕೆ", "ಅಡಿಕೆತೋಟ"),
+            "ragi": ("ragi", "millet", "ರಾಗಿ", "ಸಿರಿಧಾನ್ಯ"),
+            "coconut": ("coconut", "ತೆಂಗು", "ತೆಂಗಿನಕಾಯಿ"),
+            "potato": ("potato", "ಆಲೂಗಡ್ಡೆ", "आलू"),
+            "onion": ("onion", "ಈರುಳ್ಳಿ", "प्याज"),
+            "sugarcane": ("sugarcane", "ಕಬ್ಬು", "गन्ना"),
+            "cotton": ("cotton", "ಹತ್ತಿ", "कपास"),
+            "maize": ("maize", "corn", "ಮೆಕ್ಕೆಜೋಳ", "ಮಕ್ಕೆಜೋಳ"),
+            "pepper": ("pepper", "ಕಾಳುಮೆಣಸು"),
+            "disease": ("disease", "blight", "wilt", "koleroga", "blast", "ರೋಗ", "ಎಲೆ", "ಕೊಳೆರೋಗ", "ಅಂಗಮಾರಿ", "ಬೆಂಕಿ", "ಸೊರಗು", "झुलसा"),
+            "pest": ("pest", "borer", "hopper", "ಕೀಟ", "ಹುಳು", "ಜಿಗಿಹುಳು", "ಕಾಂಡಕೊರಕ"),
+            "fertilizer": ("fertilizer", "nutrient", "npk", "urea", "ಗೊಬ್ಬರ", "ರಸಗೊಬ್ಬರ", "ಪೋಷಕಾಂಶ"),
+            "irrigation": ("irrigation", "water", "drip", "awd", "ನೀರಾವರಿ", "ನೀರು", "ಹನಿ"),
+            "scheme": ("scheme", "subsidy", "dbt", "pmfby", "raitha", "ಯೋಜನೆ", "ಸಹಾಯಧನ", "ಪ್ರೋತ್ಸಾಹಧನ", "ರೈತ"),
+        }
+
+        def _extract_concepts(text: str) -> set[str]:
+            lowered = text.lower()
+            found: set[str] = set()
+            for concept, aliases in concept_aliases.items():
+                if any(alias in lowered for alias in aliases):
+                    found.add(concept)
+            return found
+
+        crop_concepts_set = {"tomato", "potato", "onion", "paddy", "arecanut", "ragi", "coconut", "sugarcane", "cotton", "maize", "pepper"}
+        query_words = _tokenize(query_text)
+        query_concepts = _extract_concepts(query_text)
+        query_lang = detect_language(query_text)
+        if (query_words or query_concepts) and matched_docs:
             def _rank_key(item: Dict[str, Any]) -> float:
+                crop_text = str(item.get("crop", "")).lower()
+                doc_meta_text = f"{crop_text} {item.get('category', '')} {item.get('topic', '')} {item.get('title', '')}".lower()
                 crop_tokens = [
-                    w for w in "".join(ch if ch.isalnum() else " " for ch in str(item.get("crop", "")).lower()).split()
+                    w for w in _tokenize(crop_text)
                     if len(w) >= 3 and w not in {"all", "crops", "general"}
                 ]
                 crop_match = bool(crop_tokens) and all(tok in query_words for tok in crop_tokens)
-                return float(item.get("relevance_score", 0.0)) + (0.12 if crop_match else 0.0)
+                doc_crop_concepts = _extract_concepts(crop_text)
+                doc_all_concepts = _extract_concepts(doc_meta_text)
+                concept_crop_overlap = bool(query_concepts & doc_crop_concepts)
+                concept_topic_overlap = bool((query_concepts & doc_all_concepts) - doc_crop_concepts)
+                if not is_neural and (query_lang != str(item.get("language", "en")).lower()) and concept_crop_overlap:
+                    item["cross_lingual_aligned"] = True
+                bonus = 0.0
+                if crop_match or concept_crop_overlap:
+                    bonus += 0.24
+                if concept_topic_overlap:
+                    bonus += 0.10
+                if (query_concepts & crop_concepts_set) and doc_crop_concepts and not (query_concepts & doc_crop_concepts):
+                    bonus -= 0.08
+                return float(item.get("relevance_score", 0.0)) + bonus
 
             matched_docs.sort(key=_rank_key, reverse=True)
 

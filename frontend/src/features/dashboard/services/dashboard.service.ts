@@ -130,14 +130,28 @@ class DashboardService {
   }
 
   async getMarket(): Promise<MarketData[]> {
-    const { data: profileResponse } = await apiClient.get('/farmer-profile/me');
-    const profile = profileResponse?.data || {};
-    const { data } = await apiClient.get('/market/prices', { params: {
-      district: profile.district && profile.district !== 'Default' ? profile.district : undefined,
-      state: profile.state && profile.state !== 'Default' ? profile.state : undefined,
-      limit: 12,
-    } });
-    return (data || []).filter((record: any) => record.isOutlier !== true).map((record: any) => ({
+    let rows: any[] = [];
+    try {
+      const { data: personalized } = await apiClient.get('/market/personalized', {
+        params: { includeNearby: true, limit: 12 },
+      });
+      if (Array.isArray(personalized?.prices)) {
+        rows = personalized.prices;
+      }
+    } catch {
+      // Fallback to /market/prices if personalized endpoint is unavailable
+    }
+    if (!rows.length) {
+      const { data: profileResponse } = await apiClient.get('/farmer-profile/me');
+      const profile = profileResponse?.data || {};
+      const { data } = await apiClient.get('/market/prices', { params: {
+        district: profile.district && profile.district !== 'Default' ? profile.district : undefined,
+        state: profile.state && profile.state !== 'Default' ? profile.state : undefined,
+        limit: 12,
+      } });
+      rows = Array.isArray(data) ? data : [];
+    }
+    return rows.filter((record: any) => record.isOutlier !== true).map((record: any) => ({
       commodity: record.commodity,
       currentPrice: Number(record.modalPrice),
       market: record.market,
@@ -148,6 +162,9 @@ class DashboardService {
       source: record.source || 'Unspecified',
       retrievedAt: record.retrievedAt,
       freshnessStatus: record.freshnessStatus || 'unknown',
+      dataTier: record.dataTier,
+      matchScope: record.matchScope,
+      matchesRegisteredCrop: record.matchesRegisteredCrop === true,
       isVerified: record.isVerified === true,
     }));
   }
