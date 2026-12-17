@@ -9,6 +9,10 @@ AgriSense is a farm management and agricultural intelligence application with a 
 - **AI service:** FastAPI for disease inference, market forecasting, and retrieval augmented generation. The documented local port is `8000`.
 - **External providers:** OpenWeather, AGMARKNET/data.gov.in, SoilGrids, Gemini, Google OAuth, and optional notification providers. Configure credentials only in local `.env` files.
 
+## Docker deployment
+
+The repository includes Dockerfiles and a Docker Compose deployment. See the [Docker RAG/chatbot configuration guide](docs/DOCKER_RAG_CHATBOT_V4.md) and its [v4 verification report](docs/DOCKER_RAG_CHATBOT_V4_TEST_REPORT.md). The manual setup below is for local development.
+
 ## Prerequisites
 
 - Node.js 22 (the verification environment used Node `22.13.1`) and npm.
@@ -16,7 +20,7 @@ AgriSense is a farm management and agricultural intelligence application with a 
 - PostgreSQL with the PostGIS extension available, and MongoDB reachable at the URI in `backend/.env`.
 - `psql` for database setup. A Chrome or Edge installation is needed for the frontend browser test.
 
-No Dockerfile or Docker Compose file is tracked, so database services must be installed or started separately. The Phase 10 GitHub Actions workflow runs component installs, builds, and tests; it does not provision databases, execute migrations, or verify live integrations. The current full AI test run has one order-dependent farmer-isolation failure; 24 pipeline report checks are skipped when their generated inputs are absent. See the verification report for details. The optional Windows `npm run mongo` helper expects MongoDB 8.2 at `C:\Program Files\MongoDB\Server\8.2\bin\mongod.exe` and writes data under the repository's `data/mongo_db` directory.
+The Phase 10 GitHub Actions workflow runs component installs, builds, and tests; it does not provision databases, execute migrations, or verify live integrations. The current full AI test run has one order-dependent farmer-isolation failure; 24 pipeline report checks are skipped when their generated inputs are absent. See the verification report for details. The optional Windows `npm run mongo` helper expects MongoDB 8.2 at `C:\Program Files\MongoDB\Server\8.2\bin\mongod.exe` and writes data under the repository's `data/mongo_db` directory.
 
 ## Configure and start
 

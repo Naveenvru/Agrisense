@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 from api.routes.disease import router as disease_router
 from api.routes.intelligence import router as intelligence_router
 from api.routes.market import router as market_router
+from api.routes import rag as rag_routes
 from api.routes.rag import router as rag_router
 from api.routes.documents import router as documents_router
 from api.routes.crop_intelligence import router as crop_intelligence_router
@@ -80,8 +81,17 @@ async def lifespan(app: FastAPI):
 
     try:
         bge_kb = BgeM3AgriculturalKB()
-        logger.info(f"BGE-M3 Multilingual Vector Store loaded ({bge_kb.count()} advisories)")
-        app.state.health_checks["bge_m3_rag"] = "ready"
+        rag_routes.install_kb_instance(bge_kb)
+        if bge_kb.embedding_fn.is_neural_model:
+            logger.info("BGE-M3 Multilingual Vector Store ready (%s advisories)", bge_kb.count())
+            app.state.health_checks["bge_m3_rag"] = "ready"
+        else:
+            logger.warning(
+                "BGE-M3 weights are unavailable; deterministic retrieval fallback is active "
+                "(%s advisories).",
+                bge_kb.count(),
+            )
+            app.state.health_checks["bge_m3_rag"] = "degraded"
     except Exception as e:
         app.state.health_checks["bge_m3_rag"] = "unavailable"
         logger.warning(f"BGE-M3 ChromaDB initialization notice: {e}")

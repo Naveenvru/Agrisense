@@ -7,7 +7,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { LandParcel } from './land-parcel.entity';
-import { FarmerProfile } from '../farmer-profiles/farmer-profile.entity';
 import { CreateLandParcelDto } from './dto/create-land-parcel.dto';
 import { UpdateLandParcelDto } from './dto/update-land-parcel.dto';
 
@@ -21,18 +20,19 @@ export class LandParcelsService {
   constructor(
     @InjectRepository(LandParcel)
     private readonly landParcelsRepository: Repository<LandParcel>,
-    @InjectRepository(FarmerProfile)
-    private readonly farmerProfilesRepository: Repository<FarmerProfile>,
     private readonly dataSource: DataSource,
   ) {}
 
   private async getFarmerProfileId(userId: string): Promise<string> {
-    let profile = await this.farmerProfilesRepository.findOne({ where: { userId } });
-    if (!profile) {
-      profile = this.farmerProfilesRepository.create({ userId, district: 'Default', state: 'Default' });
-      profile = await this.farmerProfilesRepository.save(profile);
-    }
-    return profile.id;
+    const profiles = await this.dataSource.query(
+      `INSERT INTO farmer_profiles (user_id, district, state)
+       VALUES ($1, 'Default', 'Default')
+       ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id
+       RETURNING id`,
+      [userId],
+    );
+    if (!profiles[0]?.id) throw new Error('Could not resolve farmer profile for land-parcel request.');
+    return String(profiles[0].id);
   }
 
   private async verifyOwnership(parcelId: string, farmerProfileId: string): Promise<LandParcel> {

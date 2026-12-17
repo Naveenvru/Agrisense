@@ -74,6 +74,14 @@ def get_kb() -> BgeM3AgriculturalKB:
     return _kb_instance
 
 
+def install_kb_instance(kb: BgeM3AgriculturalKB) -> None:
+    """Install the startup-loaded KB so routes reuse its model and collection."""
+    global _kb_instance, _chain_instance, _ingest_pipeline
+    _kb_instance = kb
+    _chain_instance = None
+    _ingest_pipeline = None
+
+
 def get_engine() -> LocalRAGInferenceEngine:
     global _inference_engine
     if _inference_engine is None:
@@ -331,10 +339,13 @@ def rag_search(
         caller_id=caller_id or None,
         caller_role=caller_role or None,
     )
+    embedding_backend = kb.embedding_fn.active_backend
     return {
         "success": True,
         "query": req.query,
         "matched_count": len(results),
+        "embedding_backend": embedding_backend,
+        "relevance_threshold": 0.54 if kb.embedding_fn.is_neural_model else 0.18,
         "results": results,
     }
 
@@ -495,7 +506,7 @@ def rag_health():
         "llm_engine": {
             "active_mode": "ollama" if engine.is_ollama_ready() else "offline_synthesizer",
             "ollama_connected": ollama_health.get("online", False),
-            "target_model": ollama_health.get("target_model", "gemma3:4b"),
+            "target_model": ollama_health.get("target_model", "qwen3:1.7b"),
             "target_model_available": ollama_health.get("target_model_available", False),
         },
         "system_resources": {
@@ -533,7 +544,7 @@ def rag_models():
         },
         "llm_model": {
             "primary": engine.model_name,
-            "architecture": "Gemma 3 4B Instruct Quantized Q4",
+            "architecture": f"{engine.model_name} via Ollama",
             "engine": "Ollama / Offline Agronomic Synthesizer",
             "status": "connected"
             if engine.is_ollama_ready()

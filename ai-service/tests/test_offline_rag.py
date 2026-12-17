@@ -124,6 +124,40 @@ def test_kannada_retrieval_and_answer(isolated_bge_rag):
     print(f"  -> Passed: Kannada query answered; top citation: '{top_cite['title']}'.")
 
 
+def test_english_koleroga_query_ranks_disease_advisory_first(isolated_bge_rag):
+    """Specific topic relevance must outrank generic same-crop documents in fallback mode."""
+    kb, _, _ = isolated_bge_rag
+    results = kb.query_knowledge(
+        "How do I manage arecanut koleroga disease?",
+        n_results=5,
+    )
+
+    assert results[0]["id"] == "cpcri_arecanut_koleroga_kannada"
+    assert results[0]["category"] == "Disease Management"
+    assert results[0]["relevance_score"] >= 0.54
+    assert results[0]["vector_relevance_score"] < results[0]["relevance_score"]
+
+
+def test_retrieval_fallback_discloses_source_language_instead_of_claiming_translation():
+    source_text = "ಅಡಿಕೆ ಕೊಳೆರೋಗಕ್ಕೆ ಸಂಬಂಧಿಸಿದ ಮೂಲ ಕನ್ನಡ ಮಾರ್ಗದರ್ಶಿ."
+    reply = OfflineAgronomicSynthesizer().synthesize(
+        "How do I manage arecanut koleroga?",
+        [{
+            "title": "Arecanut Koleroga Advisory",
+            "publisher": "CPCRI",
+            "crop": "Arecanut",
+            "category": "Disease Management",
+            "language": "kn",
+            "content": source_text,
+        }],
+        language="en",
+    )
+
+    assert "original source text, not a generated translation" in reply
+    assert source_text in reply
+    assert "Retrieved source excerpt (Kannada)" in reply
+
+
 def test_hindi_retrieval_and_answer(isolated_bge_rag):
     """Verify Hindi inquiry correctly retrieves authentic advisory and generates Hindi response."""
     print("[TEST 5/9] Testing Hindi RAG retrieval and synthesis...")
@@ -220,6 +254,8 @@ def test_fastapi_rag_endpoints(isolated_bge_rag):
     search_data = rag_search(RAGSearchRequest(query="Paddy nutrient schedule", n_results=2))
     assert search_data["success"] is True
     assert search_data["matched_count"] > 0
+    assert search_data["embedding_backend"] == "deterministic_fallback"
+    assert search_data["relevance_threshold"] == 0.18
 
     # 5. POST /api/rag/chat
     chat_data = rag_chat(RAGChatRequest(message="What is the recommended NPK for wheat?", language="en"))

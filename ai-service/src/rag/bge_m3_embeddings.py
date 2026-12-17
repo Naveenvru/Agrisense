@@ -224,9 +224,15 @@ class BgeM3EmbeddingFunction(EmbeddingFunction):
             from sentence_transformers import SentenceTransformer  # type: ignore
 
             local_only = os.getenv("ALLOW_HF_DOWNLOAD", "false").lower() != "true"
-            logger.info(f"Attempting to load {self.model_name} on {self.device} (local_files_only={local_only})...")
+            model_source = os.getenv("BGE_M3_MODEL_PATH", self.model_name).strip() or self.model_name
+            logger.info(
+                "Attempting to load %s on %s (local_files_only=%s)...",
+                model_source,
+                self.device,
+                local_only,
+            )
             self._hf_model = SentenceTransformer(
-                self.model_name,
+                model_source,
                 device=self.device,
                 local_files_only=local_only,
                 model_kwargs={

@@ -1,9 +1,11 @@
 import chromadb
+import numpy as np
 import pytest
 
 from src.rag.bge_m3_embeddings import BgeM3EmbeddingFunction
 from src.rag.bge_m3_kb import (
     AUTHENTIC_AGRONOMIC_DOCUMENTS,
+    COLLECTION_NAME,
     FALLBACK_COLLECTION_NAME,
     LEGACY_COLLECTION_NAMES,
     BgeM3AgriculturalKB,
@@ -74,3 +76,47 @@ def test_real_model_collection_migration_preserves_legacy_documents(tmp_path, mo
     ]
     assert migrated["metadatas"][0]["title"] == "Custom paddy"
     assert client.get_collection(name=LEGACY_COLLECTION_NAMES[-1]).count() == 2
+
+
+def test_fallback_reembeds_v3_documents_without_mutating_the_bge_collection(tmp_path, monkeypatch):
+    monkeypatch.setenv("BGE_M3_REQUIRED", "false")
+    embedding = BgeM3EmbeddingFunction(use_hf_if_available=False)
+    client = chromadb.PersistentClient(path=str(tmp_path))
+    bge_collection = client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        embedding_function=embedding,
+    )
+    bge_collection.add(
+        ids=["existing_bge_advisory"],
+        documents=["A verified arecanut koleroga disease advisory."],
+        metadatas=[{
+            "title": "Koleroga advisory",
+            "crop": "Arecanut",
+            "category": "Disease Management",
+            "access_scope": "global",
+            "owner_id": "",
+        }],
+    )
+    original = bge_collection.get(
+        ids=["existing_bge_advisory"],
+        include=["documents", "embeddings", "metadatas"],
+    )
+
+    fallback_kb = BgeM3AgriculturalKB(persist_dir=tmp_path, embedding_fn=embedding)
+    migrated = fallback_kb.collection.get(
+        ids=["existing_bge_advisory"],
+        include=["documents", "metadatas"],
+    )
+    unchanged = client.get_collection(
+        name=COLLECTION_NAME,
+        embedding_function=embedding,
+    ).get(
+        ids=["existing_bge_advisory"],
+        include=["documents", "embeddings", "metadatas"],
+    )
+
+    assert migrated["documents"] == original["documents"]
+    assert migrated["metadatas"][0]["title"] == "Koleroga advisory"
+    assert unchanged["documents"] == original["documents"]
+    assert unchanged["metadatas"] == original["metadatas"]
+    assert np.array_equal(unchanged["embeddings"], original["embeddings"])

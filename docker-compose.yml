@@ -1,8 +1,8 @@
-name: agrisense-release-v3
+name: agrisense-release-v4
 
 services:
   postgres:
-    image: agrisense-postgres:v3-release
+    image: postgis/postgis:16-3.4
     platform: linux/amd64
     restart: unless-stopped
     environment:
@@ -22,7 +22,7 @@ services:
     mem_limit: 512m
 
   mongodb:
-    image: agrisense-mongodb:v3-release
+    image: mongo:7
     platform: linux/amd64
     restart: unless-stopped
     environment:
@@ -42,13 +42,15 @@ services:
     mem_limit: 512m
 
   migrator:
-    image: agrisense-backend:v3-release
+    image: naveenvru/agrisense-backend:v4
     platform: linux/amd64
     build:
       context: ./backend
       dockerfile: Dockerfile
     restart: "no"
     command: ["sh", "-c", "npm run db:migrate && npm run db:verify"]
+    healthcheck:
+      disable: true
     environment:
       NODE_ENV: production
       DB_HOST: postgres
@@ -65,7 +67,7 @@ services:
     mem_limit: 384m
 
   ai-service:
-    image: agrisense-ai-service:v3-release
+    image: naveenvru/agrisense-ai-service:v4
     platform: linux/amd64
     build:
       context: ./ai-service
@@ -73,15 +75,16 @@ services:
     restart: unless-stopped
     environment:
       AI_SERVICE_AUTH_TOKEN: ${AI_SERVICE_AUTH_TOKEN:?AI_SERVICE_AUTH_TOKEN must be set in .env}
-      OFFLINE_MODE: ${OFFLINE_MODE:-strict_offline_no_hf}
+      OFFLINE_MODE: ${OFFLINE_MODE:-strict_offline}
       ALLOW_HF_DOWNLOAD: ${ALLOW_HF_DOWNLOAD:-false}
-      BGE_M3_REQUIRED: ${BGE_M3_REQUIRED:-false}
+      BGE_M3_REQUIRED: ${BGE_M3_REQUIRED:-true}
       BGE_M3_PRECISION: ${BGE_M3_PRECISION:-float16}
       BGE_M3_BATCH_SIZE: ${BGE_M3_BATCH_SIZE:-1}
+      BGE_M3_MODEL_PATH: /models/BAAI/bge-m3
       AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL: ${AGRISENSE_ALLOW_CANDIDATE_DISEASE_MODEL:-true}
-      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
       DOCUMENT_MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
       TESSERACT_LANGUAGES: ${TESSERACT_LANGUAGES:-eng}
       PRIVATE_DOCUMENT_RAG_ENABLED: ${PRIVATE_DOCUMENT_RAG_ENABLED:-false}
@@ -93,18 +96,25 @@ services:
     volumes:
       - chroma_data:/app/chroma_db
       - ai_artifacts:/app/artifacts/agrisense
+      - hf_model_cache:/app/.cache/huggingface
+      - bge_m3_model_data:/models:ro
+    depends_on:
+      bge-model-init:
+        condition: service_completed_successfully
+      ollama-model-init:
+        condition: service_completed_successfully
     networks:
       - agrisense_internal
     healthcheck:
-      test: ["CMD", "python", "-c", "import json, urllib.request, sys; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()); sys.exit(0 if d.get('status')=='online' and d.get('readiness')=='ready' else 1)"]
+      test: ["CMD", "python", "-c", "import json, urllib.request, sys; h=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()); r=json.loads(urllib.request.urlopen('http://127.0.0.1:8000/api/rag/health', timeout=10).read()); v=r.get('vector_database', {}); l=r.get('llm_engine', {}); sys.exit(0 if h.get('status')=='online' and h.get('readiness')=='ready' and r.get('status')=='healthy' and v.get('document_count',0)>0 and v.get('dimension')==1024 and v.get('is_neural_model') is True and l.get('ollama_connected') is True and l.get('target_model_available') is True else 1)"]
       interval: 20s
-      timeout: 10s
+      timeout: 30s
       retries: 5
-      start_period: 90s
-    mem_limit: 2560m
+      start_period: 180s
+    mem_limit: 3072m
 
   backend:
-    image: agrisense-backend:v3-release
+    image: naveenvru/agrisense-backend:v4
     platform: linux/amd64
     build:
       context: ./backend
@@ -129,6 +139,7 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-24h}
       AI_SERVICE_URL: http://ai-service:8000
       AI_SERVICE_AUTH_TOKEN: ${AI_SERVICE_AUTH_TOKEN:?AI_SERVICE_AUTH_TOKEN must be set in .env}
+      AI_RAG_TIMEOUT_MS: ${AI_RAG_TIMEOUT_MS:-165000}
       AGRISENSE_STORAGE_ROOT: /app/storage
       DOCUMENT_MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
       DOCUMENT_PROCESSOR_ENABLED: ${DOCUMENT_PROCESSOR_ENABLED:-true}
@@ -141,9 +152,9 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-flash-latest}
       GEMINI_LIVE_SEARCH_ENABLED: ${GEMINI_LIVE_SEARCH_ENABLED:-false}
-      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
       OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-30000}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -179,7 +190,7 @@ services:
       migrator:
         condition: service_completed_successfully
       ai-service:
-        condition: service_started
+        condition: service_healthy
     networks:
       - agrisense_internal
     healthcheck:
@@ -191,7 +202,7 @@ services:
     mem_limit: 1024m
 
   frontend:
-    image: agrisense-frontend:v3-release
+    image: naveenvru/agrisense-frontend:v4
     platform: linux/amd64
     build:
       context: ./frontend
@@ -215,16 +226,66 @@ services:
     mem_limit: 256m
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.22
     platform: linux/amd64
-    profiles:
-      - local-ai
     restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 10m
+      OLLAMA_MAX_LOADED_MODELS: 1
+      OLLAMA_NUM_PARALLEL: 1
     volumes:
       - ollama_data:/root/.ollama
     networks:
       - agrisense_internal
-    mem_limit: 4096m
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    mem_limit: 3072m
+
+  ollama-model-init:
+    image: ollama/ollama:0.40.22
+    platform: linux/amd64
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until ollama list >/dev/null 2>&1; do sleep 2; done
+        if ! ollama list | awk 'NR > 1 { print $1 }' | grep -Fxq "$${OLLAMA_MODEL}"; then
+          ollama pull "$${OLLAMA_MODEL}"
+        fi
+        ollama show "$${OLLAMA_MODEL}" >/dev/null
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    networks:
+      - agrisense_internal
+    restart: "no"
+
+  bge-model-init:
+    image: naveenvru/agrisense-bge-m3-model:v4
+    platform: linux/amd64
+    build:
+      context: ./deployment/bge-m3-model
+      dockerfile: Dockerfile
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -s /models/BAAI/bge-m3/pytorch_model.bin ]; then
+          mkdir -p /models/BAAI/bge-m3
+          cp -a /opt/bge-m3/. /models/BAAI/bge-m3/
+        fi
+        test -s /models/BAAI/bge-m3/pytorch_model.bin
+        test -s /models/BAAI/bge-m3/config.json
+    volumes:
+      - bge_m3_model_data:/models
+    networks:
+      - agrisense_internal
+    restart: "no"
 
 networks:
   agrisense_internal:
@@ -237,3 +298,5 @@ volumes:
   chroma_data:
   ai_artifacts:
   ollama_data:
+  hf_model_cache:
+  bge_m3_model_data:

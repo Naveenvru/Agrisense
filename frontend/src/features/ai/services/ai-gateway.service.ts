@@ -92,7 +92,7 @@ export const aiGatewayService = {
         language,
         cropFilter,
         conversationId,
-      });
+      }, { timeout: 175_000 });
       const d = response.data?.data || {};
       return {
         text: d.reply || d.text || '',
@@ -118,7 +118,7 @@ export const aiGatewayService = {
         prompt: message,
         history,
         conversationId,
-      });
+      }, { timeout: 175_000 });
       const d = response.data?.data || {};
       return {
         text: d.text || d.reply || '',

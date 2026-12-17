@@ -358,7 +358,6 @@ class MultilingualAgriculturalChain:
         generation_res = self.engine.answer_query(
             question=question,
             retrieved_docs=relevant_docs,
-            system_prompt=filled_prompt,
             language=lang,
         )
 

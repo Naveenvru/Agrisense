@@ -214,6 +214,8 @@ describe('Phase 8 AI Chatbot, Privacy, Consent & Fallback Suite', () => {
       geminiImpl?: jest.Mock;
       chatRagImpl?: jest.Mock;
       searchRagResults?: any[];
+      embeddingBackend?: string;
+      relevanceThreshold?: number;
     }) => {
       const users = { findOne: jest.fn(async () => ({ id: 'farmer-1', fullName: 'Anitha' })) } as any;
       const profiles = { findOne: jest.fn(async () => ({ id: 'prof-1', userId: 'farmer-1', district: 'Hassan', state: 'Karnataka' })) } as any;
@@ -234,6 +236,8 @@ describe('Phase 8 AI Chatbot, Privacy, Consent & Fallback Suite', () => {
       const market = { getPricesForUser: jest.fn(async () => []) } as any;
       const aiMl = {
         searchRag: jest.fn(async () => ({
+          embedding_backend: overrides?.embeddingBackend ?? 'sentence-transformers',
+          relevance_threshold: overrides?.relevanceThreshold ?? 0.54,
           results: overrides?.searchRagResults ?? [
             {
               id: 'iihr_tomato_blight',
@@ -407,6 +411,32 @@ describe('Phase 8 AI Chatbot, Privacy, Consent & Fallback Suite', () => {
       expect(res.context.personalizedContextIncluded).toBe(false);
       expect(res.citations).toHaveLength(1);
       expect(res.citations[0].id).toBe('iihr_tomato_blight');
+    });
+
+    it('keeps a topic-matched fallback embedding result in the grounded Gemini context', async () => {
+      const { service, gemini } = buildAppChat({
+        embeddingBackend: 'deterministic_fallback',
+        relevanceThreshold: 0.18,
+        searchRagResults: [
+          {
+            id: 'arecanut_koleroga',
+            title: 'Arecanut Koleroga Disease Management',
+            publisher: 'CPCRI',
+            crop: 'Arecanut',
+            category: 'Disease Management',
+            relevance_score: 0.3869,
+            vector_relevance_score: 0.3869,
+            cross_lingual_aligned: true,
+            content: 'Disease-specific verified guidance.',
+          },
+        ],
+      });
+
+      const result: any = await service.answer('farmer-1', 'How do I manage arecanut koleroga disease?');
+
+      expect(result.context.knowledgeCount).toBe(1);
+      expect(result.citations[0].id).toBe('arecanut_koleroga');
+      expect(gemini.generateResponse.mock.calls[0][0].prompt).toContain('Disease-specific verified guidance.');
     });
 
     it('falls back explicitly to aiMl.chatRag when Gemini fails and scopes conversationId', async () => {

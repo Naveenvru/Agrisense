@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 COLLECTION_NAME = "agrisense_bge_m3_v3"
 FALLBACK_COLLECTION_NAME = "agrisense_bge_fallback_v1"
 LEGACY_COLLECTION_NAMES = (
+    COLLECTION_NAME,
+    FALLBACK_COLLECTION_NAME,
     "agrisense_bge_m3_v2",
     "agrisense_bge_m3_v1",
 )
@@ -700,6 +702,8 @@ class BgeM3AgriculturalKB:
         migrated_count = 0
         batch_size = 1
         for collection_name in LEGACY_COLLECTION_NAMES:
+            if collection_name == self.collection_name:
+                continue
             try:
                 legacy = self.client.get_collection(name=collection_name)
             except chromadb.errors.NotFoundError:
@@ -1021,10 +1025,13 @@ class BgeM3AgriculturalKB:
                 if crop_match or concept_crop_overlap:
                     bonus += 0.24
                 if concept_topic_overlap:
-                    bonus += 0.10
+                    bonus += 0.30
                 if (query_concepts & crop_concepts_set) and doc_crop_concepts and not (query_concepts & doc_crop_concepts):
                     bonus -= 0.08
-                return float(item.get("relevance_score", 0.0)) + bonus
+                vector_score = float(item.get("relevance_score", 0.0))
+                item["vector_relevance_score"] = round(vector_score, 4)
+                item["relevance_score"] = round(max(0.0, min(1.0, vector_score + bonus)), 4)
+                return float(item["relevance_score"])
 
             matched_docs.sort(key=_rank_key, reverse=True)
 

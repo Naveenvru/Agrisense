@@ -368,6 +368,7 @@ export class AiMlServiceClient {
     userId?: string;
     userRole?: string;
   }): Promise<any> {
+    const timeoutMs = Number(process.env.AI_RAG_TIMEOUT_MS || 165000);
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/chat`, {
         method: 'POST',
@@ -383,6 +384,7 @@ export class AiMlServiceClient {
           category_filter: payload.categoryFilter,
           language: payload.language,
         }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.status === 401 || res.status === 403) {
         throw new ForbiddenException('Not authorized for this RAG conversation.');
@@ -391,8 +393,11 @@ export class AiMlServiceClient {
       return await res.json();
     } catch (err: any) {
       if (err instanceof HttpException) throw err;
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        throw new GatewayTimeoutException(`AI RAG chat timed out after ${Math.round(timeoutMs / 1000)}s.`);
+      }
       this.logger.warn(`chatRag failed (${err.message})`);
-      throw new Error('Offline RAG is unavailable because the AI service did not return a grounded response.');
+      throw new ServiceUnavailableException('Offline RAG is unavailable because the AI service did not return a grounded response.');
     }
   }
 
@@ -404,6 +409,7 @@ export class AiMlServiceClient {
     languageFilter?: string,
     identity?: { userId?: string; userRole?: string },
   ): Promise<any> {
+    const timeoutMs = Number(process.env.AI_RAG_TIMEOUT_MS || 165000);
     try {
       const res = await fetch(`${this.baseUrl}/api/rag/search`, {
         method: 'POST',
@@ -419,12 +425,17 @@ export class AiMlServiceClient {
           category_filter: categoryFilter,
           language_filter: languageFilter,
         }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       return await res.json();
     } catch (err: any) {
+      if (err instanceof HttpException) throw err;
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        throw new GatewayTimeoutException(`AI RAG search timed out after ${Math.round(timeoutMs / 1000)}s.`);
+      }
       this.logger.warn(`searchRag failed: ${err.message}`);
-      return { success: false, query, matched_count: 0, results: [], error: err.message };
+      throw new ServiceUnavailableException('AI RAG search is unavailable because the AI service did not return retrieval results.');
     }
   }
 

@@ -225,8 +225,15 @@ export class ApplicationChatService {
       effectiveLanguage,
       { userId, userRole: options.userRole },
     );
+    const relevanceThreshold = Number(rag.relevance_threshold);
+    const minimumRelevance = Number.isFinite(relevanceThreshold)
+      ? relevanceThreshold
+      : rag.embedding_backend === 'deterministic_fallback' ? 0.18 : 0.54;
     const filteredDocs = (rag.results ?? [])
-      .filter((item: any) => Number(item.relevance_score ?? item.score ?? 0) >= 0.54)
+      .filter((item: any) =>
+        Number(item.relevance_score ?? item.score ?? 0) >= minimumRelevance
+        || (rag.embedding_backend === 'deterministic_fallback' && item.cross_lingual_aligned === true),
+      )
       .slice(0, farmerDocumentQuestion ? 10 : 5);
 
     const farmerDocumentDocs = filteredDocs.filter((item: any) => item.source_type === 'farmer_document');

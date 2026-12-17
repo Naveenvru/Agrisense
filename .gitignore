@@ -70,6 +70,12 @@ chroma_db/
 **/chroma_db/
 ai-service/chroma_db/
 
+# Runtime Market Ingestion Captures, Generated Reports & Superseded Local Release Skeleton
+backend/storage/raw/market/data_gov_in_agmarknet/
+backend/storage/raw/market/market_*.json
+backend/storage/reports/
+/AgriSense-Offline/
+
 # ------------------------------------------------------------------------------
 # 3. Dependencies & Package Managers
 # ------------------------------------------------------------------------------

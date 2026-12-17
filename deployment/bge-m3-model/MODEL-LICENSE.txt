@@ -1,0 +1,10 @@
+BAAI/bge-m3 model attribution
+
+Model: BAAI/bge-m3
+Publisher: Beijing Academy of Artificial Intelligence (BAAI)
+Source: https://huggingface.co/BAAI/bge-m3
+Pinned revision: 5617a9f61b028005a4858fdac845db406aefb181
+License: MIT (see the model card at the source URL for the license text and terms).
+
+This image contains the upstream model weights and tokenizer files. The AgriSense
+application code and this model have separate licenses.
